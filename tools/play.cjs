@@ -1,0 +1,72 @@
+// Play the built game in headless Chromium with real clicks: node tools/play.cjs [screenshot folder]
+const { chromium } = require('playwright'), path = require('path');
+const shots = process.argv[2], fail = [];
+const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ? 'ok  ' : 'FAIL', name, got === undefined ? '' : JSON.stringify(got)); };
+(async () => {
+  const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
+  const p = await b.newPage({ viewport: { width: 1000, height: 640 } }), errors = [];
+  p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  p.setDefaultTimeout(12000);
+  await p.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
+  // Software drawing is slow, so draw only one frame in eight.
+  const ready = async page => { await page.waitForFunction('window.mars', null, { timeout: 60000 }); await page.evaluate(() => { const s = mars.scene, draw = s.render.bind(s); let n = 0; s.render = () => { if (n++ % 8 === 0) draw(); }; }); };
+  await ready(p);
+  // Music, in a second page meanwhile: render 40 s of each mood without speakers and look at the signal.
+  const q = await b.newPage({ viewport: { width: 200, height: 150 } });
+  await q.goto(p.url()); await ready(q); await q.evaluate(() => { mars.scene.render = () => {}; });
+  const music = q.evaluate(async () => {
+    const out = {};
+    for (const mood of ['calm', 'tense', 'hope']) {
+      const c = new OfflineAudioContext(2, 40 * 22050, 22050), m = new mars.Music(c, c.destination); m.mood = mood; m.out.gain.value = 0.9; m.schedule(40);
+      const d = (await c.startRendering()).getChannelData(0); let peak = 0, sum = 0, gap = 0, run = 0;
+      for (let i = 0; i < d.length; i += 2205) { let s = 0; for (let j = i; j < i + 2205; j++) { const v = Math.abs(d[j]); if (v > peak) peak = v; s += v * v; } sum += s; run = Math.sqrt(s / 2205) < 0.002 ? run + 0.1 : 0; if (i > 2 * 22050) gap = Math.max(gap, run); }
+      out[mood] = { peak: +peak.toFixed(2), rms: +Math.sqrt(sum / d.length).toFixed(3), silentSec: +gap.toFixed(1) };
+    }
+    return out;
+  });
+  const on = s => p.click(`[data-do="${s}"]`), state = f => p.evaluate(f);
+  // Where a tile is on screen, so the mouse can click it.
+  const spot = (pick) => p.evaluate(src => {
+    const { ui, scene } = window.mars, ok = eval(src), w = innerWidth, h = innerHeight;
+    scene.controls.update(); scene.camera.updateMatrixWorld();
+    for (let y = 90; y < h - 150; y += 14) for (let x = 400; x < w - 325; x += 14) { const t = scene.pick(x, y); if (t && ok(t, ui)) return [x, y]; }
+    return null;
+  }, pick);
+  await on('level:easy'); await on('new');
+  await state(() => mars.scene.setDay(0.13));
+  let at = null;
+  for (let i = 0; i < 6 && !at; i++) { at = await spot('(t, ui) => { const n = (k, d) => Object.values(ui.g.tiles).filter(o => o.terrain === k && Math.max(Math.abs(o.q-t.q),Math.abs(o.r-t.r),Math.abs(o.q+o.r-t.q-t.r)) <= d).length; return ui.sites().includes(t) && n("ice", 2) && n("ore", 2); }'); if (!at) await on('map'); }
+  await p.mouse.click(...at); await on('land');
+  ok('landed', await state(() => mars.ui.g.phase === 'play' && mars.ui.g.buildings.length === 1));
+  await p.waitForTimeout(2500);
+  for (const type of ['solar', 'ice', 'electro', 'green']) {
+    if (!await p.$(`[data-do="pick:${type}"]`)) await on('palette');
+    await on('pick:' + type);
+    // Bring a good tile into view first, as a player would.
+    const good = await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, ui.placing, t.q, t.r)); if (t) scene.flyTo(t, true); return !!t; });
+    if (!good) { ok('a place for ' + type, false); continue; }
+    const xy = await spot('(t, ui) => !mars.canPlace(ui.g, ui.placing, t.q, t.r)');
+    if (xy) await p.mouse.click(...xy);
+    ok('built ' + type, await state(`mars.ui.g.buildings.some(b => b.type === '${type}')`), xy);
+  }
+  if (shots) await p.screenshot({ path: shots + '/play1.png' });
+  await on('open:research'); if (shots) await p.screenshot({ path: shots + '/research.png' });
+  await on('tech:recycling'); await on('close');
+  ok('researching', await state(() => mars.ui.g.research === 'recycling'));
+  for (let i = 0; i < 7; i++) { if (await p.$('[data-do="choose:1"]')) await on('choose:1'); await p.keyboard.press(' '); }
+  ok('months pass, Ares 2 lands', await state(() => mars.ui.g.turn >= 6 && mars.ui.g.people === 10), await state(() => [mars.ui.g.turn, mars.ui.g.people]));
+  await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 17; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });
+  await on('open:earth'); for (let i = 0; i < 4; i++) await on('more:crew'); await on('more:parts');
+  await on('launch'); ok('ship launched', await state(() => mars.ui.g.ships.length === 1 && mars.ui.g.ships[0].cargo.crew === 4));
+  if (shots) await p.screenshot({ path: shots + '/earth.png' });
+  await on('close'); await on('open:menu'); await on('open:help'); await p.keyboard.press('Escape');
+  const before = await state(() => mars.ui.g.turn);
+  await on('skip'); await p.waitForTimeout(2500);
+  ok('skip ahead moves on', await state(() => mars.ui.g.turn) > before);
+  await p.reload(); await ready(p); await on('continue');
+  ok('save survives a reload', await state(() => mars.ui.g.turn) > before);
+  const levels = await music;
+  ok('music is heard and does not clip', Object.values(levels).every(l => l.peak < 1 && l.rms > 0.02 && l.silentSec < 1), levels);
+  ok('no errors', !errors.length, errors);
+  await b.close(); process.exit(fail.length ? 1 : 0);
+})().catch(e => { console.log('FAIL', e.message); process.exit(1); });

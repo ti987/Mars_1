@@ -1,0 +1,187 @@
+// Every building, ship and rover, made from simple shapes merged by material.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BuildingId } from '../sim/data';
+
+const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshStandardMaterialParameters = {}) =>
+  new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
+export const MAT = {
+  hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
+  solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
+  ice: std(0xcfe8f5, 0.2, 0, { emissive: 0x5fa8c8, emissiveIntensity: 0.2 }), slab: std(0x8c7566, 0.95),
+  glass: std(0xb9e2ee, 0.08, 0.1, { transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide }),
+  glow: std(0xffe0a8, 0.5, 0, { emissive: 0xffb450, emissiveIntensity: 0.6 }),
+  cool: std(0xbdefff, 0.5, 0, { emissive: 0x58c8f0, emissiveIntensity: 1.1 }),
+};
+type Mat = keyof typeof MAT;
+type V3 = [number, number, number];
+
+class Kit {
+  private parts = new Map<Mat, THREE.BufferGeometry[]>();
+  private at = new THREE.Matrix4();
+  place(x: number, y: number, z: number, scale = 1, turn = 0) {
+    this.at.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn), new THREE.Vector3(scale, scale, scale));
+    return this;
+  }
+  add(mat: Mat, geo: THREE.BufferGeometry, p: V3 = [0, 0, 0], rot: V3 = [0, 0, 0], scale: V3 = [1, 1, 1]) {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...scale));
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    g.applyMatrix4(m.premultiply(this.at));
+    if (!this.parts.has(mat)) this.parts.set(mat, []);
+    this.parts.get(mat)!.push(g);
+    return this;
+  }
+  box(mat: Mat, w: number, h: number, d: number, p: V3, rot?: V3) { return this.add(mat, new THREE.BoxGeometry(w, h, d), [p[0], p[1] + h / 2, p[2]], rot); }
+  cyl(mat: Mat, r1: number, r2: number, h: number, p: V3, rot?: V3, seg = 20) { return this.add(mat, new THREE.CylinderGeometry(r1, r2, h, seg), [p[0], p[1] + h / 2, p[2]], rot); }
+  dome(mat: Mat, r: number, p: V3, squash = 1) { return this.add(mat, new THREE.SphereGeometry(r, 28, 12, 0, 6.2832, 0, Math.PI / 2), p, [0, 0, 0], [1, squash, 1]); }
+  ball(mat: Mat, r: number, p: V3, s: V3 = [1, 1, 1]) { return this.add(mat, new THREE.SphereGeometry(r, 14, 10), p, [0, 0, 0], s); }
+  ring(mat: Mat, r: number, t: number, p: V3, rot: V3 = [Math.PI / 2, 0, 0]) { return this.add(mat, new THREE.TorusGeometry(r, t, 8, 32), p, rot); }
+  done(): THREE.Group {
+    const g = new THREE.Group();
+    this.parts.forEach((list, mat) => {
+      const m = new THREE.Mesh(mergeGeometries(list), MAT[mat]);
+      m.castShadow = mat !== 'glass'; m.receiveShadow = mat !== 'glass';
+      g.add(m);
+    });
+    return g;
+  }
+}
+const around = (n: number, f: (a: number, i: number) => void, off = 0) => { for (let i = 0; i < n; i++) f(off + i / n * Math.PI * 2, i); };
+
+const UNIT: Record<BuildingId, (k: Kit) => void> = {
+  hub(k) {
+    around(4, a => { k.cyl('dark', 0.05, 0.05, 0.95, [Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72], [Math.sin(a) * 0.35, 0, -Math.cos(a) * -0.35]); k.cyl('grey', 0.2, 0.22, 0.06, [Math.cos(a) * 0.86, 0, Math.sin(a) * 0.86]); }, 0.785);
+    k.cyl('dark', 0.35, 0.5, 0.3, [0, 0.25, 0]).cyl('hull', 0.72, 0.78, 1.1, [0, 0.55, 0], undefined, 28).cyl('trim', 0.785, 0.785, 0.12, [0, 0.85, 0], undefined, 28);
+    k.cyl('hull', 0.3, 0.72, 0.65, [0, 1.65, 0], undefined, 28).cyl('grey', 0.3, 0.3, 0.12, [0, 2.3, 0]).cyl('dark', 0.015, 0.015, 0.7, [0, 2.4, 0]);
+    around(8, a => k.ball('glow', 0.085, [Math.cos(a) * 0.75, 1.3, Math.sin(a) * 0.75]));
+    k.box('grey', 0.36, 0.05, 1.1, [0, 0.28, 1.1], [0.5, 0, 0]);
+  },
+  electro(k) {
+    k.box('hull', 1.1, 0.7, 0.8, [-0.2, 0, -0.35]).box('trim', 1.12, 0.1, 0.82, [-0.2, 0.45, -0.35]).box('glow', 0.5, 0.14, 0.02, [-0.2, 0.2, 0.06]);
+    around(3, (_a, i) => { k.ball('hull', 0.32, [-0.75 + i * 0.75, 0.5, 0.7]); k.cyl('dark', 0.2, 0.24, 0.25, [-0.75 + i * 0.75, 0, 0.7]); k.ring('cool', 0.32, 0.02, [-0.75 + i * 0.75, 0.5, 0.7]); });
+    k.cyl('grey', 0.09, 0.09, 1.3, [0.65, 0, -0.5]).cyl('grey', 0.12, 0.12, 0.1, [0.65, 1.3, -0.5]).cyl('grey', 0.05, 0.05, 1.5, [0, 0.0, 0.32], [0, 0, 0]);
+  },
+  ice(k) {
+    around(4, a => k.cyl('trim', 0.045, 0.045, 1.95, [Math.cos(a) * 0.32, 0, Math.sin(a) * 0.32], [-Math.sin(a) * 0.17, 0, Math.cos(a) * 0.17], 8), 0.785);
+    k.box('grey', 0.4, 0.22, 0.4, [0, 1.75, 0]).cyl('dark', 0.06, 0.06, 1.8, [0, 0, 0]).cyl('ice', 0.5, 0.62, 0.12, [0, 0, 0]);
+    k.cyl('hull', 0.36, 0.36, 0.8, [1, 0, 0.3]).dome('hull', 0.36, [1, 0.8, 0.3], 0.5).ring('cool', 0.365, 0.025, [1, 0.55, 0.3]);
+    k.box('hull', 0.6, 0.45, 0.5, [-0.95, 0, 0.35]).box('glow', 0.3, 0.12, 0.02, [-0.95, 0.18, 0.61]);
+  },
+  green(k) {
+    for (const z of [-0.62, 0.62]) {
+      k.box('grey', 2.1, 0.1, 1.0, [0, 0, z]).box('soil', 1.95, 0.08, 0.85, [0, 0.1, z]);
+      k.add('glass', new THREE.CylinderGeometry(0.5, 0.5, 2.1, 20, 1, false, 0, Math.PI), [0, 0.1, z], [0, 0, Math.PI / 2], [1.25, 1, 1]);
+      for (const x of [-1.05, -0.35, 0.35, 1.05]) k.add('hull', new THREE.TorusGeometry(0.5, 0.03, 6, 16, Math.PI), [x, 0.1, z], [0, Math.PI / 2, 0], [1, 1.25, 1]);
+      for (let i = 0; i < 13; i++) for (const dz of [-0.25, 0, 0.25]) k.ball(i % 3 ? 'leaf' : 'leaf2', 0.085 + (i * 7 % 5) * 0.012, [-0.88 + i * 0.147, 0.22, z + dz], [1, 1.4, 1]);
+      k.box('glow', 1.9, 0.03, 0.05, [0, 0.62, z]);
+    }
+    k.box('hull', 0.4, 0.5, 0.5, [1.15, 0, 0]);
+  },
+  solar(k) {
+    for (const x of [-0.85, 0, 0.85]) for (const z of [-0.55, 0.6]) {
+      k.cyl('dark', 0.035, 0.035, 0.45, [x, 0, z]);
+      k.add('solar', new THREE.BoxGeometry(0.76, 0.035, 0.95), [x, 0.5, z], [0.42, 0, 0]);
+      k.add('grey', new THREE.BoxGeometry(0.8, 0.025, 1.0), [x, 0.48, z], [0.42, 0, 0]);
+      for (const l of [-0.19, 0, 0.19]) k.add('grey', new THREE.BoxGeometry(0.012, 0.045, 0.95), [x + l, 0.5, z], [0.42, 0, 0]);
+    }
+  },
+  battery(k) {
+    k.box('grey', 1.9, 0.08, 1.5, [0, 0, 0]);
+    for (const x of [-0.6, 0, 0.6]) for (const z of [-0.36, 0.36]) k.box('hull', 0.46, 0.8, 0.54, [x, 0.08, z]).box('cool', 0.3, 0.07, 0.56, [x, 0.6, z]).box('trim', 0.48, 0.06, 0.56, [x, 0.2, z]);
+  },
+  reactor(k) {
+    k.cyl('hull', 0.62, 0.7, 1.0, [0, 0, 0], undefined, 28).dome('hull', 0.62, [0, 1.0, 0], 0.7).ring('trim', 0.66, 0.05, [0, 0.72, 0]).ring('cool', 0.64, 0.03, [0, 0.95, 0]);
+    around(6, a => k.add('dark', new THREE.BoxGeometry(0.75, 0.75, 0.04), [Math.cos(a) * 1.08, 0.5, Math.sin(a) * 1.08], [0, -a, 0]));
+    around(6, a => k.box('grey', 0.08, 0.95, 0.08, [Math.cos(a) * 0.78, 0, Math.sin(a) * 0.78]));
+  },
+  mine(k) {
+    k.box('grey', 1.0, 0.75, 0.8, [-0.55, 0, -0.35]).box('trim', 1.02, 0.12, 0.82, [-0.55, 0.6, -0.35]).box('glow', 0.5, 0.12, 0.02, [-0.55, 0.3, 0.06]);
+    k.cyl('dark', 0.17, 0.2, 1.5, [-0.8, 0, -0.5]).cyl('glow', 0.13, 0.13, 0.03, [-0.8, 1.5, -0.5]);
+    k.add('dark', new THREE.BoxGeometry(1.7, 0.1, 0.32), [0.5, 0.5, 0.35], [0, 0.35, 0.45]);
+    k.cyl('dark', 0.05, 0.62, 0.5, [1.0, 0, -0.65], undefined, 9).cyl('slab', 0.05, 0.42, 0.36, [0.45, 0, -0.95], undefined, 8);
+    k.add('trim', new THREE.CylinderGeometry(0.4, 0.4, 0.16, 10), [1.05, 0.35, 0.62], [Math.PI / 2, 0, 0.35]);
+    around(8, a => k.add('dark', new THREE.BoxGeometry(0.12, 0.2, 0.22), [1.05 + Math.cos(a) * 0.42, 0.35 + Math.sin(a) * 0.42, 0.62], [0, 0, a]));
+  },
+  shop(k) {
+    k.box('hull', 2.0, 0.75, 1.3, [0, 0, 0]);
+    for (const x of [-0.66, 0, 0.66]) k.add('grey', new THREE.CylinderGeometry(0.33, 0.33, 1.3, 16, 1, false, 0, Math.PI), [x, 0.75, 0], [Math.PI / 2, 0, Math.PI / 2]);
+    k.box('trim', 0.7, 0.55, 0.03, [0, 0, 0.66]).box('glow', 0.4, 0.13, 0.02, [-0.7, 0.45, 0.66]).box('glow', 0.4, 0.13, 0.02, [0.7, 0.45, 0.66]);
+    k.cyl('dark', 0.08, 0.08, 0.7, [0.8, 0.8, -0.45]).box('grey', 0.35, 0.3, 0.35, [0.55, 0, 0.95]).box('trim', 0.25, 0.2, 0.25, [0.95, 0, 0.9]);
+  },
+  depot(k) {
+    for (const [x, z] of [[-0.6, -0.5], [0.6, -0.5]]) k.cyl('hull', 0.48, 0.48, 1.0, [x, 0, z]).dome('hull', 0.48, [x, 1.0, z], 0.45).ring('trim', 0.485, 0.03, [x, 0.75, z]);
+    for (const [x, y, z, m] of [[-0.8, 0, 0.55, 'trim'], [-0.15, 0, 0.6, 'grey'], [0.55, 0, 0.6, 'hull'], [-0.5, 0.36, 0.57, 'hull'], [0.2, 0.36, 0.6, 'trim']] as [number, number, number, Mat][])
+      k.box(m, 0.58, 0.35, 0.45, [x, y, z]);
+  },
+  pad(k) {
+    k.cyl('grey', 1.5, 1.6, 0.12, [0, 0, 0], undefined, 6).cyl('dark', 1.35, 1.35, 0.03, [0, 0.12, 0], undefined, 40).ring('trim', 1.05, 0.04, [0, 0.16, 0]).ring('hull', 0.55, 0.03, [0, 0.16, 0]);
+    k.box('hull', 0.1, 0.02, 0.6, [-0.17, 0.15, 0]).box('hull', 0.1, 0.02, 0.6, [0.17, 0.15, 0]).box('hull', 0.3, 0.02, 0.1, [0, 0.15, 0]);
+    around(6, a => k.cyl('cool', 0.05, 0.05, 0.12, [Math.cos(a) * 1.3, 0.12, Math.sin(a) * 1.3]));
+  },
+  habitat(k) {
+    k.cyl('grey', 1.12, 1.18, 0.18, [0, 0, 0], undefined, 32).dome('hull', 1.08, [0, 0.18, 0], 0.82).ring('trim', 1.05, 0.045, [0, 0.3, 0]);
+    around(9, a => k.ball('glow', 0.13, [Math.cos(a) * 0.94, 0.62, Math.sin(a) * 0.94], [1, 1, 1]), 0.2);
+    k.cyl('glass', 0.28, 0.28, 0.12, [0, 1.02, 0]).box('hull', 0.55, 0.5, 0.6, [0, 0, 1.15]).box('dark', 0.3, 0.36, 0.02, [0, 0.02, 1.46]);
+  },
+  tube(k) {
+    k.add('slab', new THREE.SphereGeometry(1.25, 9, 6, 0, 6.2832, 0, Math.PI / 2), [0, 0, 0], [0, 0.3, 0], [1.05, 0.62, 0.95]);
+    k.add('dark', new THREE.CylinderGeometry(0.55, 0.55, 0.5, 20), [0, 0.3, 0.98], [Math.PI / 2, 0, 0]).add('hull', new THREE.TorusGeometry(0.55, 0.07, 8, 24), [0, 0.3, 1.24]);
+    k.box('glow', 0.5, 0.4, 0.02, [0, 0.12, 1.24]);
+    around(5, a => k.cyl('hull', 0.13, 0.13, 0.25, [Math.cos(a) * 0.6, 0.55, Math.sin(a) * 0.5]).cyl('glow', 0.1, 0.1, 0.03, [Math.cos(a) * 0.6, 0.8, Math.sin(a) * 0.5]), 0.5);
+  },
+  lab(k) {
+    k.add('hull', new THREE.CapsuleGeometry(0.42, 1.2, 6, 18), [0, 0.45, -0.35], [0, 0, Math.PI / 2]).add('hull', new THREE.CapsuleGeometry(0.36, 0.7, 6, 18), [0.1, 0.4, 0.45], [Math.PI / 2, 0, 0]);
+    for (const x of [-0.6, -0.2, 0.2, 0.6]) k.box('cool', 0.22, 0.13, 0.02, [x, 0.5, 0.05]);
+    k.ring('trim', 0.43, 0.03, [-0.75, 0.45, -0.35], [0, Math.PI / 2, 0]).ring('trim', 0.43, 0.03, [0.75, 0.45, -0.35], [0, Math.PI / 2, 0]);
+    k.cyl('dark', 0.04, 0.04, 0.7, [-0.75, 0.0, 0.65]);
+    k.add('hull', new THREE.SphereGeometry(0.48, 20, 8, 0, 6.2832, 0, 1), [-0.75, 1.1, 0.65], [Math.PI - 0.7, 0, 0.3]).ball('trim', 0.05, [-0.68, 1.12, 0.85]);
+  },
+  med(k) {
+    k.cyl('hull', 0.85, 0.9, 0.7, [0, 0, 0], undefined, 8).cyl('grey', 0.9, 0.9, 0.08, [0, 0.7, 0], undefined, 8);
+    k.box('trim', 0.7, 0.05, 0.22, [0, 0.78, 0]).box('trim', 0.22, 0.05, 0.7, [0, 0.781, 0]);
+    around(8, a => k.add('glow', new THREE.BoxGeometry(0.03, 0.18, 0.34), [Math.cos(a) * 0.82, 0.4, Math.sin(a) * 0.82], [0, -a, 0]), Math.PI / 8);
+    k.box('hull', 0.5, 0.45, 0.5, [0, 0, 1.0]);
+  },
+  park(k) {
+    k.cyl('grey', 1.32, 1.36, 0.14, [0, 0, 0], undefined, 36).cyl('leaf', 1.24, 1.24, 0.04, [0, 0.14, 0], undefined, 36).dome('glass', 1.27, [0, 0.14, 0], 0.95);
+    around(6, a => k.add('hull', new THREE.TorusGeometry(1.27, 0.022, 6, 24, Math.PI), [0, 0.14, 0], [0, a / 2, 0], [1, 0.95, 1]));
+    const trees: [number, number, number][] = [[-0.5, -0.4, 1], [0.45, -0.5, 0.8], [0.6, 0.35, 1.05], [-0.65, 0.4, 0.75], [0, 0.7, 0.7], [-0.05, -0.8, 0.65]];
+    for (const [x, z, s] of trees) k.cyl('soil', 0.035, 0.05, 0.3 * s, [x, 0.16, z], undefined, 6).ball('leaf2', 0.21 * s, [x, 0.16 + 0.42 * s, z], [1, 1.2, 1]).ball('leaf', 0.16 * s, [x + 0.08, 0.16 + 0.55 * s, z + 0.05]);
+    k.cyl('cool', 0.26, 0.26, 0.02, [0, 0.18, 0]);
+  },
+};
+const LAYOUT: Record<number, [number, number, number, number][]> = {
+  1: [[0, 0, 1, 0]], 2: [[-0.66, 0.36, 0.66, 0], [0.66, -0.36, 0.66, 0.6]], 3: [[-0.74, 0.42, 0.6, 0], [0.74, 0.42, 0.6, 0.5], [0, -0.82, 0.6, 0]],
+};
+const cache = new Map<string, THREE.Group>();
+export function buildingModel(type: BuildingId, level: number): THREE.Group {
+  const id = type + level;
+  if (!cache.has(id)) {
+    const k = new Kit();
+    if (type !== 'pad') k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], [0, Math.PI / 6, 0], 6);
+    for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); UNIT[type](k); }
+    cache.set(id, k.done());
+  }
+  return cache.get(id)!.clone();
+}
+export function shipModel(): THREE.Group {
+  const k = new Kit();
+  k.cyl('hull', 0.5, 0.5, 3.2, [0, 0.5, 0], undefined, 28).add('hull', new THREE.SphereGeometry(0.5, 28, 14, 0, 6.2832, 0, Math.PI / 2), [0, 3.7, 0], [0, 0, 0], [1, 2, 1]);
+  k.cyl('dark', 0.505, 0.505, 1.4, [0, 0.5, 0], undefined, 28).cyl('trim', 0.51, 0.51, 0.12, [0, 2.2, 0], undefined, 28).cyl('dark', 0.25, 0.36, 0.3, [0, 0.22, 0]);
+  around(4, a => { k.add('dark', new THREE.BoxGeometry(0.6, 0.9, 0.06), [Math.cos(a) * 0.65, 0.75, Math.sin(a) * 0.65], [0, -a, 0]); k.cyl('grey', 0.03, 0.05, 0.7, [Math.cos(a) * 0.85, 0, Math.sin(a) * 0.85]); });
+  around(5, a => k.ball('glow', 0.08, [Math.cos(a) * 0.46, 3.4, Math.sin(a) * 0.46]));
+  return k.done();
+}
+export function roverModel(): THREE.Group {
+  const k = new Kit();
+  k.box('hull', 0.34, 0.16, 0.2, [0, 0.1, 0]).box('glass', 0.12, 0.12, 0.19, [0.1, 0.24, 0]).box('trim', 0.16, 0.06, 0.2, [-0.08, 0.26, 0]).box('glow', 0.02, 0.05, 0.16, [0.17, 0.15, 0]);
+  for (const x of [-0.13, 0, 0.13]) for (const z of [-0.13, 0.13]) k.add('dark', new THREE.CylinderGeometry(0.065, 0.065, 0.06, 10), [x, 0.065, z], [Math.PI / 2, 0, 0]);
+  return k.done();
+}
+export function craneModel(): THREE.Group {
+  const k = new Kit();
+  k.cyl('trim', 0.05, 0.07, 2.2, [1.15, 0, -0.75], undefined, 6).add('trim', new THREE.BoxGeometry(1.9, 0.07, 0.07), [0.45, 2.2, -0.45], [0, -0.42, 0]).cyl('dark', 0.012, 0.012, 0.8, [-0.2, 1.4, -0.12]).box('grey', 0.3, 0.12, 0.2, [-0.2, 1.3, -0.12]);
+  around(6, a => k.cyl('grey', 0.025, 0.025, 0.9, [Math.cos(a) * 1.35, 0, Math.sin(a) * 1.35], undefined, 5));
+  k.ring('trim', 1.35, 0.018, [0, 0.45, 0]).ring('trim', 1.35, 0.018, [0, 0.88, 0]);
+  return k.done();
+}

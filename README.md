@@ -1,0 +1,27 @@
+# Mars 1
+
+A turn-based strategy game about founding a colony on Mars, in 3D, in the browser.
+Four people land. Grow them into a colony of 100 that no longer needs Earth.
+
+- Hex map with ice, ore and lava tubes, different every game
+- Water, oxygen, food, metals, parts and power, all depending on each other
+- Launch windows and seasons worked out from the real orbits of Earth and Mars
+- Dust storms, breakdowns and events that ask you to choose
+- Music and sounds made by the game itself
+
+## Play
+
+```
+npm install
+npm run build
+```
+
+Then open `dist/index.html`. It is one file and needs no server.
+Over SSH, `npm run serve` serves it at http://localhost:8766/.
+
+The game saves itself in the browser every month.
+
+## Credits
+
+[three.js](https://threejs.org) (MIT), and the
+[Saira Semi Condensed](https://github.com/Omnibus-Type/Saira) font (SIL Open Font License 1.1).

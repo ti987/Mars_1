@@ -1,0 +1,112 @@
+import { BuildingId, CargoId, DIFFICULTY, RouteId, Stock, TechId, Terrain } from './data';
+import { DIRS, Hex, dist, key, neighbours } from './hex';
+import { chance, fbm, pick, rand, randInt } from './rng';
+
+export interface Tile extends Hex { terrain: Terrain; height: number; rich: number }
+export interface Building extends Hex {
+  id: number; type: BuildingId; level: number;
+  /** Work still to do; 0 when finished. While upgrading, the old level keeps running. */
+  todo: number; total: number; upgrading: boolean;
+  on: boolean; broken: boolean;
+}
+export interface Ship {
+  id: number; name: string; route: RouteId; left: number; due: number;
+  cargo: Partial<Record<CargoId, number>>; landed?: boolean; checked?: boolean;
+}
+export interface LogEntry { turn: number; text: string; tone: 'good' | 'bad' | 'info' }
+export interface Choice { event: string; building?: number }
+export interface Game extends Record<string, unknown> {
+  version: 1; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
+  phase: 'landing' | 'play' | 'won' | 'lost'; endless: boolean;
+  turn: number; nextId: number;
+  radius: number; tiles: Record<string, Tile>;
+  buildings: Building[]; ships: Ship[];
+  stock: Record<Stock, number>; charge: number;
+  people: number; health: number; morale: number; births: number; deaths: number;
+  funds: number; science: number; research: TechId | null; techs: TechId[];
+  storm: { left: number; strength: number } | null;
+  selfStreak: number; milestones: string[];
+  choice: Choice | null; log: LogEntry[]; autoRepair: boolean; birthPool: number;
+  history: { people: number[]; water: number[]; oxygen: number[]; food: number[] };
+}
+
+export const RADIUS = 8;
+
+/** Smooth ground height 0..1 at any tile, also beyond the map edge. */
+export const baseHeight = (seed: number, q: number, r: number) => fbm((q + r / 2) * 0.16 + 40, r * 0.866 * 0.16 + 40, seed, 3);
+
+function makeTiles(g: { rng: number }, seed: number): Record<string, Tile> {
+  const tiles: Record<string, Tile> = {};
+  for (let q = -RADIUS; q <= RADIUS; q++)
+    for (let r = Math.max(-RADIUS, -q - RADIUS); r <= Math.min(RADIUS, -q + RADIUS); r++) {
+      const x = q + r / 2, y = r * 0.866;
+      const h = baseHeight(seed, q, r);
+      const rough = fbm(x * 0.4 + 9, y * 0.4 + 9, seed + 7, 2);
+      tiles[key(q, r)] = { q, r, height: h, rich: 1, terrain: h > 0.66 ? 'mountain' : rough > 0.6 ? 'rough' : 'plain' };
+    }
+  const all = Object.values(tiles);
+  const cluster = (terrain: Terrain, count: number, min: number, max: number) => {
+    for (let n = 0; n < count; n++) {
+      let at = pick(g, all);
+      for (let tries = 0; tries < 60 && (at.terrain === 'mountain' || nearSame(at, terrain) || dist(at, { q: 0, r: 0 }) > RADIUS - 1); tries++) at = pick(g, all);
+      for (let size = randInt(g, min, max); size > 0; size--) {
+        at.terrain = terrain;
+        at.rich = Math.round((0.8 + rand(g) * 0.5) * 20) / 20;
+        const next = tiles[key(at.q + pick(g, DIRS).q, at.r + pick(g, DIRS).r)];
+        const free = neighbours(at).map(h => tiles[key(h.q, h.r)]).filter(t => t && (t.terrain === 'plain' || t.terrain === 'rough'));
+        if (!free.length) break;
+        at = next && free.includes(next) ? next : pick(g, free);
+      }
+    }
+  };
+  const nearSame = (t: Tile, terrain: Terrain) => all.some(o => o.terrain === terrain && dist(o, t) < 4);
+  cluster('ice', 7, 2, 4); cluster('ore', 6, 2, 3); cluster('tube', 4, 2, 3); cluster('crater', 5, 1, 1);
+  return tiles;
+}
+
+/** How good a landing site is; higher is better, below 0 is not allowed. */
+export function siteScore(g: Game, t: Tile): number {
+  if (t.terrain !== 'plain') return -1;
+  const near = (terrain: Terrain, d: number) => Object.values(g.tiles).filter(o => o.terrain === terrain && dist(o, t) <= d).length;
+  const room = neighbours(t).filter(h => { const o = g.tiles[key(h.q, h.r)]; return o && (o.terrain === 'plain' || o.terrain === 'rough'); }).length;
+  if (room < 3) return -1;
+  return Math.min(3, near('ice', 2)) * 2 + Math.min(3, near('ore', 2)) * 1.5 + Math.min(3, near('tube', 3)) + room * 0.3;
+}
+
+export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'normal'): Game {
+  const d = DIFFICULTY[difficulty], k = d.stores;
+  for (;; seed = (seed + 1) | 0) {
+    const h = { rng: seed };
+    const tiles = makeTiles(h, seed);
+    const g: Game = {
+      version: 1, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
+      radius: RADIUS, tiles, buildings: [], ships: [],
+      stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, parts: 32 * k }, charge: 15,
+      people: 4, health: 90, morale: 75, births: 0, deaths: 0,
+      funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
+      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0,
+      history: { people: [], water: [], oxygen: [], food: [] },
+    };
+    const good = Object.values(tiles).filter(t => siteScore(g, t) > 7).length;
+    if (good >= 4) return g;
+  }
+}
+
+export function land(g: Game, q: number, r: number): boolean {
+  const t = g.tiles[key(q, r)];
+  if (g.phase !== 'landing' || !t || siteScore(g, t) < 0) return false;
+  g.phase = 'play';
+  g.buildings.push({ id: g.nextId++, type: 'hub', q, r, level: 1, todo: 0, total: 0, upgrading: false, on: true, broken: false });
+  g.ships.push({ id: g.nextId++, name: 'Ares 2', route: 'slow', left: -3, due: 6, cargo: { crew: 6, parts: 15, metals: 40, food: 30 } });
+  say(g, 'Ares 1 is down. Four people are on Mars.', 'good');
+  say(g, 'Ares 2 is already on its way with six more. They need homes, water, air and food within 6 months.', 'info');
+  return true;
+}
+export function say(g: Game, text: string, tone: LogEntry['tone'] = 'info') {
+  g.log.push({ turn: g.turn, text, tone });
+  if (g.log.length > 200) g.log.shift();
+}
+export const has = (g: Game, t: TechId) => g.techs.includes(t);
+export const buildingAt = (g: Game, q: number, r: number) => g.buildings.find(b => b.q === q && b.r === r);
+export const running = (b: Building) => b.todo === 0 || b.upgrading;
+export const roll = (g: Game, p: number) => chance(g, p);

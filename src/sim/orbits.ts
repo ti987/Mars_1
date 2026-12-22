@@ -1,0 +1,52 @@
+// Where Earth and Mars really are: Kepler ellipses with J2000 mean elements.
+// Good to a fraction of a degree, plenty for launch windows and seasons.
+const RAD = Math.PI / 180;
+interface Elements { a: number; e: number; L0: number; rate: number; peri: number }
+export const EARTH: Elements = { a: 1.0, e: 0.0167, L0: 100.464, rate: 0.98560911, peri: 102.937 };
+export const MARS: Elements = { a: 1.52371, e: 0.0934, L0: 355.447, rate: 0.52402075, peri: 336.056 };
+
+/** Turn 0 is February 2036. */
+export const START_YEAR = 2036, START_MONTH = 1;
+const J2000 = Date.UTC(2000, 0, 1, 12);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Days since J2000 at the start of a turn (may be fractional). */
+export function daysAt(turn: number): number {
+  const whole = Math.floor(turn), f = turn - whole;
+  const at = (t: number) => (Date.UTC(START_YEAR, START_MONTH + t, 1) - J2000) / 86400000;
+  return at(whole) + (f ? f * (at(whole + 1) - at(whole)) : 0);
+}
+export function dateText(turn: number): string {
+  const m = START_MONTH + turn;
+  return MONTHS[((m % 12) + 12) % 12] + ' ' + (START_YEAR + Math.floor(m / 12));
+}
+/** Heliocentric longitude (radians) and distance (AU). */
+export function position(p: Elements, days: number): { lon: number; r: number } {
+  const M = ((p.L0 + p.rate * days - p.peri) % 360) * RAD;
+  let E = M;
+  for (let i = 0; i < 8; i++) E -= (E - p.e * Math.sin(E) - M) / (1 - p.e * Math.cos(E));
+  const nu = 2 * Math.atan2(Math.sqrt(1 + p.e) * Math.sin(E / 2), Math.sqrt(1 - p.e) * Math.cos(E / 2));
+  return { lon: nu + p.peri * RAD, r: p.a * (1 - p.e * Math.cos(E)) };
+}
+const wrap180 = (d: number) => ((d + 540) % 360 + 360) % 360 - 180;
+/** Degrees Mars is ahead of Earth. A slow transfer wants about 44. */
+export function phase(turn: number): number {
+  const d = daysAt(turn);
+  return wrap180((position(MARS, d).lon - position(EARTH, d).lon) / RAD);
+}
+export const windowOpen = (turn: number) => Math.abs(wrap180(phase(turn + 0.5) - 44)) <= 17;
+/** Months until ships can next leave Earth (0 = now). */
+export function monthsToWindow(turn: number): number {
+  let n = 0;
+  while (!windowOpen(turn + n) && n < 40) n++;
+  return n;
+}
+/** Sunlight at Mars relative to its average. */
+export const sunlight = (turn: number) => (MARS.a / position(MARS, daysAt(turn + 0.5)).r) ** 2;
+/** Mars solar longitude: 0 = northern spring, 251 = closest to the Sun. */
+export function solarLongitude(turn: number): number {
+  const lon = position(MARS, daysAt(turn + 0.5)).lon / RAD;
+  return ((lon - 85.06) % 360 + 360) % 360;
+}
+/** Big dust storms start in southern spring and summer. */
+export const stormSeason = (turn: number) => { const l = solarLongitude(turn); return l > 180 && l < 330; };

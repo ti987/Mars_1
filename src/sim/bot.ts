@@ -1,0 +1,61 @@
+// A plain rule-following player, used to test that the game can be won.
+import { BUILDINGS, BuildingId, ROUTES, TECH_ORDER } from './data';
+import { Building, Game, land, siteScore } from './state';
+import { build, canBuildType, canPlace, canResearch, canUpgrade, launch, Manifest, setResearch, shipCost, upgrade } from './actions';
+import { economy, needs } from './economy';
+import { choose, EVENTS } from './events';
+import { monthsToWindow, windowOpen } from './orbits';
+
+export function botLand(g: Game) {
+  const best = Object.values(g.tiles).sort((a, b) => siteScore(g, b) - siteScore(g, a))[0];
+  land(g, best.q, best.r);
+}
+export function botTurn(g: Game) {
+  if (g.choice) { const o = EVENTS[g.choice.event].options; choose(g, !o[0].can || o[0].can(g) ? 0 : 1); }
+  if (!g.research) { const t = TECH_ORDER.find(x => !canResearch(g, x)); if (t) setResearch(g, t); }
+  const full = (type: BuildingId) => g.buildings.filter(b => b.type === type);
+  const units = (type: BuildingId) => full(type).reduce((n, b) => n + b.level + (b.upgrading ? 1 : 0), 0);
+  const coming = g.ships.filter(s => s.due - g.turn <= 8).reduce((n, s) => n + (s.cargo.crew || 0), 0);
+  const people = g.people + coming, per = people / Math.max(1, g.people), need = needs(g);
+  const e = economy(g);
+  const add = (type: BuildingId): boolean => {
+    const spots = Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r));
+    const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough');
+    flat.sort((a, b) => b.rich - a.rich || (a.terrain === 'rough' ? 1 : 0) - (b.terrain === 'rough' ? 1 : 0));
+    const ups = full(type).filter((b: Building) => !canUpgrade(g, b));
+    if (ups.length && (!flat.length || full(type).length >= 3)) return upgrade(g, ups[0]);
+    if (flat.length && !canBuildType(g, type)) return !!build(g, type, flat[0].q, flat[0].r);
+    return false;
+  };
+  const busy = g.buildings.filter(b => b.todo > 0);
+  if (busy.reduce((n, b) => n + b.todo, 0) > e.work * 3) return;
+  const pending = (t: BuildingId) => busy.some(b => b.type === t);
+  const drill = g.techs.includes('drilling') ? 1.4 : 1, crop = g.techs.includes('crops') ? 1.35 : 1;
+  const wantFood = need.food * per * 1.12 / (7 * crop), greens = units('green');
+  const wantAir = Math.max(0, need.oxygen * per * 1.12 - greens * 2) / 11;
+  const wantWater = (need.water * per * 1.15 + wantFood * 3 + wantAir * 6 + units('park')) / (12 * drill);
+  const list: [boolean, BuildingId][] = [
+    [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && g.stock.parts > 20 ? 'reactor' : 'solar'],
+    [units('ice') < wantWater, 'ice'], [units('electro') < wantAir, 'electro'], [units('mine') < 1, 'mine'], [greens < wantFood, 'green'],
+    [e.housing < people && !pending('habitat') && !pending('tube'), g.techs.includes('tubes') && Object.values(g.tiles).some(t => !canPlace(g, 'tube', t.q, t.r)) ? 'tube' : 'habitat'],
+    [units('lab') < 1 + Math.floor(g.people / 14), 'lab'],
+    [units('mine') < 1 + Math.floor(g.people / 9), 'mine'],
+    [units('shop') < Math.ceil(g.people / 25), 'shop'],
+    [units('battery') < 1 + Math.floor(g.people / 25), 'battery'],
+    [units('med') < Math.ceil(g.people / 30), 'med'],
+    [units('depot') < Math.floor(g.people / 16), 'depot'], [full('pad').length < 1 && g.people >= 10, 'pad'],
+    [units('park') < Math.floor(g.people / 14), 'park'],
+    [e.housing < people + 14 && monthsToWindow(g.turn) < 12, 'habitat'],
+  ];
+  for (const [want, type] of list) if (want && !add(type)) {
+    const c = canBuildType(g, type);
+    if (c.startsWith('Needs')) break;             // save up for it
+  }
+  if (windowOpen(g.turn)) for (let n = 0; n < 6; n++) {
+    const room = economy(g).housing - g.people - g.ships.reduce((k, s) => k + (s.cargo.crew || 0), 0) + 10;
+    const m: Manifest = { crew: Math.max(0, Math.min(15, room)), parts: 0 };
+    m.parts = Math.min(10, Math.floor((ROUTES.slow.mass - m.crew! * 2) / 2));
+    while (shipCost(g, 'slow', m).price > g.funds && m.parts! > 2) m.parts!--;
+    if (!launch(g, 'slow', m)) break;
+  }
+}

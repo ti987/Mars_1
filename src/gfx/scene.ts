@@ -1,0 +1,315 @@
+import * as THREE from 'three';
+import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
+import { BUILD_ORDER, BuildingId } from '../sim/data';
+import { Building, Game, Tile, buildingAt, running } from '../sim/state';
+import { Economy, economy } from '../sim/economy';
+import { DIRS, Hex } from '../sim/hex';
+import { MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
+import { S, Terrain, corner, hexX, hexZ } from './terrain';
+
+interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; why: string }
+interface Landing { mesh: THREE.Group; flame: THREE.Mesh; light: THREE.PointLight; x: number; y: number; z: number; t: number }
+interface Rover { mesh: THREE.Group; from: THREE.Vector3; to: THREE.Vector3; f: number; wait: number }
+const DAY = 150;                     // seconds for one day on screen
+const LAND = 6, STAY = 7, RISE = 6;  // ship animation, seconds
+const mix = (a: number, b: number, f: number) => a + (b - a) * f;
+const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+
+export class Scene {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(42, 1, 0.5, 700);
+  controls: MapControls;
+  terrain!: Terrain;
+  daylight = true;                   // false: always day
+  touring = true;                    // slow turn behind the title
+  onLand: (stage: 'start' | 'down') => void = () => {};
+  private g!: Game;
+  private world = new THREE.Group();
+  private shown = new Map<number, Shown>();
+  private links = new THREE.Group();
+  private sun = new THREE.DirectionalLight(0xffe6c8, 3);
+  private sky = new THREE.HemisphereLight(0xffc9a0, 0x6b3423, 1);
+  private dome: THREE.Mesh;
+  private stars: THREE.Points;
+  private dust: THREE.Points;
+  private hoverMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }));
+  private selectMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x8fdcff, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
+  private zoneMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x7fe0ff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+  private ghost: THREE.Group | null = null; private ghostType = '';
+  private landings: Landing[] = [];
+  private rovers: Rover[] = [];
+  private clock = new THREE.Clock();
+  private time = DAY * 0.12; private storm = 0;
+  private focus: THREE.Vector3 | null = null;
+  private badges: Record<string, THREE.Texture> = {};
+  private ray = new THREE.Raycaster();
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.scene.fog = new THREE.FogExp2(0xd9a273, 0.008);
+    this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera; sc.left = sc.bottom = -34; sc.right = sc.top = 34; sc.near = 1; sc.far = 170;
+    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.05;
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 20), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { sunDir: { value: new THREE.Vector3(0, 1, 0) }, top: { value: new THREE.Color() }, low: { value: new THREE.Color() }, glow: { value: 0 } },
+      vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      // Mars sunsets are blue: fine dust scatters blue light forward, close to the Sun.
+      fragmentShader: `varying vec3 d; uniform vec3 sunDir, top, low; uniform float glow;
+        void main(){ vec3 n = normalize(d); float s = max(dot(n, sunDir), 0.0);
+          vec3 c = mix(low, top, smoothstep(0.0, 0.55, n.y));
+          c += vec3(0.25, 0.52, 0.8) * (pow(s, 7.0) * 0.42 + pow(s, 40.0) * 0.6) * glow;
+          c += vec3(1.0, 0.97, 0.9) * smoothstep(0.9993, 0.9997, s) * 2.0;
+          gl_FragColor = vec4(c, 1.0); }`,
+    }));
+    const st: number[] = [];
+    for (let i = 0; i < 1300; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(460); v.y = Math.abs(v.y); st.push(v.x, v.y, v.z); }
+    this.stars = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(st, 3)),
+      new THREE.PointsMaterial({ color: 0xffffff, size: 1.7, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+    const du: number[] = [];
+    for (let i = 0; i < 2600; i++) du.push((Math.random() - 0.5) * 80, Math.random() * 16, (Math.random() - 0.5) * 80);
+    this.dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(du, 3)),
+      new THREE.PointsMaterial({ color: 0xffc89a, size: 0.16, transparent: true, opacity: 0, depthWrite: false, map: blob() }));
+    this.dust.frustumCulled = false;
+    this.scene.add(this.dome, this.stars, this.dust, this.sun, this.sun.target, this.sky, this.world, this.links, this.hoverMesh, this.selectMesh, this.zoneMesh);
+    this.controls = new MapControls(this.camera, canvas);
+    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.09, minDistance: 9, maxDistance: 62, minPolarAngle: 0.25, maxPolarAngle: 1.36, zoomToCursor: true });
+    this.controls.addEventListener('start', () => { this.focus = null; });
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+  }
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+  /** Small pictures of the buildings for the menus. */
+  thumbnails(): Record<string, string> {
+    const out: Record<string, string> = {}, r = this.renderer, n = 144;
+    const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, 1, 0.1, 50), key = new THREE.DirectionalLight(0xfff0dc, 3.4);
+    key.position.set(3, 6, 5); s.add(key, new THREE.HemisphereLight(0xcfe6f5, 0x7a4a35, 2));
+    cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0);
+    const old = r.getPixelRatio();
+    r.setPixelRatio(1); r.setSize(n, n, false); r.setClearColor(0, 0);
+    const copy = document.createElement('canvas'); copy.width = copy.height = n;
+    for (const id of ['hub', ...BUILD_ORDER] as BuildingId[]) {
+      const m = buildingModel(id, 1); s.add(m); r.render(s, cam); s.remove(m);
+      const x = copy.getContext('2d')!; x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');
+    }
+    r.setPixelRatio(old); this.resize();
+    return out;
+  }
+  setGame(g: Game) {
+    this.g = g;
+    this.world.clear(); this.shown.clear(); this.links.clear(); this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
+    if (this.terrain) this.terrain.group.traverse(o => { (o as THREE.Mesh).geometry?.dispose(); });
+    this.terrain = new Terrain(g); this.world.add(this.terrain.group);
+    this.hover(null); this.select(null); this.zone(null);
+    const hub = g.buildings[0], x = hub ? hexX(hub) : 0, z = hub ? hexZ(hub) : 0;
+    this.controls.target.set(x, this.terrain.heightAt(x, z), z);
+    this.camera.position.set(x + 4, this.controls.target.y + (hub ? 17 : 34), z + (hub ? 21 : 34));
+    this.storm = g.storm ? g.storm.strength : 0;
+    this.sync();
+  }
+  flyTo(h: Hex, close = false) {
+    const at = new THREE.Vector3(hexX(h), this.terrain.tileY(h.q, h.r), hexZ(h));
+    this.focus = close ? null : at;           // glide there, or jump close to it
+    if (close) { this.controls.target.copy(at); this.camera.position.copy(at).add(new THREE.Vector3(5, 15, 19)); this.controls.update(); }
+  }
+  /** Bring the buildings on screen in line with the game. */
+  sync(e: Economy = economy(this.g)) {
+    const g = this.g, live = new Set<number>();
+    let changed = false;
+    for (const b of g.buildings) {
+      live.add(b.id);
+      const sig = b.type + b.level + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
+      let s = this.shown.get(b.id);
+      if (!s || s.sig !== sig) {
+        if (s) this.world.remove(s.group);
+        const group = new THREE.Group(), model = buildingModel(b.type, b.level);
+        model.name = 'model'; group.add(model);
+        if (b.todo > 0) group.add(craneModel());
+        group.position.set(hexX(b), this.terrain.heightAt(hexX(b), hexZ(b)) + 0.05, hexZ(b));
+        group.rotation.y = b.type === 'solar' ? 0 : (b.id % 6) * Math.PI / 3;
+        this.world.add(group);
+        s = { group, sig, why: '' }; this.shown.set(b.id, s); changed = true;
+      }
+      const m = s.group.getObjectByName('model')!;
+      m.scale.y = running(b) ? 1 : 0.12 + 0.88 * (1 - b.todo / b.total);
+      const why = b.todo > 0 && !b.upgrading ? '' : e.run[b.id]?.why || '';
+      const kind = why === 'Broken down' ? 'broken' : why === 'No power' ? 'power' : why.startsWith('Needs') ? 'crew' : why === 'Switched off' ? 'off' : why.startsWith('Short') ? 'short' : '';
+      if (kind !== s.why) {
+        if (s.badge) s.group.remove(s.badge);
+        s.badge = undefined; s.why = kind;
+        if (kind) {
+          s.badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.badge(kind), depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
+          s.badge.scale.setScalar(0.042); s.badge.position.y = 2.7; s.badge.renderOrder = 5; s.group.add(s.badge);
+        }
+      }
+    }
+    this.shown.forEach((s, id) => { if (!live.has(id)) { this.world.remove(s.group); this.shown.delete(id); changed = true; } });
+    if (changed) { this.terrain.clear(); this.makeLinks(); }
+    const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
+    while (this.rovers.length < want) { const mesh = roverModel(); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
+    while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
+  }
+  private makeLinks() {
+    this.links.clear();
+    const done = this.g.buildings.filter(running);
+    const geo = new THREE.CylinderGeometry(0.11, 0.11, 1, 10);
+    for (const a of done) for (const d of DIRS.slice(0, 3)) {
+      const b = buildingAt(this.g, a.q + d.q, a.r + d.r);
+      if (!b || !running(b)) continue;
+      const p = new THREE.Vector3(hexX(a), 0, hexZ(a)), q = new THREE.Vector3(hexX(b), 0, hexZ(b)), u = q.clone().sub(p).normalize();
+      p.addScaledVector(u, 1.15); q.addScaledVector(u, -1.15);
+      p.y = this.terrain.heightAt(p.x, p.z) + 0.14; q.y = this.terrain.heightAt(q.x, q.z) + 0.14;
+      const m = new THREE.Mesh(geo, MAT.hull);
+      m.position.copy(p).add(q).multiplyScalar(0.5); m.scale.y = p.distanceTo(q);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.sub(p).normalize());
+      m.castShadow = m.receiveShadow = true; this.links.add(m);
+    }
+  }
+  private badge(kind: string): THREE.Texture {
+    if (this.badges[kind]) return this.badges[kind];
+    const c = document.createElement('canvas'); c.width = c.height = 96;
+    const x = c.getContext('2d')!;
+    x.fillStyle = kind === 'broken' ? '#d8402f' : kind === 'off' ? '#5b6b74' : '#e59a2c';
+    x.beginPath(); x.arc(48, 48, 42, 0, 7); x.fill(); x.lineWidth = 5; x.strokeStyle = '#fff'; x.stroke();
+    x.fillStyle = x.strokeStyle = '#fff'; x.lineWidth = 9; x.lineCap = 'round';
+    x.beginPath();
+    if (kind === 'power') { x.moveTo(54, 18); x.lineTo(30, 54); x.lineTo(46, 54); x.lineTo(41, 78); x.lineTo(66, 42); x.lineTo(50, 42); x.fill(); }
+    else if (kind === 'crew') { x.arc(48, 34, 12, 0, 7); x.fill(); x.beginPath(); x.arc(48, 72, 21, Math.PI, 0); x.fill(); }
+    else if (kind === 'off') { x.arc(48, 50, 20, -0.9, 4.04); x.stroke(); x.beginPath(); x.moveTo(48, 22); x.lineTo(48, 46); x.stroke(); }
+    else if (kind === 'short') { x.moveTo(48, 20); x.quadraticCurveTo(76, 54, 48, 74); x.quadraticCurveTo(20, 54, 48, 20); x.fill(); }
+    else { x.moveTo(48, 22); x.lineTo(48, 52); x.stroke(); x.beginPath(); x.arc(48, 70, 6, 0, 7); x.fill(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return (this.badges[kind] = t);
+  }
+  pick(px: number, py: number): Tile | null {
+    this.ray.setFromCamera(new THREE.Vector2(px / window.innerWidth * 2 - 1, 1 - py / window.innerHeight * 2), this.camera);
+    return this.terrain.pick(this.ray.ray);
+  }
+  private over(m: THREE.Mesh, tiles: Hex[] | null, a: number, b: number) {
+    m.visible = !!tiles?.length;
+    if (tiles?.length) { m.geometry.dispose(); m.geometry = this.terrain.overlay(tiles, a, b); }
+  }
+  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true) {
+    this.over(this.hoverMesh, t && [t], 0.88, 0.97);
+    (this.hoverMesh.material as THREE.MeshBasicMaterial).color.set(ghost && !ok ? 0xff5a40 : 0xffffff);
+    if (this.ghost && (!t || !ghost || this.ghostType !== ghost || !ok)) { this.scene.remove(this.ghost); this.ghost = null; }
+    if (t && ghost && ok) {
+      if (!this.ghost) { this.ghost = buildingModel(ghost, 1); this.ghostType = ghost; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
+      this.ghost.position.set(hexX(t), this.terrain.tileY(t.q, t.r) + 0.05, hexZ(t));
+    }
+  }
+  select(t: Hex | null) { this.over(this.selectMesh, t && [t], 0.9, 1); }
+  zone(tiles: Hex[] | null) { this.over(this.zoneMesh, tiles, 0.04, 0.9); this.terrain.setGrid(!!tiles); }
+
+  /** Play a ship coming down on the pad, or on open ground by the lander. */
+  land() {
+    const g = this.g, pads = g.buildings.filter(b => b.type === 'pad' && !b.todo), hub = g.buildings[0];
+    let at: Hex | null = pads.length ? pads[this.landings.length % pads.length] : null;
+    if (!at) {
+      const free = Object.values(g.tiles).filter(t => t.terrain === 'plain' && !buildingAt(g, t.q, t.r));
+      free.sort((a, b) => Math.hypot(hexX(a) - hexX(hub), hexZ(a) - hexZ(hub)) - Math.hypot(hexX(b) - hexX(hub), hexZ(b) - hexZ(hub)));
+      at = free[Math.min(free.length - 1, 6 + this.landings.length * 3)] || hub;
+    }
+    const mesh = shipModel(); mesh.scale.setScalar(0.85);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.6, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc27a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    flame.rotation.x = Math.PI; flame.position.y = -1.1; mesh.add(flame);
+    const light = new THREE.PointLight(0xffa050, 0, 26); mesh.add(light);
+    this.scene.add(mesh);
+    const l = { mesh, flame, light, x: hexX(at), y: this.terrain.tileY(at.q, at.r) + (pads.length ? 0.2 : 0), z: hexZ(at), t: -this.landings.length * 1.6 };
+    mesh.position.set(l.x, 90, l.z);
+    this.landings.push(l);
+    if (this.landings.length === 1) { this.flyTo(at); this.onLand('start'); }
+  }
+  private drop(l: Landing) { this.scene.remove(l.mesh); l.flame.geometry.dispose(); }
+  private roadPoint(near?: THREE.Vector3): THREE.Vector3 {
+    // Rovers drive along tile edges, so they never pass through a building.
+    const b: Building[] = this.g.buildings, spots: { x: number; z: number }[] = [];
+    if (near) { for (const t of b) for (let i = 0; i < 6; i++) { const c = corner(t, i), d = Math.hypot(c.x - near.x, c.z - near.z); if (d > 0.1 && d < S * 1.05) spots.push(c); } }
+    const p = spots.length ? spots[Math.floor(Math.random() * spots.length)] : corner(b[Math.floor(Math.random() * b.length)], Math.floor(Math.random() * 6));
+    return new THREE.Vector3(p.x, 0, p.z);
+  }
+  private moveRovers(dt: number) {
+    for (const r of this.rovers) {
+      if (r.wait > 0) { r.wait -= dt; if (r.mesh.position.lengthSq() > 0) continue; }
+      r.f += dt * 0.42;
+      if (r.f >= 1) { r.from = r.to; r.to = this.roadPoint(r.from); r.f = 0; if (Math.random() < 0.12) r.wait = 1 + Math.random() * 4; if (r.from.distanceTo(r.to) > S * 1.1) r.from = r.to.clone(); }
+      const x = mix(r.from.x, r.to.x, r.f), z = mix(r.from.z, r.to.z, r.f);
+      r.mesh.position.set(x, this.terrain.heightAt(x, z) + 0.02, z);
+      const want = Math.atan2(-(r.to.z - r.from.z), r.to.x - r.from.x);
+      let turn = want - r.mesh.rotation.y; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      r.mesh.rotation.y += turn * Math.min(1, dt * 6);
+    }
+  }
+  private moveShips(dt: number) {
+    for (const l of [...this.landings]) {
+      const before = l.t; l.t += dt;
+      let h = 0, burn = 0;
+      if (l.t < LAND) { const f = 1 - Math.max(0, l.t) / LAND; h = 75 * f * f; burn = 1; }
+      else if (l.t < LAND + STAY) h = 0;
+      else { const f = (l.t - LAND - STAY) / RISE; h = 90 * f * f * f + 6 * f * f; burn = 1; }
+      if (before < LAND && l.t >= LAND) this.onLand('down');
+      l.mesh.position.set(l.x, l.y + h, l.z);
+      l.flame.visible = burn > 0; l.flame.scale.set(1, 0.8 + Math.random() * 0.4, 1); l.light.intensity = burn * (h < 15 ? 160 : 40);
+      if (l.t > LAND + STAY + RISE) { this.drop(l); this.landings.splice(this.landings.indexOf(l), 1); }
+    }
+  }
+  render() {
+    const dt = Math.min(0.1, this.clock.getDelta());
+    this.time += dt;
+    this.storm += ((this.g.storm ? this.g.storm.strength : 0) - this.storm) * Math.min(1, dt * 0.8);
+    if (this.focus) { const d = this.focus.clone().sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3)); this.controls.target.add(d); this.camera.position.add(d); if (d.length() < 0.004) this.focus = null; }
+    if (this.touring) { const o = this.camera.position.clone().sub(this.controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.035); this.camera.position.copy(this.controls.target).add(o); }
+    const t = this.controls.target, far = 30; t.x = clamp(t.x, -far, far); t.z = clamp(t.z, -far, far);
+    this.controls.update();
+    const floor = this.terrain.heightAt(this.camera.position.x, this.camera.position.z) + 1.2;
+    if (this.camera.position.y < floor) this.camera.position.y = floor;
+    this.moveRovers(dt); this.moveShips(dt); this.light(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+  /** Where the day stands, 0..1; 0.25 is noon. For tests and photos. */
+  setDay(f: number) { this.time = f * DAY; }
+  private light(dt: number) {
+    // Two thirds of the cycle is day.
+    let f = (this.time / DAY) % 1;
+    if (!this.daylight) f = 0.16;
+    const a = f < 0.67 ? f / 0.67 * Math.PI : Math.PI + (f - 0.67) / 0.33 * Math.PI;
+    const dir = new THREE.Vector3(Math.cos(a) * 0.95, Math.sin(a) * 0.85, 0.42).normalize();
+    const up = dir.y, day = clamp((up + 0.06) / 0.35), dusk = clamp(1 - Math.abs(up - 0.04) / 0.3), st = this.storm;
+    const top = new THREE.Color(0x03050d).lerp(new THREE.Color(0x9a6c4e), day), low = new THREE.Color(0x141420).lerp(new THREE.Color(0xdda678), day);
+    low.lerp(new THREE.Color(0x7d6a72), dusk * 0.45); top.lerp(new THREE.Color(0xa85c30).multiplyScalar(0.15 + 0.85 * day), st * 0.9); low.lerp(new THREE.Color(0xb8652f).multiplyScalar(0.12 + 0.88 * day), st);
+    const u = (this.dome.material as THREE.ShaderMaterial).uniforms;
+    u.sunDir.value.copy(dir); u.top.value.copy(top); u.low.value.copy(low); u.glow.value = (0.25 + 1.1 * dusk) * clamp((up + 0.25) * 5) * (1 - st * 0.8);
+    this.dome.position.copy(this.camera.position); this.stars.position.copy(this.camera.position);
+    (this.stars.material as THREE.PointsMaterial).opacity = (1 - day) * 0.9 * (1 - st);
+    const fog = this.scene.fog as THREE.FogExp2; fog.color.copy(low); fog.density = 0.0065 + 0.03 * st;
+    // By night the same light stands in for a faint sky glow from above.
+    const night = up < 0.02, k = clamp((up - 0.02) * 6);
+    this.sun.color.set(night ? 0x8fb0e8 : 0xffe2bf).lerp(new THREE.Color(0xffb98a), night ? 0 : dusk * 0.6);
+    this.sun.intensity = night ? 1.15 * clamp((0.02 - up) * 6) : 3.6 * k * (1 - st * 0.75);
+    this.sun.position.copy(night ? new THREE.Vector3(-0.4, 0.85, 0.35).normalize() : dir).multiplyScalar(80).add(this.controls.target);
+    this.sun.target.position.copy(this.controls.target);
+    this.sky.intensity = mix(0.95, 1.25, day) + st * 0.35; this.sky.color.set(0x5a6fa0).lerp(new THREE.Color(0xffd2ae), day);
+    const lamp = 1 - clamp(up * 4) + st * 0.6;
+    MAT.glow.emissiveIntensity = 0.45 + lamp * 1.7; MAT.cool.emissiveIntensity = 0.7 + lamp * 1.2;
+    MAT.glass.emissive.set(0x78a860); MAT.glass.emissiveIntensity = lamp * 0.35;
+    this.renderer.toneMappingExposure = 0.95 + (1 - day) * 0.35;
+    const dm = this.dust.material as THREE.PointsMaterial; dm.opacity = 0.05 + st * 0.8; dm.size = 0.16 + st * 0.3; dm.color.copy(low).lerp(new THREE.Color(0xffd9b0), 0.4);
+    const p = this.dust.geometry.attributes.position as THREE.BufferAttribute, v = (0.8 + st * 22) * dt;
+    this.dust.position.set(this.controls.target.x, this.controls.target.y - 1, this.controls.target.z);
+    for (let i = 0; i < p.count; i++) { let x = p.getX(i) + v * (0.7 + (i % 7) * 0.09); if (x > 40) x -= 80; p.setX(i, x); }
+    p.needsUpdate = true;
+  }
+}
+function blob(): THREE.Texture {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const x = c.getContext('2d')!, g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, '#fff'); g.addColorStop(1, '#fff0'); x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+}

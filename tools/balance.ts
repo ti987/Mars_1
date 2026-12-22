@@ -1,0 +1,32 @@
+// Play many whole games without graphics: npm run balance [games] [easy|normal|hard] [--trace]
+declare const process: { argv: string[] };
+import { newGame } from '../src/sim/state';
+import { botLand, botTurn } from '../src/sim/bot';
+import { endTurn } from '../src/sim/turn';
+import { economy } from '../src/sim/economy';
+import { DIFFICULTY } from '../src/sim/data';
+const games = Number(process.argv[2]) || 60, trace = process.argv.includes('--trace');
+for (const d of Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]) {
+  if (process.argv[3] in DIFFICULTY && process.argv[3] !== d) continue;
+  for (const idle of [false, true]) {
+    let won = 0, lost = 0, deaths = 0; const months: number[] = [], end: number[] = [];
+    for (let i = 0; i < games; i++) {
+      const g = newGame(1000 + i * 77, d);
+      botLand(g);
+      while (g.phase === 'play' && g.turn < 300) {
+        if (!idle) botTurn(g); else g.choice = null;
+        endTurn(g);
+        if (trace && i === 0 && !idle && d === 'normal' && g.turn % 6 === 0) {
+          const e = economy(g), s = g.stock;
+          console.log(g.turn, 'people', g.people + '/' + e.housing, 'W', s.water | 0, 'O', s.oxygen | 0, 'F', s.food | 0, 'M', s.metals | 0, 'P', s.parts | 0,
+            'pow', e.powerMade | 0, e.powerUsed | 0, 'crew', e.crewNeeded, 'fund', g.funds | 0, 'h', g.health | 0, 'm', g.morale | 0, 'tech', g.techs.length, 'bld', g.buildings.length);
+        }
+      }
+      if (g.phase === 'won') { won++; months.push(g.turn); } else if (g.phase === 'lost') { lost++; end.push(g.turn); }
+      deaths += g.deaths;
+    }
+    months.sort((a, b) => a - b); end.sort((a, b) => a - b);
+    console.log(d, idle ? 'doing nothing' : 'bot', 'won', won, 'lost', lost, 'of', games, 'median win month', months[months.length >> 1] ?? '-',
+      'median loss month', end[end.length >> 1] ?? '-', 'deaths per game', (deaths / games).toFixed(1));
+  }
+}

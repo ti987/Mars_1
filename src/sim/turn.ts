@@ -1,0 +1,176 @@
+import { BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
+import { Building, Game, Ship, has, running, say } from './state';
+import { Economy, economy, needs } from './economy';
+import { chance, rand, randInt } from './rng';
+import { stormSeason, windowOpen } from './orbits';
+import { maybeEvent } from './events';
+import { repair, repairCost } from './actions';
+
+/** What happened in a month, for sounds, animations and the skip button. */
+export interface Report {
+  built: Building[]; landed: Ship[]; broke: Building[]; tech: string[];
+  stormStart: boolean; stormEnd: boolean; windowOpened: boolean;
+  died: number; born: number; shortage: string[]; milestone: string[];
+}
+
+const MILESTONES: { id: string; text: string; funds: number; test: (g: Game, e: Economy) => boolean }[] = [
+  { id: 'water', text: 'First Martian water', funds: 10, test: g => g.buildings.some(b => b.type === 'ice' && !b.todo) },
+  { id: 'food', text: 'First harvest', funds: 10, test: g => g.buildings.some(b => b.type === 'green' && !b.todo) },
+  { id: 'p10', text: 'Ten people on Mars', funds: 15, test: g => g.people >= 10 },
+  { id: 'air', text: 'Water, air and food all homemade', funds: 20, test: (g, e) => g.people >= 10 && lifeSupportOk(g, e) },
+  { id: 'storm', text: 'Survived a dust storm', funds: 15, test: g => !!g.stormsPassed },
+  { id: 'p25', text: 'A village of 25', funds: 25, test: g => g.people >= 25 },
+  { id: 'born', text: 'The first Martian is born', funds: 25, test: g => g.births > 0 },
+  { id: 'parts', text: 'First parts made on Mars', funds: 25, test: (g, e) => g.buildings.some(b => b.type === 'shop' && e.run[b.id]?.rate > 0) },
+  { id: 'p50', text: 'A town of 50', funds: 40, test: g => g.people >= 50 },
+  { id: 'p75', text: 'Seventy-five strong', funds: 40, test: g => g.people >= 75 },
+];
+export const MILESTONE_LIST = MILESTONES.map(m => ({ id: m.id, text: m.text, funds: m.funds }));
+
+const lifeSupportOk = (g: Game, e: Economy) => {
+  const n = needs(g);
+  return (['water', 'oxygen', 'food'] as const).every(s => e.short[s] === 0 && (e.delta[s] >= -0.01 || g.stock[s] + e.delta[s] > e.cap[s] * 0.85) && n[s] > 0);
+};
+/** Living off the land: nothing vital falling, power covered, and parts made here. */
+export function selfSufficient(g: Game, e: Economy): { food: boolean; power: boolean; parts: boolean } {
+  return {
+    food: lifeSupportOk(g, e),
+    power: e.powerMade >= e.powerUsed - 0.01,
+    parts: g.buildings.some(b => b.type === 'shop' && running(b) && !b.broken),
+  };
+}
+export const income = (g: Game) => (7 + g.people * 0.13 + g.milestones.length * 0.4) * DIFFICULTY[g.difficulty].funds;
+
+export function endTurn(g: Game): Report {
+  const rep: Report = { built: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] };
+  if (g.phase !== 'play' || g.choice) return rep;
+  const e = economy(g), trouble = DIFFICULTY[g.difficulty].trouble;
+
+  for (const s of STOCKS) g.stock[s] = Math.max(0, g.stock[s] + e.delta[s]);
+  g.charge = e.charge;
+  g.funds += income(g);
+
+  // People
+  const { water, oxygen, food } = e.short;
+  for (const s of ['water', 'oxygen', 'food'] as const) if (e.short[s] > 0.01) rep.shortage.push(s);
+  const crowd = Math.max(0, g.people - e.housing) / Math.max(1, g.people);
+  g.health += (oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0)
+    - oxygen * 65 - water * 40 - food * 22 - crowd * 9;
+  g.health = Math.max(0, Math.min(100, g.health));
+  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) - crowd * 45 - (g.storm ? 8 : 0)
+    - (food + water + oxygen > 0.01 ? 25 : 0) - (g.health < 50 ? 12 : 0);
+  g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * 0.18;
+  if (g.health < 30) {
+    rep.died = Math.min(g.people, Math.max(1, Math.round(g.people * (0.08 + (30 - g.health) / 30 * 0.3))));
+    g.people -= rep.died; g.deaths += rep.died; g.morale = Math.max(0, g.morale - 8);
+    const why = oxygen > 0.01 ? 'There was not enough air.' : water > 0.01 ? 'There was not enough water.' : food > 0.01 ? 'There was not enough food.' : 'Their health was too poor.';
+    say(g, rep.died + (rep.died === 1 ? ' person has' : ' people have') + ' died. ' + why, 'bad');
+  }
+  if (g.people >= 8 && g.people < e.housing && g.health > 60 && g.morale > 55 && e.care > 0) {
+    g.birthPool += g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1);
+    while (g.birthPool >= 1) {
+      g.birthPool--; g.people++; g.births++; rep.born++;
+      say(g, g.births === 1 ? 'The first child has been born on Mars!' : 'A child was born.', 'good');
+    }
+  }
+
+  // Construction: finish things in the order they were started.
+  let work = e.work;
+  for (const b of g.buildings) {
+    if (b.todo <= 0 || work <= 0) continue;
+    const put = Math.min(work, b.todo, 10);
+    b.todo -= put; work -= put;
+    if (b.todo < 0.01) {
+      b.todo = 0;
+      if (b.upgrading) { b.upgrading = false; b.level++; }
+      rep.built.push(b);
+      say(g, BUILDINGS[b.type].name + (b.level > 1 ? ' upgraded to level ' + b.level : ' finished') + '.', 'good');
+    }
+  }
+
+  // Research
+  g.science += e.science;
+  if (g.research && g.science >= TECHS[g.research].cost) {
+    g.science -= TECHS[g.research].cost;
+    g.techs.push(g.research); rep.tech.push(g.research);
+    say(g, 'Research done: ' + TECHS[g.research].name + '.', 'good');
+    g.research = null;
+  }
+
+  g.turn++;
+
+  // Weather
+  if (g.storm) {
+    if (--g.storm.left <= 0) {
+      g.storm = null; rep.stormEnd = true; g.stormsPassed = ((g.stormsPassed as number) || 0) + 1;
+      say(g, 'The dust has settled.', 'good');
+    }
+  } else if (g.turn > 5 && chance(g, (stormSeason(g.turn) ? 0.13 : 0.012) * trouble)) {
+    g.storm = { left: randInt(g, 1, trouble > 1 ? 4 : 3), strength: Math.min(0.92, 0.45 + rand(g) * 0.35 + (trouble > 1 ? 0.12 : 0)) };
+    rep.stormStart = true;
+    say(g, 'A dust storm rolls in. Solar power drops by ' + Math.round(g.storm.strength * 100) + '%.', 'bad');
+  }
+
+  // Breakdowns and repairs
+  for (const b of g.buildings) {
+    if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot') continue;
+    if (chance(g, 0.013 * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
+      b.broken = true;
+      if (g.autoRepair && repair(g, b)) { say(g, BUILDINGS[b.type].name + ' broke down and was fixed with ' + repairCost(b) + ' parts.'); continue; }
+      rep.broke.push(b);
+      say(g, BUILDINGS[b.type].name + ' has broken down.', 'bad');
+    }
+  }
+  if (g.autoRepair) for (const b of g.buildings) if (b.broken && !rep.broke.includes(b)) repair(g, b);
+
+  // Ships
+  const pad = g.buildings.some(b => b.type === 'pad' && !b.todo);
+  for (const s of g.ships) {
+    if (s.landed || g.turn < s.due) continue;
+    if (!s.checked && s.name !== 'Ares 2') {
+      s.checked = true;
+      if (chance(g, 0.1 * trouble)) { s.due += randInt(g, 1, 2); say(g, s.name + ' is running late. New arrival in ' + (s.due - g.turn) + ' months.', 'bad'); continue; }
+    }
+    s.landed = true; rep.landed.push(s);
+    let k = pad ? 1.2 : 1;
+    if (!pad && s.name !== 'Ares 2' && chance(g, 0.12 * trouble)) { k = 0.6; say(g, s.name + ' landed hard on open ground. Part of the cargo is lost.', 'bad'); }
+    const list: string[] = [];
+    for (const c of Object.keys(s.cargo) as CargoId[]) {
+      const n = c === 'crew' ? s.cargo[c]! : Math.round(s.cargo[c]! * k);
+      if (!n) continue;
+      if (c === 'crew') {
+        const h = s.route === 'fast' ? 92 : 76;
+        g.health = (g.health * g.people + h * n) / (g.people + n);
+        g.people += n;
+      } else g.stock[c as Stock] += n;
+      list.push(n + ' ' + CARGO[c].name.toLowerCase());
+    }
+    say(g, s.name + ' has landed with ' + list.join(', ') + '.', 'good');
+  }
+  g.ships = g.ships.filter(s => !s.landed);
+
+  if (windowOpen(g.turn) && !windowOpen(g.turn - 1)) {
+    rep.windowOpened = true;
+    say(g, 'The launch window is open. Order ships from Earth now.', 'info');
+  }
+
+  const e2 = economy(g);
+  for (const m of MILESTONES)
+    if (!g.milestones.includes(m.id) && m.test(g, e2)) {
+      g.milestones.push(m.id); g.funds += m.funds; rep.milestone.push(m.text);
+      say(g, m.text + '. Earth sends ' + m.funds + ' M.', 'good');
+    }
+  if (g.people > 0 && g.turn > 3) maybeEvent(g, 0.085 * (0.6 + 0.4 * trouble));
+
+  const ok = selfSufficient(g, e2);
+  if (g.people >= GOAL_PEOPLE && ok.food && ok.power && ok.parts) g.selfStreak++;
+  else if (!g.storm) g.selfStreak = 0;       // a storm only pauses the count
+  for (const k of ['people', 'water', 'oxygen', 'food'] as const) g.history[k].push(Math.round(k === 'people' ? g.people : g.stock[k]));
+
+  if (g.people <= 0) { g.phase = 'lost'; g.choice = null; say(g, 'The colony has fallen silent.', 'bad'); }
+  else if (g.selfStreak >= GOAL_MONTHS && !g.endless) {
+    g.phase = 'won'; g.choice = null;
+    say(g, 'The colony no longer needs Earth. Mars is home.', 'good');
+  }
+  return rep;
+}
