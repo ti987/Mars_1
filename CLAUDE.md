@@ -2,6 +2,7 @@
 
 Turn-based Mars colony strategy game, by Toshi Isogai. TypeScript + three.js,
 built into one self-contained file, `dist/index.html` (not in git). See README.md.
+GPL v3 or later, like Orbits: start each new source file with the same notice.
 
 ## Commands
 

@@ -18,5 +18,6 @@
     "esbuild": "^0.17.19",
     "three": "^0.175.0",
     "typescript": "^5.0.4"
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }

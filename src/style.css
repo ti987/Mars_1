@@ -1,3 +1,21 @@
+/*
+This file is part of Mars 1 - a Mars colony strategy game
+
+  Mars 1 is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Mars 1 is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with Mars 1.  If not, see <https://www.gnu.org/licenses/>.
+
+Copyright (C) 2026 Toshi Isogai
+*/
 /* Panels take the blue of a Martian sunset, against the rust of the ground. */
 :root{--panel:#10262fee;--raised:#1d3a46;--line:#335361;--ink:#eaf3f4;--soft:#a9c0c8;--blue:#86d3f2;--good:#93d8a4;--warn:#ffc766;--bad:#ff8d78;--go:#f0743a;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}

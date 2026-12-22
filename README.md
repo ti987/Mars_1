@@ -21,6 +21,11 @@ Over SSH, `npm run serve` serves it at http://localhost:8766/.
 
 The game saves itself in the browser every month.
 
+## License
+
+GNU General Public License, version 3 or any later version; see [LICENSE](LICENSE).
+Copyright (C) 2026 Toshi Isogai.
+
 ## Credits
 
 [three.js](https://threejs.org) (MIT), and the
