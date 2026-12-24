@@ -15,26 +15,28 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, ROUTES, RouteId, STOCKS, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
-import { Game, Tile, buildingAt, has, land, newGame, running, siteScore } from '../sim/state';
-import { Economy, crewOf, economy, outputFactor, powerOf } from '../sim/economy';
-import { Manifest, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, demolish, launch, repair, repairCost, setResearch, shipCost, upgrade } from '../sim/actions';
+import { BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
+import { Game, Tile, buildingAt, has, land, migrate, newGame, running, siteScore } from '../sim/state';
+import { Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
+import { AHEAD, Manifest, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
-import { EVENTS, choose } from '../sim/events';
-import { dateText, monthsToWindow, windowOpen } from '../sim/orbits';
+import { EVENTS, choose, personOf } from '../sim/events';
+import { dateText } from '../sim/orbits';
+import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFlight, landingHealth, monthsToWindow, windowOpen, windowsAhead } from '../sim/transfer';
+import { Person, canWork, countSkill } from '../sim/people';
 import { advice } from '../sim/advice';
 import { dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
 import { ICON } from './icons';
-import { orbitMap } from './orbitmap';
+import { flightChart, orbitMap } from './orbitmap';
 
 const SAVE = 'mars1.save', PREF = 'mars1.prefs';
 const n0 = (v: number) => String(Math.round(v));
 const signed = (v: number) => (v > 0.05 ? '+' : v < -0.05 ? '\u2212' : '\u00b1') + (Math.abs(v) < 9.95 ? Math.abs(v).toFixed(1).replace(/\.0$/, '') : Math.round(Math.abs(v)));
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const months = (n: number) => n + (n === 1 ? ' month' : ' months');
-type Sheet = 'title' | 'research' | 'earth' | 'log' | 'menu' | 'help' | null;
+type Sheet = 'title' | 'research' | 'earth' | 'log' | 'menu' | 'help' | 'people' | null;
 
 export class UI {
   g: Game; e: Economy;
@@ -42,7 +44,9 @@ export class UI {
   private placing: BuildingId | null = null;
   private selected: Tile | null = null;
   private hovered: Tile | null = null;
-  private route: RouteId = 'slow';
+  private plan = { depart: -1, months: 8 };
+  private team: Team = {};
+  private person = 0;                // the one opened in the people list
   private cargo: Manifest = {};
   private buildOpen = window.innerWidth > 900;
   private skipping = 0;
@@ -60,12 +64,13 @@ export class UI {
     scene.setGame(this.g);
     scene.onLand = s => this.sound.play(s === 'start' ? 'rocket' : 'thud');
     root.addEventListener('click', ev => this.click(ev));
+    root.addEventListener('change', ev => this.pickJob(ev));
     root.addEventListener('input', ev => this.input(ev));
     this.mouse(); this.keys(); this.draw();
   }
   private seed() { return Math.floor(Math.random() * 2 ** 31); }
   private load(): Game | null {
-    try { const g = JSON.parse(localStorage.getItem(SAVE) || 'null'); return g && g.version === 1 && g.phase !== 'landing' && g.phase !== 'lost' ? g : null; } catch { return null; }
+    try { const g = migrate(JSON.parse(localStorage.getItem(SAVE) || 'null')); return g && g.phase !== 'landing' && g.phase !== 'lost' ? g : null; } catch { return null; }
   }
   private save() { try { if (this.g.phase !== 'landing') localStorage.setItem(SAVE, JSON.stringify(this.g)); } catch { /* full or blocked */ } }
   private savePrefs() { try { localStorage.setItem(PREF, JSON.stringify(this.prefs)); } catch { /* blocked */ } }
@@ -90,11 +95,11 @@ export class UI {
   }
   private keys() {
     window.addEventListener('keydown', ev => {
-      if (ev.ctrlKey || ev.metaKey || ev.altKey || (ev.target as HTMLElement).tagName === 'INPUT' && ev.key !== 'Escape') return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || (ev.target as HTMLElement).tagName.match(/INPUT|SELECT/) && ev.key !== 'Escape') return;
       const k = ev.key.toLowerCase();
       if (k === 'escape') { this.cancel(); return; }
       if (this.sheet === 'title' || this.g.choice) return;
-      const open: Record<string, Sheet> = { r: 'research', e: 'earth', l: 'log', h: 'help', '?': 'help' };
+      const open: Record<string, Sheet> = { r: 'research', e: 'earth', p: 'people', l: 'log', h: 'help', '?': 'help' };
       if (open[k]) { this.open(this.sheet === open[k] ? null : open[k]); return; }
       if (this.sheet || this.g.phase !== 'play') return;
       if (k === ' ' || k === 'enter') { if ((ev.target as HTMLElement).tagName !== 'BUTTON' || k === ' ') { ev.preventDefault(); this.month(); } }
@@ -107,7 +112,7 @@ export class UI {
     else if (this.selected) { this.selected = null; this.scene.select(null); }
     this.draw();
   }
-  private open(s: Sheet) { this.sheet = s; this.confirmNew = false; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw(); }
+  private open(s: Sheet) { if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; this.sheet = s; this.confirmNew = false; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw(); }
   private setPlacing(b: BuildingId | null) {
     this.placing = b;
     this.scene.zone(b ? Object.values(this.g.tiles).filter(t => !canPlace(this.g, b, t.q, t.r)) : this.g.phase === 'landing' ? this.sites() : null);
@@ -185,7 +190,7 @@ export class UI {
   private stopSkip() { clearTimeout(this.skipping); this.skipping = 0; }
 
   private start(g: Game) {
-    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.sheet = null; this.confirmNew = false;
+    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.plan.depart = -1; this.sheet = null; this.confirmNew = false;
     this.scene.setGame(g); this.scene.touring = false; this.setPlacing(null); this.changed(); this.draw();
   }
 
@@ -223,12 +228,23 @@ export class UI {
       case 'upgrade': if (b && upgrade(g, b)) { this.sound.play('place'); this.changed(); this.draw(); } break;
       case 'repair': if (b && repair(g, b)) { this.sound.play('done'); this.changed(); this.draw(); } break;
       case 'demolish': if (b && demolish(g, b)) { this.sound.play('thud'); this.changed(); this.draw(); } break;
-      case 'goto': { const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
+      case 'goto': { this.sheet = null; const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
       case 'tech': if (setResearch(g, arg as TechId)) { this.sound.play('click'); this.changed(); this.draw(); } break;
-      case 'route': this.route = arg as RouteId; this.sound.play('click'); this.draw(); break;
+      case 'flight': { const [d, m] = arg.split('_').map(Number); this.choosePlan(d, m); break; }
+      case 'when': this.choosePlan(this.plan.depart + Number(arg), this.plan.months); break;
+      case 'long': this.choosePlan(this.plan.depart, this.plan.months + Number(arg)); break;
+      case 'best': this.choosePlan(this.plan.depart, bestFlight(this.plan.depart).months); break;
       case 'more': this.lots(arg as CargoId, ev.shiftKey ? 5 : 1); break;
       case 'less': this.lots(arg as CargoId, ev.shiftKey ? -5 : -1); break;
-      case 'launch': if (launch(g, this.route, this.cargo)) { this.cargo = {}; this.sound.play('rocket'); this.changed(); this.draw(); } break;
+      case 'hire': this.hire(arg as SkillId, 1); break;
+      case 'drop': this.hire(arg as SkillId, -1); break;
+      case 'launch': {
+        const now = this.plan.depart === g.turn;
+        if (launch(g, this.plan.depart, this.plan.months, this.cargo, this.team)) { this.cargo = {}; this.team = {}; this.sound.play(now ? 'rocket' : 'done'); this.changed(); this.draw(); }
+        break;
+      }
+      case 'calloff': if (cancelShip(g, Number(arg))) { this.sound.play('click'); this.changed(); this.draw(); } break;
+      case 'person': this.person = this.person === Number(arg) && this.sheet === 'people' ? 0 : Number(arg); this.sheet = 'people'; this.sound.play('click'); this.draw(); this.root.querySelector('.folk .open')?.scrollIntoView({ block: 'nearest' }); break;
       case 'choose': if (choose(g, Number(arg))) { this.sound.play('click'); this.changed(); this.draw(); } break;
       case 'endless': g.phase = 'play'; g.endless = true; this.changed(); this.draw(); break;
       case 'auto': g.autoRepair = !g.autoRepair; this.save(); this.draw(); break;
@@ -236,9 +252,30 @@ export class UI {
     }
   }
   private lots(c: CargoId, d: number) {
-    const v = Math.max(0, (this.cargo[c] || 0) + d), next = { ...this.cargo, [c]: v };
-    if (d > 0 && shipCost(this.g, this.route, next).mass > ROUTES[this.route].mass) { this.say('That would be too heavy.'); return; }
+    const next = { ...this.cargo, [c]: Math.max(0, (this.cargo[c] || 0) + d) };
+    if (d > 0 && shipCost(this.g, next).mass > flight(this.plan.depart, this.plan.months).cargo) { this.say('That would be too heavy for this flight.'); return; }
     this.cargo = next; this.sound.play('click'); this.draw();
+  }
+  private hire(s: SkillId, d: number) {
+    const team = { ...this.team, [s]: Math.max(0, (this.team[s] || 0) + d) }, next = { ...this.cargo, crew: teamSize(team) };
+    if (d > 0 && shipCost(this.g, next).mass > flight(this.plan.depart, this.plan.months).cargo) { this.say('That would be too heavy for this flight.'); return; }
+    this.team = team; this.cargo = next; this.sound.play('click'); this.draw();
+  }
+  private choosePlan(depart: number, months: number) {
+    const g = this.g;
+    this.plan = { depart: Math.max(g.turn, Math.min(g.turn + AHEAD, depart)), months: Math.max(FLIGHT_MIN, Math.min(FLIGHT_MAX, months)) };
+    this.sound.play('click'); this.draw();
+  }
+  /** Suggest the best flight now or in the next window, unless a later one is already chosen. */
+  private replan() {
+    if (this.plan.depart >= this.g.turn && flight(this.plan.depart, this.plan.months).cargo > 0) return;
+    const from = this.g.turn + monthsToWindow(this.g.turn), f = goodFlight(windowOpen(this.g.turn) ? from : bestBetween(from, from + 3).depart);
+    this.plan = { depart: f.depart, months: f.months };
+  }
+  private pickJob(ev: Event) {
+    const el = ev.target as HTMLSelectElement;
+    if (el.id !== 'job') return;
+    if (sendTo(this.g, this.person, el.value ? Number(el.value) : null)) { this.sound.play('click'); this.changed(); this.draw(); }
   }
   private input(ev: Event) {
     const el = ev.target as HTMLInputElement;
@@ -261,7 +298,7 @@ export class UI {
   }
   private title() {
     const saved = this.load();
-    return `<div class="title"><div class="name"><h1>Mars 1</h1><p>Four people. One lander. The next launch window is 16 months away.</p></div>
+    return `<div class="title"><div class="name"><h1>Mars 1</h1><p>Four people. One lander. The next good launch window is ${monthsToWindow(0)} months away.</p></div>
       <div class="start">${saved ? `<button class="go" data-do="continue">Continue <small>${dateText(saved.turn)}, ${saved.people} people</small></button>` : ''}
       <div class="levels" role="group" aria-label="Difficulty">${(Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]).map(d => `<button data-do="level:${d}" aria-pressed="${this.level === d}"><b>${DIFFICULTY[d].name}</b><span>${DIFFICULTY[d].desc}</span></button>`).join('')}</div>
       <button class="${saved ? 'plain' : 'go'}" data-do="new">${saved ? 'Start over with a new colony' : 'Choose a landing site'}</button></div></div>`;
@@ -288,7 +325,7 @@ export class UI {
 
   private top() {
     const g = this.g, e = this.e;
-    const cell = (icon: string, label: string, value: string, sub: string, tone = '', title = '') => `<div class="cell ${tone}" title="${esc(title || label)}">${ICON[icon]}<div><b>${value}</b><small>${sub}</small></div><span>${label}</span></div>`;
+    const cell = (icon: string, label: string, value: string, sub: string, tone = '', title = '') => `<div class="cell ${tone}" title="${esc(title || label)}" ${icon === 'people' ? 'data-do="open:people" role="button" tabindex="0"' : ''}>${ICON[icon]}<div><b>${value}</b><small>${sub}</small></div><span>${label}</span></div>`;
     const stock = (s: Stock) => {
       const life = s === 'water' || s === 'oxygen' || s === 'food', d = e.delta[s], left = d < 0 ? g.stock[s] / -d : 99;
       return cell(s, CARGO[s].name, n0(g.stock[s]) + `<i>/${n0(e.cap[s])}</i>`, signed(d), life && (left < 3 || e.short[s as 'water'] > 0.01) ? 'bad' : life && left < 8 ? 'warn' : '', `${CARGO[s].name}: ${n0(g.stock[s])} of ${n0(e.cap[s])}, ${signed(d)} a month`);
@@ -297,7 +334,7 @@ export class UI {
     return `<header class="bar"><div class="when"><b>${dateText(g.turn)}</b><small>Month ${g.turn}${g.storm ? ', dust storm' : ''}</small></div>
       ${STOCKS.map(stock).join('')}
       ${cell('power', 'Power', n0(e.powerUsed) + `<i>/${n0(e.powerMade)}</i>`, e.chargeMax ? n0(g.charge) + ' stored' : signed(spare), spare < -0.01 ? (g.charge > 0 ? 'warn' : 'bad') : '', `Using ${n0(e.powerUsed)} of ${n0(e.powerMade)} made. Fuel cells hold ${n0(g.charge)} of ${n0(e.chargeMax)}.`)}
-      ${cell('people', 'People', g.people + `<i>/${e.housing}</i>`, e.crewNeeded > g.people ? (e.crewNeeded - g.people) + ' short' : e.idle + ' free', g.people > e.housing || e.crewNeeded > g.people ? 'warn' : '', `${g.people} people, homes for ${e.housing}. Jobs need ${e.crewNeeded}. Free people help with construction.`)}
+      ${cell('people', 'People', g.people + `<i>/${e.housing}</i>`, e.crewNeeded > g.people ? (e.crewNeeded - g.people) + ' short' : e.idle + ' free', g.people > e.housing || e.crewNeeded > g.people ? 'warn' : '', `${g.people} people, homes for ${e.housing}. Jobs need ${e.crewNeeded}. Free people help with construction. Click to meet them.`)}
       ${cell('health', 'Health', n0(g.health), '', g.health < 40 ? 'bad' : g.health < 65 ? 'warn' : '', 'Below 30, people start to die')}
       ${cell('morale', 'Morale', n0(g.morale), '', g.morale < 35 ? 'bad' : g.morale < 50 ? 'warn' : '', 'Happy people work faster and have children')}
       ${cell('funds', 'Funds', n0(g.funds) + '<i> M</i>', signed(income(g)), '', 'Money on Earth, used to buy ships and cargo')}</header>`;
@@ -344,16 +381,17 @@ export class UI {
     const f = outputFactor(g, b) * (run?.rate ?? 0), crew = crewOf(b), p = powerOf(g, b), rows: string[] = [];
     const row = (k: string, v: string) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
     if (live) {
-      for (const s of Object.keys(d.makes || {}) as Stock[]) row(CARGO[s].name, '+' + (d.makes![s]! * f * (crew ? this.e.productivity : 1) * (s === 'food' && has(g, 'crops') ? 1.35 : 1)).toFixed(1));
+      for (const s of Object.keys(d.makes || {}) as Stock[]) row(CARGO[s].name, '+' + (d.makes![s]! * f * (run?.boost ?? 1) * (s === 'food' && has(g, 'crops') ? 1.35 : 1)).toFixed(1));
       for (const s of Object.keys(d.uses || {}) as Stock[]) row(CARGO[s].name + ' used', '\u2212' + (d.uses![s]! * f).toFixed(1));
       if (p) row('Power', signed(p)); if (crew) row('Crew', String(crew));
       const k = [0, 1, 2.1, 3.3][b.level];
-      if (d.housing) row('Homes', n0(d.housing * k)); if (d.battery) row('Holds', n0(d.battery * k) + ' power'); if (d.storage) row('Storage', '+' + n0(d.storage * k)); if (d.science) row('Research', '+' + (d.science * k * this.e.productivity * (run?.rate ? 1 : 0)).toFixed(1));
+      if (d.housing) row('Homes', n0(d.housing * k)); if (d.battery) row('Holds', n0(d.battery * k) + ' power'); if (d.storage) row('Storage', '+' + n0(d.storage * k)); if (d.science) row('Research', '+' + (d.science * k * (run?.boost ?? 1) * (run?.rate ? 1 : 0)).toFixed(1));
     }
     const can = b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
+    const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
     return `<aside class="card side"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? 'Level ' + b.level : 'Under construction'}</small></div>${x}</header>
       <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? 'Upgrade' : 'Construction'}: ${Math.ceil(b.todo)} work left</span></div>` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' ? 'info' : 'warn'}">${esc(run.why)}.</p>` : ''}<dl>${rows.join('')}</dl><div class="acts">
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' ? 'info' : 'warn'}">${esc(run.why)}.</p>` : ''}<dl>${rows.join('')}</dl>${crewList}<div class="acts">
       ${b.broken ? `<button class="go" data-do="repair" ${g.stock.parts < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} parts"` : ''}>Repair <small>${ICON.parts}${repairCost(b)}</small></button>` : ''}
       ${up && live && b.type !== 'hub' && b.type !== 'pad' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Upgrade <small>${ICON.metals}${up.metals} ${ICON.parts}${up.parts}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
@@ -365,8 +403,9 @@ export class UI {
     return `<footer class="dock"><p id="tip" class="tip ${site ? '' : 'dim'}">${this.tip()}</p><div class="row">
       ${b('palette', 'build', 'Build', this.g.buildings.filter(x => x.todo > 0).length + ' under way')}
       ${b('open:research', 'research', 'Research', g.research ? n0(Math.min(99, 100 * g.science / TECHS[g.research].cost)) + '% done' : TECH_ORDER.every(t => has(g, t)) ? 'All done' : 'Choose', !g.research && !TECH_ORDER.every(t => has(g, t)))}
-      ${b('open:earth', 'earth', 'Earth', wait ? 'Window in ' + wait + ' mo' : 'Window open', !wait)}
-      ${b('open:log', 'log', 'Log', g.ships.length ? 'Ship in ' + Math.max(1, Math.min(...g.ships.map(s => s.due)) - g.turn) + ' mo' : 'History')}
+      ${b('open:people', 'people', 'People', g.people + ' on Mars')}
+      ${b('open:earth', 'earth', 'Earth', wait ? 'Window in ' + wait + ' mo' : 'Good time now', !wait)}
+      ${b('open:log', 'log', 'Log', g.ships.length ? 'Ship in ' + Math.max(1, Math.min(...g.ships.map(s => s.due)) - g.turn) + ' mo' : 'Goals too')}
       ${b('open:menu', 'menu', 'Menu', 'Sound, help')}
       <div class="turn"><button class="skip" data-do="skip" title="Run until something happens (F)">${ICON.skip}<span>${this.skipping ? 'Stop' : 'Skip ahead'}</span></button><button class="go" data-do="month" title="Space">${ICON.next}<span>Next month</span></button></div></div></footer>`;
   }
@@ -379,7 +418,7 @@ export class UI {
     if (g.phase === 'lost') return `<div class="veil"><section class="sheet end"><h2>The colony has fallen silent</h2><p>It lasted ${months(g.turn)}. ${esc([...g.log].reverse().find(l => l.text.includes('died'))?.text.replace(/^.*died\. /, '') || '')} Next time, keep an eye on the numbers under water, oxygen and food: they show what next month will bring.</p><div class="acts"><button class="go" data-do="title">Try again</button></div></section></div>`;
     if (g.choice) {
       const ev = EVENTS[g.choice.event], b = g.buildings.find(x => x.id === g.choice!.building);
-      return `<div class="veil"><section class="sheet end" role="dialog" aria-label="${ev.title}"><h2>${ev.title}</h2><p>${ev.text(g, b)}</p><div class="choices">${ev.options.map((o, i) => { const no = o.can && !o.can(g); return `<button data-do="choose:${i}" ${no ? 'aria-disabled="true" title="You do not have enough"' : ''}><b>${o.label}</b><small>${o.note}</small></button>`; }).join('')}</div></section></div>`;
+      return `<div class="veil"><section class="sheet end" role="dialog" aria-label="${ev.title}"><h2>${ev.title}</h2><p>${esc(ev.text(g, b, personOf(g)))}</p><div class="choices">${ev.options.map((o, i) => { const no = o.can && !o.can(g); return `<button data-do="choose:${i}" ${no ? 'aria-disabled="true" title="You do not have enough"' : ''}><b>${o.label}</b><small>${o.note}</small></button>`; }).join('')}</div></section></div>`;
     }
     switch (this.sheet) {
       case 'research': return this.frame('Research', `<p>${n0(g.science)} points saved, ${signed(this.e.science)} a month. Laboratories speed this up.</p><div class="techs">${TECH_ORDER.map(t => {
@@ -387,6 +426,7 @@ export class UI {
         return `<button data-do="tech:${t}" class="${known ? 'known' : now ? 'now' : ''}" ${why ? `aria-disabled="true" title="${known ? '' : why}"` : ''} aria-pressed="${now}"><b>${d.name}</b><span>${d.desc}</span><small>${known ? 'Done' : why ? why : now ? `${n0(Math.min(g.science, d.cost))} of ${d.cost}` : d.cost + ' points'}</small>${now ? `<i style="width:${Math.min(100, 100 * g.science / d.cost)}%"></i>` : ''}</button>`;
       }).join('')}</div>`, true);
       case 'earth': return this.frame('Ships from Earth', this.earth(), true);
+      case 'people': return this.frame('People of Mars', this.folk(), true);
       case 'log': return this.frame('Log', `${this.goals()}<h3>What happened</h3><ol class="log">${[...g.log].reverse().map(l => `<li class="${l.tone}"><time>${dateText(l.turn)}</time>${esc(l.text)}</li>`).join('')}</ol><h3>Milestones</h3><ul class="goals two">${MILESTONE_LIST.map(m => `<li class="${g.milestones.includes(m.id) ? 'done' : ''}">${m.text} <small>${m.funds} M</small></li>`).join('')}</ul>`);
       case 'menu': return this.frame('Menu', `<div class="set"><label for="music">Music</label><input type="range" id="music" min="0" max="100" value="${n0(this.prefs.music * 100)}"><label for="sfx">Sounds</label><input type="range" id="sfx" min="0" max="100" value="${n0(this.prefs.sfx * 100)}">
         <span>Day and night</span><button data-do="night" aria-pressed="${this.prefs.night}">${this.prefs.night ? 'On' : 'Off, always day'}</button><span>Repair breakdowns</span><button data-do="auto" aria-pressed="${g.autoRepair}">${g.autoRepair ? 'Automatically' : 'I decide'}</button></div>
@@ -395,24 +435,52 @@ export class UI {
     }
     return '';
   }
+  private folk() {
+    const g = this.g, e = this.e, job = new Map<number, number>();
+    for (const [id, list] of Object.entries(e.jobs)) for (const p of list) job.set(p.id, Number(id));
+    const at = (p: Person) => {
+      const b = g.buildings.find(x => x.id === job.get(p.id));
+      if (p.born) return 'Growing up';
+      if (!canWork(g, p)) return 'Away from work until ' + dateText(p.away!);
+      return b ? BUILDINGS[b.type].name + (fits(p, b) ? '' : ', not their field') : g.buildings.some(x => x.todo > 0) ? 'Construction' : 'No job';
+    };
+    const row = (p: Person) => {
+      const open = this.person === p.id, b = g.buildings.find(x => x.id === job.get(p.id)), places = g.buildings.filter(x => crewOf(x) > 0 && running(x));
+      const next = p.skill && p.rank < 3 ? [0, 0, 18, 48][p.rank + 1] - p.months : 0, count: Record<string, number> = {};
+      return `<li class="${open ? 'open' : ''}"><button data-do="person:${p.id}" aria-expanded="${open}"><b>${esc(p.name)}</b><small>${p.born ? 'Born on Mars, ' + dateText(p.since) : RANK[p.rank] + ', ' + at(p).replace(/^[A-Z]/, c => c.toLowerCase())}</small></button>${open ? `<div class="more"><p>From ${p.home}. ${p.born ? 'A child of the colony.' : `On Mars since ${dateText(p.since)}.`} ${at(p)}. ${next > 0 ? `${months(next)} more in their field to become ${p.rank === 1 ? 'experienced' : 'a master'}.` : ''}</p>${p.born ? '' : `<label for="job">Works at</label><select id="job"><option value="">Wherever the colony needs them</option>${places.map(x => { const n = (count[x.type] = (count[x.type] || 0) + 1); return `<option value="${x.id}" ${p.pin === x.id ? 'selected' : ''}>${BUILDINGS[x.type].name} ${n}${fits(p, x) ? ' (their field)' : ''}</option>`; }).join('')}</select>${b ? `<button data-do="goto:${b.q}_${b.r}">Show the ${BUILDINGS[b.type].name.toLowerCase()}</button>` : ''}`}</div>` : ''}</li>`;
+    };
+    const kids = g.crew.filter(p => p.born);
+    return `<p>People do best in their own field, and get better at it with time. The colony hands out the jobs, life support first. Open a person to send them somewhere yourself.</p>
+      ${SKILL_ORDER.map(s => { const list = g.crew.filter(p => p.skill === s).sort((a, b) => b.rank - a.rank || a.id - b.id), jobs = jobsFor(g, s); return `<h3>${ICON[s]} ${SKILLS[s].many} <small>${list.length} here${SKILLS[s].at.length ? `, <span class="${jobs > list.length ? 'warn' : ''}">${jobs} ${jobs === 1 ? 'job' : 'jobs'}</span>` : ''}. ${SKILLS[s].desc}</small></h3>${list.length ? `<ul class="folk">${list.map(row).join('')}</ul>` : ''}`; }).join('')}
+      ${kids.length ? `<h3>Children</h3><ul class="folk">${kids.map(row).join('')}</ul>` : ''}
+      ${g.lost.length ? `<h3>Remembered</h3><p>${g.lost.map(p => esc(p.name) + ' (' + dateText(p.turn) + ')').join(', ')}</p>` : ''}`;
+  }
   private earth() {
-    const g = this.g, open = windowOpen(g.turn), c = shipCost(g, this.route, this.cargo), r = ROUTES[this.route], why = canLaunch(g, this.route, this.cargo), wait = monthsToWindow(g.turn);
-    const going = g.ships.map(s => `<li><b>${s.name}</b> ${(Object.keys(s.cargo) as CargoId[]).map(k => s.cargo[k] + ' ' + CARGO[k].name.toLowerCase()).join(', ')}<small>arrives in ${months(Math.max(1, s.due - g.turn))}</small></li>`).join('');
-    const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0);
-    return `<div class="earth"><div>${orbitMap(g)}<p>${open ? '<b class="good">The launch window is open.</b> Mars is far enough ahead for a ship to meet it.' : `The next launch window opens in <b>${months(wait)}</b>, when Mars is about 44\u00b0 ahead of Earth. This happens every 26 months or so.`}</p>${going ? `<h3>On the way</h3><ul class="going">${going}</ul>` : ''}</div>
-      <div><div class="routes">${(Object.keys(ROUTES) as RouteId[]).map(k => `<button data-do="route:${k}" aria-pressed="${this.route === k}"><b>${ROUTES[k].name}</b><small>${ROUTES[k].months} months, ${ROUTES[k].mass} t, ${n0(ROUTES[k].price * (has(g, 'fuel') ? 0.67 : 1))} M</small></button>`).join('')}</div>
-      <table>${CARGO_ORDER.map(k => `<tr><th>${CARGO[k].name}<small>${CARGO[k].lot > 1 ? CARGO[k].lot + ' for ' : ''}${CARGO[k].price} M, ${CARGO[k].mass} t</small></th><td><button data-do="less:${k}" aria-label="Fewer ${CARGO[k].name}">\u2212</button><b>${(this.cargo[k] || 0) * CARGO[k].lot}</b><button data-do="more:${k}" aria-label="More ${CARGO[k].name}">+</button></td></tr>`).join('')}</table>
-      <div class="work ${c.mass > r.mass ? 'bad' : ''}"><i style="width:${Math.min(100, 100 * c.mass / r.mass)}%"></i><span>${c.mass} of ${r.mass} t</span></div>
-      <p>Homes: ${this.e.housing}. People here or on the way: ${g.people + coming}.</p>
-      <button class="go" data-do="launch" ${why ? `aria-disabled="true" title="${why}"` : ''}>Launch for ${c.price} M <small>of ${n0(g.funds)} M</small></button>${why ? `<p class="${open ? 'warn' : 'info'}">${why}.</p>` : ''}</div></div>`;
+    const g = this.g, { depart, months: len } = this.plan, f = flight(depart, len), best = bestFlight(depart), c = shipCost(g, this.cargo), now = depart === g.turn, why = canLaunch(g, depart, len, this.cargo);
+    const step = (go: string, label: string, value: string, a: boolean, z: boolean) => `<div class="step"><span>${label}</span><button data-do="${go}:-1" aria-label="${label}: earlier or shorter" ${a ? '' : 'aria-disabled="true"'}>−</button><b>${value}</b><button data-do="${go}:1" aria-label="${label}: later or longer" ${z ? '' : 'aria-disabled="true"'}>+</button></div>`;
+    const count = (less: string, more: string, name: string, sub: string, n: number) => `<tr><th>${name}<small>${sub}</small></th><td><button data-do="${less}" aria-label="Fewer ${name}">−</button><b>${n}</b><button data-do="${more}" aria-label="More ${name}">+</button></td></tr>`;
+    const going = g.ships.map(s => `<li><b>${s.name}</b> ${(Object.keys(s.cargo) as CargoId[]).map(k => s.cargo[k] + ' ' + CARGO[k].name.toLowerCase()).join(', ')}<small>${s.left > g.turn ? `leaves ${dateText(s.left)}, lands ${dateText(s.due)} <button data-do="calloff:${s.id}">Call off, ${s.paid} M back</button>` : 'lands in ' + months(Math.max(1, s.due - g.turn))}</small>${s.aboard.length ? `<small>${s.aboard.map(p => esc(p.name) + ', ' + SKILLS[p.skill!].name.toLowerCase()).join('; ')}</small>` : ''}</li>`).join('');
+    const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0), onWay = (s: SkillId) => g.ships.reduce((n, x) => n + countSkill(x.aboard, s), 0);
+    return `<div class="earth"><div><h3>1. Choose a flight</h3>${flightChart(g, depart, len)}
+      <div class="steps">${step('when', 'Leave', now ? 'Now' : dateText(depart), depart > g.turn, depart < g.turn + AHEAD)}${step('long', 'Flight', months(len), len > FLIGHT_MIN, len < FLIGHT_MAX)}</div>
+      ${f.cargo ? `<p class="flight"><b>${f.cargo} t</b> of cargo, landing ${dateText(depart + len)}. It leaves Earth ${f.out.toFixed(1)} km/s faster than it needs to escape, and meets Mars at ${f.arrive.toFixed(1)} km/s. Passengers land at ${landingHealth(len)}% health.</p>` : '<p class="flight warn">No ship has the fuel for this one. Pick a lit square.</p>'}
+      ${best.cargo && best.months !== len ? `<button data-do="best">Most cargo this month: ${best.cargo} t in ${best.months} months</button>` : ''}
+      ${orbitMap(g, f)}
+      <h3>Good windows ahead</h3><table class="ahead"><tr><th>Leave</th><th>Most cargo</th><th>In ${QUICK} months or less</th></tr>${windowsAhead(g.turn, 5).map(w => `<tr><td>${w.from === g.turn ? 'Now' : dateText(w.from)}${w.to > w.from ? ' to ' + dateText(w.to) : ''}</td><td>${w.most} t</td><td>${w.quick ? w.quick + ' t' : 'none'}</td></tr>`).join('')}</table>
+      <p>Mars' orbit is a stretched circle. Quick flights carry far more in the years when Mars is on the near side of it.</p>${going ? `<h3>Ships</h3><ul class="going">${going}</ul>` : ''}</div>
+      <div><h3>2. Load the ship</h3><div class="work ${c.mass > f.cargo ? 'bad' : ''}"><i style="width:${f.cargo ? Math.min(100, 100 * c.mass / f.cargo) : 0}%"></i><span>${c.mass} of ${f.cargo} t</span></div>
+      <p>Colonists, ${CARGO.crew.price} M and ${CARGO.crew.mass} t each. Homes: ${this.e.housing}, people here or coming: ${g.people + coming}.</p>
+      <table>${SKILL_ORDER.map(k => { const have = countSkill(g.crew, k) + onWay(k), jobs = jobsFor(g, k); return count('drop:' + k, 'hire:' + k, SKILLS[k].many, SKILLS[k].at.length ? `${have} here or coming, ${jobs} ${jobs === 1 ? 'job' : 'jobs'}` : `${have} here or coming`, this.team[k] || 0); }).join('')}
+      ${CARGO_ORDER.filter(k => k !== 'crew').map(k => count('less:' + k, 'more:' + k, CARGO[k].name, `${CARGO[k].lot} for ${CARGO[k].price} M, ${CARGO[k].mass} t`, (this.cargo[k] || 0) * CARGO[k].lot)).join('')}</table>
+      <button class="go" data-do="launch" ${why ? `aria-disabled="true" title="${why}"` : ''}>${now ? 'Launch' : 'Book'} for ${c.price} M <small>of ${n0(g.funds)} M</small></button>${why ? `<p class="info">${why}.</p>` : now ? '' : '<p class="info">You pay now, and can call it off until it leaves.</p>'}</div></div>`;
   }
   private help() {
     return `<p>Grow a landing party of four into a colony of ${GOAL_PEOPLE} that needs nothing from Earth. Each turn is one month.</p>
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is next month's change.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so add a habitat before then. An ore mine keeps you building.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last. Anyone without a job helps with construction.</p>
-      <h3>Earth</h3><p>Ships can leave only when the planets line up, for two or three months every 26. Save money for that, and make sure there are homes ready. Parts come from Earth until you research machining.</p>
+      <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead. Parts come from Earth until you research machining.</p>
       <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Fuel cells and reactors carry you through.</p>
-      <h3>Keys</h3><dl class="keys"><dt>Space</dt><dd>Next month</dd><dt>F</dt><dd>Skip ahead</dd><dt>B, R, E, L</dt><dd>Build, research, Earth, log</dd><dt>Shift-click</dt><dd>Keep building the same thing</dd><dt>Esc</dt><dd>Cancel or close</dd></dl>`;
+      <h3>Keys</h3><dl class="keys"><dt>Space</dt><dd>Next month</dd><dt>F</dt><dd>Skip ahead</dd><dt>B, R, P, E, L</dt><dd>Build, research, people, Earth, log</dd><dt>Shift-click</dt><dd>Keep building the same thing</dd><dt>Esc</dt><dd>Cancel or close</dd></dl>`;
   }
 }

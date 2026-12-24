@@ -15,30 +15,62 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-// Earth, Mars and the ships between them, seen from above the Sun's north pole.
+// Earth, Mars and the ships between them, seen from above the Sun's north pole,
+// and the chart of what a ship can carry for each month and length of flight.
 import { Game } from '../sim/state';
-import { EARTH, MARS, daysAt, position } from '../sim/orbits';
+import { EARTH, MARS, dateText, daysAt, position } from '../sim/orbits';
+import { FLIGHT_MAX, FLIGHT_MIN, Flight, along, bestFlight, flight, windowOpen } from '../sim/transfer';
+import { AHEAD } from '../sim/actions';
 
-export function orbitMap(g: Game): string {
-  const R = 92, xy = (lon: number, r: number) => [(r * R * Math.cos(lon)).toFixed(1), (-r * R * Math.sin(lon)).toFixed(1)];
-  const path = (p: typeof EARTH) => {
-    let d = '';
-    for (let i = 0; i <= 72; i++) { const s = position(p, i / 72 * 360 / p.rate), [x, y] = xy(s.lon, s.r); d += (i ? 'L' : 'M') + x + ' ' + y; }
-    return d;
-  };
-  const now = daysAt(g.turn), e = position(EARTH, now), m = position(MARS, now), [ex, ey] = xy(e.lon, e.r), [mx, my] = xy(m.lon, m.r);
-  const ships = g.ships.map(s => {
-    // A smooth curve from where Earth was at launch to where Mars will be on arrival.
-    const a = position(EARTH, daysAt(s.left)), b = position(MARS, daysAt(s.due)), turn = ((b.lon - a.lon) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-    const at = (f: number) => xy(a.lon + turn * (f + 0.12 * Math.sin(Math.PI * f)), a.r + (b.r - a.r) * (1 - Math.cos(Math.PI * f)) / 2);
-    let d = '';
-    for (let i = 0; i <= 40; i++) { const [x, y] = at(i / 40); d += (i ? 'L' : 'M') + x + ' ' + y; }
-    const [x, y] = at(Math.min(1, (g.turn - s.left) / (s.due - s.left)));
-    return `<path class="route" d="${d}"/><circle class="ship" cx="${x}" cy="${y}" r="3.500"/>${g.turn > s.left ? `<text x="${Number(x) + 7}" y="${Number(y) - 5}">${s.name}</text>` : ''}`;
+const R = 92, xy = (p: { lon: number; r: number }) => [p.r * R * Math.cos(p.lon), -p.r * R * Math.sin(p.lon)].map(v => v.toFixed(1));
+const line = (n: number, at: (f: number) => { lon: number; r: number }) => {
+  let d = '';
+  for (let i = 0; i <= n; i++) { const [x, y] = xy(at(i / n)); d += (i ? 'L' : 'M') + x + ' ' + y; }
+  return d;
+};
+const lengthOf = (f: Flight) => daysAt(f.depart + f.months) - daysAt(f.depart);
+
+export function orbitMap(g: Game, plan: Flight | null): string {
+  const now = daysAt(g.turn), [ex, ey] = xy(position(EARTH, now)), [mx, my] = xy(position(MARS, now));
+  const route = (f: Flight, kind: string) => `<path class="${kind}" d="${line(48, k => along(f, k * lengthOf(f)))}"/>`;
+  const ships = g.ships.filter(s => s.left <= g.turn).map(s => {
+    const f = flight(s.left, s.months), [x, y] = xy(along(f, Math.min(1, (g.turn - s.left) / (s.due - s.left)) * lengthOf(f)));
+    return route(f, 'route') + `<circle class="ship" cx="${x}" cy="${y}" r="3.500"/>${g.turn > s.left ? `<text x="${Number(x) + 7}" y="${Number(y) - 5}">${s.name}</text>` : ''}`;
   }).join('');
+  let ghost = '';
+  if (plan && plan.cargo > 0) {
+    // Where the planets will be when the ship leaves and when it lands.
+    const [ax, ay] = xy(position(EARTH, daysAt(plan.depart))), [bx, by] = xy(position(MARS, daysAt(plan.depart + plan.months)));
+    ghost = route(plan, 'plan') + `<circle class="then e" cx="${ax}" cy="${ay}" r="5"/><circle class="then m" cx="${bx}" cy="${by}" r="5"/>`;
+  }
   const side = (x: string) => Number(x) > 95 ? 'text-anchor="end" x="' + (Number(x) - 11) + '"' : 'x="' + (Number(x) + 11) + '"';
-  return `<svg class="orbits" viewBox="-165 -165 330 330" role="img" aria-label="Positions of Earth and Mars around the Sun">
-    <path class="ring" d="${path(EARTH)}"/><path class="ring" d="${path(MARS)}"/><circle class="sun" r="8"/>${ships}
+  return `<svg class="orbits" viewBox="-165 -165 330 330" role="img" aria-label="Positions of Earth and Mars around the Sun, and the planned flight">
+    <path class="ring" d="${line(72, f => position(EARTH, f * 360 / EARTH.rate))}"/><path class="ring" d="${line(72, f => position(MARS, f * 360 / MARS.rate))}"/><circle class="sun" r="8"/>${ghost}${ships}
     <circle class="e" cx="${ex}" cy="${ey}" r="6"/><text ${side(ex)} y="${Number(ey) + 4}">Earth</text>
     <circle class="m" cx="${mx}" cy="${my}" r="5"/><text ${side(mx)} y="${Number(my) + 4}">Mars</text></svg>`;
+}
+
+/** One hue, dark to light: the lighter, the more a ship can carry. */
+const STEPS = ['#2c6a80', '#3d819a', '#549ab4', '#74b4cd', '#9dcfe3', '#d3f0fb'];
+const shade = (t: number) => STEPS[Math.min(STEPS.length - 1, Math.floor(t / 10))];
+export function flightChart(g: Game, depart: number, months: number): string {
+  const W = 16, H = 17, X = 26, Y = 18, rows = FLIGHT_MAX - FLIGHT_MIN + 1, cols = AHEAD + 1, cells: string[] = [], top: string[] = [];
+  for (let c = 0; c < cols; c++) {
+    const t = g.turn + c;
+    for (let r = 0; r < rows; r++) {
+      const f = flight(t, FLIGHT_MIN + r), x = X + c * W, y = Y + r * H;
+      if (f.cargo) cells.push(`<rect data-do="flight:${t}_${f.months}" x="${x}" y="${y}" width="${W - 2}" height="${H - 2}" rx="2" fill="${shade(f.cargo)}"><title>Leave ${dateText(t)}, ${f.months} months: ${f.cargo} t</title></rect>`);
+      else cells.push(`<rect class="none" x="${x}" y="${y}" width="${W - 2}" height="${H - 2}" rx="2"/>`);
+    }
+    // Name the best month of each window.
+    if (windowOpen(t) && [-2, -1, 1, 2].every(d => !windowOpen(t + d) || t + d < g.turn || bestFlight(t + d).cargo < bestFlight(t).cargo || (bestFlight(t + d).cargo === bestFlight(t).cargo && d > 0)))
+      top.push(`<text x="${Math.max(X + 16, Math.min(X + cols * W - 34, x0(c)))}" y="12" text-anchor="middle">${bestFlight(t).cargo} t</text>`);
+  }
+  function x0(c: number) { return X + c * W + W / 2 - 1; }
+  const month = (c: number, anchor: string) => `<text x="${x0(c)}" y="${Y + rows * H + 14}" text-anchor="${anchor}">${c ? dateText(g.turn + c) : 'Now'}</text>`;
+  const sel = depart >= g.turn && depart < g.turn + cols ? `<rect class="sel" x="${X + (depart - g.turn) * W - 1}" y="${Y + (months - FLIGHT_MIN) * H - 1}" width="${W}" height="${H}" rx="3"/>` : '';
+  return `<svg class="chart" viewBox="0 0 ${X + cols * W} ${Y + rows * H + 20}" role="img" aria-label="Tonnes a ship can carry, by month of departure and months of flight. The controls below choose the same thing.">
+    ${top.join('')}${[3, 5, 7, 9, 11].map(m => `<text x="${X - 7}" y="${Y + (m - FLIGHT_MIN) * H + 13}" text-anchor="end">${m}</text>`).join('')}${cells.join('')}${sel}
+    ${month(0, 'start')}${month(10, 'middle')}${month(20, 'middle')}${month(AHEAD, 'end')}</svg>
+    <p class="key"><span>Months of flight, by month of departure</span><span>Cargo 1 t ${STEPS.map(c => `<i style="background:${c}"></i>`).join('')} 50 t or more</span></p>`;
 }

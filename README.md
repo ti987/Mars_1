@@ -5,7 +5,10 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
 
 - Hex map with ice, ore and lava tubes, different every game
 - Water, oxygen, food, metals, parts and power, all depending on each other
-- Launch windows and seasons worked out from the real orbits of Earth and Mars
+- Real flights: choose when a ship leaves and how long it flies. The fuel, and so the
+  cargo it can carry, is worked out from the orbits of Earth and Mars, and no two
+  launch windows are alike
+- People with names, skills and experience
 - Dust storms, breakdowns and events that ask you to choose
 - Music and sounds made by the game itself
 

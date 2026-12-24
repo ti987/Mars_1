@@ -17,13 +17,17 @@
 
 // Rule checks: npm test
 import { newGame, land, siteScore, Game } from '../src/sim/state';
-import { build, canPlace, canUpgrade, demolish, launch, canLaunch, upgrade } from '../src/sim/actions';
+import { build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, upgrade } from '../src/sim/actions';
 import { endTurn } from '../src/sim/turn';
 import { economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
 import { STOCKS, TECHS, TechId } from '../src/sim/data';
 import { EVENTS, choose } from '../src/sim/events';
-import { phase, sunlight, windowOpen } from '../src/sim/orbits';
+import { phase, sunlight } from '../src/sim/orbits';
+import { along, bestFlight, flight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
+import { position, MARS, daysAt } from '../src/sim/orbits';
+import { fits } from '../src/sim/economy';
+import { migrate } from '../src/sim/state';
 declare const process: { exitCode: number };
 let bad = 0, n = 0;
 const ok = (name: string, pass: boolean, got?: unknown) => { n++; if (!pass) { bad++; console.log('FAIL', name, got ?? ''); } };
@@ -33,7 +37,7 @@ const started = (seed = 4242) => { const g = newGame(seed); botLand(g); return g
 // Orbits: windows about 26 months apart, sunlight swinging about 0.83 to 1.21
 const opens = [...Array(200).keys()].filter(t => windowOpen(t) && !windowOpen(t - 1)), gaps = opens.slice(1).map((t, i) => t - opens[i]);
 ok('launch windows 24-27 months apart', gaps.every(x => x >= 24 && x <= 27), gaps);
-ok('Mars leads Earth in a window', opens.every(t => phase(t) > 25 && phase(t) < 70));
+ok('Mars leads Earth in a window', opens.every(t => phase(t) > 25 && phase(t) < 85), opens.map(phase));
 const light = [...Array(48).keys()].map(sunlight);
 ok('sunlight range', Math.min(...light) > 0.8 && Math.max(...light) < 1.25, [Math.min(...light), Math.max(...light)]);
 
@@ -67,7 +71,7 @@ for (let seed = 1; seed <= 12; seed++) {
     endTurn(quiet);
     if (STOCKS.some(k => Math.abs(quiet.stock[k] - Math.max(0, want[k])) > 1e-6)) { ok('forecast matches, seed ' + seed + ' month ' + h.turn, false); break; }
     endTurn(h);
-    if (STOCKS.some(k => !(h.stock[k] >= 0)) || !(h.people >= 0) || !(h.health >= 0 && h.health <= 100) || !Number.isFinite(h.funds)) { ok('sane numbers, seed ' + seed, false, h.stock); break; }
+    if (STOCKS.some(k => !(h.stock[k] >= 0)) || h.people !== h.crew.length || h.ships.some(s => s.aboard.length !== (s.cargo.crew || 0)) || !(h.health >= 0 && h.health <= 100) || !Number.isFinite(h.funds)) { ok('sane numbers, seed ' + seed, false, h.stock); break; }
   }
   n++;
 }
@@ -78,11 +82,43 @@ for (let i = 0; i < 30; i++) for (const x of [a, c]) { botTurn(x); endTurn(x); }
 ok('save replays exactly', JSON.stringify(a) === JSON.stringify(c));
 
 // Ships
+const AU = 149597870.7, hoh = lambert(AU, 1.524 * AU, Math.PI * 0.99999, 258.9 * 86400);
+ok('Hohmann transfer needs 2.945 km/s', Math.abs(hoh.vt1 - 29.785 - 2.945) < 0.01 && Math.abs(hoh.vr1) < 0.01, hoh);
+let miss = 0;
+for (let t = 0; t < 120; t++) for (let m = 3; m <= 11; m++) {
+  const f = flight(t, m); if (!f.cargo) continue;
+  const d = daysAt(t + m), p = along(f, d - daysAt(t)), q = position(MARS, d);
+  miss = Math.max(miss, Math.hypot(p.r * Math.cos(p.lon) - q.r * Math.cos(q.lon), p.r * Math.sin(p.lon) - q.r * Math.sin(q.lon)));
+}
+ok('every flight on offer really meets Mars', miss < 1e-6, miss + ' AU');
 const k = started(); k.funds = 500;
-ok('no launch outside a window', !launch(k, 'slow', { crew: 5 }));
+ok('no launch far from a window', canLaunch(k, 3, 8, { crew: 5 }) !== '');
 k.turn = opens[0];
-ok('too heavy refused', canLaunch(k, 'fast', { crew: 30 }) === 'Too heavy');
-ok('launch', launch(k, 'fast', { crew: 5, parts: 2 }) && k.ships[1].due === k.turn + 5 && k.ships[1].cargo.parts === 10);
+const w = bestFlight(k.turn);
+const ahead = windowsAhead(0, 8);
+ok('windows differ: quick flights in 2050 carry far more than in 2041', ahead.length === 8 && ahead[6].quick > 3 * ahead[2].quick, ahead.map(x => x.quick));
+ok('quick flights carry less', flight(w.depart, 5).cargo < w.cargo);
+ok('too heavy refused', canLaunch(k, k.turn, w.months, { crew: 40 }).startsWith('Too heavy'));
+ok('launch', launch(k, k.turn, w.months, { crew: 5, parts: 2 }, { doctor: 2, builder: 3 }) && k.ships[1].due === k.turn + w.months && k.ships[1].aboard.filter(p => p.skill === 'doctor').length === 2);
+const cash = k.funds;
+ok('book ahead and call off', launch(k, k.turn + 1, 8, { parts: 2 }) && cancelShip(k, k.ships[2].id) && k.funds === cash && !cancelShip(k, k.ships[1].id));
+
+// People
+const v = started(9); for (let i = 0; i < 60; i++) { botTurn(v); endTurn(v); }
+const all = v.crew.map(p => p.name), jobs = economy(v).jobs, busy = Object.values(jobs).reduce<number[]>((l, x) => l.concat(x.map(p => p.id)), []);
+ok('names differ', new Set(all).size === all.length, all.length);
+ok('nobody has two jobs, children have none', new Set(busy).size === busy.length && !v.crew.some(p => p.born && busy.includes(p.id)));
+ok('people learn', v.crew.some(p => p.rank > 1 && p.since > 0));
+const green = v.buildings.find(x => x.type === 'green' && jobs[x.id])!, geo = v.crew.find(p => p.skill === 'geologist' && !p.born)!;
+geo.away = 0; const was = economy(v).run[green.id].boost;
+sendTo(v, geo.id, green.id);
+ok('sent by hand', economy(v).jobs[green.id].includes(geo) && !fits(geo, green) && economy(v).run[green.id].boost < was + 1e-9);
+// A save from version 1 had only numbers
+const old = JSON.parse(JSON.stringify(v)); old.version = 1; old.births = 2; delete old.crew; delete old.lost; for (const s of old.ships) { delete s.aboard; delete s.months; s.route = 'slow'; }
+const up = migrate(old)!;
+ok('old saves get people', up.crew.length === v.people && up.people === v.people && up.crew.filter(p => p.born).length === 2 && up.ships.every(s => s.aboard.length === (s.cargo.crew || 0)));
+for (let i = 0; i < 20; i++) { botTurn(up); endTurn(up); }
+ok('and play on', up.turn === v.turn + 20 || up.phase !== 'play', up.turn);
 ok('techs reachable', (Object.keys(TECHS) as TechId[]).every(x => (TECHS[x].needs || []).every(y => y in TECHS)));
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');

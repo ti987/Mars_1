@@ -16,10 +16,13 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What the player can do. Each check returns '' when allowed, else the reason.
-import { BUILDINGS, BuildingId, CARGO, CargoId, LEVEL_COST, MAX_LEVEL, ROUTES, RouteId, TECHS, TechId } from './data';
-import { Building, Game, buildingAt, has, say } from './state';
+import { BUILDINGS, BuildingId, CARGO, CargoId, LEVEL_COST, MAX_LEVEL, SHIP_PRICE, SKILLS, SKILL_ORDER, SkillId, TECHS, TechId } from './data';
+import { crewOf } from './economy';
+import { Building, Game, Ship, buildingAt, has, running, say } from './state';
 import { dist, key } from './hex';
-import { windowOpen } from './orbits';
+import { dateText } from './orbits';
+import { flight } from './transfer';
+import { mixedSkills, recruit } from './people';
 
 export const REACH = 2;
 export function buildCost(type: BuildingId, level = 1) {
@@ -83,6 +86,7 @@ export function demolish(g: Game, b: Building): boolean {
   g.stock.metals += fresh ? c.metals : Math.floor(c.metals / 2);
   if (fresh) g.stock.parts += c.parts;
   g.buildings.splice(g.buildings.indexOf(b), 1);
+  for (const p of g.crew) if (p.pin === b.id) delete p.pin;
   return true;
 }
 export function canResearch(g: Game, t: TechId): string {
@@ -96,27 +100,53 @@ export function setResearch(g: Game, t: TechId): boolean {
   return true;
 }
 export type Manifest = Partial<Record<CargoId, number>>;   // in lots
-export function shipCost(g: Game, route: RouteId, m: Manifest) {
-  let mass = 0, price = ROUTES[route].price * (has(g, 'fuel') ? 0.67 : 1);
+export type Team = Partial<Record<SkillId, number>>;
+export const teamSize = (t: Team) => SKILL_ORDER.reduce((n, s) => n + (t[s] || 0), 0);
+/** How far ahead a ship can be booked. */
+export const AHEAD = 30;
+export function shipCost(g: Game, m: Manifest) {
+  let mass = 0, price = SHIP_PRICE * (has(g, 'fuel') ? 0.67 : 1);
   for (const c of Object.keys(m) as CargoId[]) { mass += CARGO[c].mass * m[c]!; price += CARGO[c].price * m[c]!; }
   return { mass, price: Math.round(price) };
 }
-export function canLaunch(g: Game, route: RouteId, m: Manifest): string {
-  if (!windowOpen(g.turn)) return 'Earth and Mars are not lined up';
-  const c = shipCost(g, route, m);
+export function canLaunch(g: Game, depart: number, months: number, m: Manifest): string {
+  if (depart < g.turn || depart > g.turn + AHEAD) return 'Pick a month from now on';
+  const c = shipCost(g, m), most = flight(depart, months).cargo;
+  if (most <= 0) return 'No ship can make that flight';
   if (c.mass <= 0) return 'The ship is empty';
-  if (c.mass > ROUTES[route].mass) return 'Too heavy';
+  if (c.mass > most) return 'Too heavy for this flight';
   if (c.price > g.funds) return 'Costs more than you have';
   return '';
 }
-export function launch(g: Game, route: RouteId, m: Manifest): boolean {
-  if (canLaunch(g, route, m)) return false;
-  g.funds -= shipCost(g, route, m).price;
+/** Launch now, or book a ship for a later month. `team` says who the colonists are. */
+export function launch(g: Game, depart: number, months: number, m: Manifest, team: Team = mixedSkills(m.crew || 0)): boolean {
+  if (teamSize(team) !== (m.crew || 0) || canLaunch(g, depart, months, m)) return false;
+  const paid = shipCost(g, m).price;
+  g.funds -= paid;
   const cargo: Manifest = {};
   for (const c of Object.keys(m) as CargoId[]) if (m[c]) cargo[c] = m[c]! * CARGO[c].lot;
   const n = 3 + ((g.shipCount as number) || 0);
   g.shipCount = n - 2;
-  g.ships.push({ id: g.nextId++, name: 'Ares ' + n, route, left: g.turn, due: g.turn + ROUTES[route].months, cargo });
-  say(g, 'Ares ' + n + ' has left Earth.', 'info');
+  const ship: Ship = { id: g.nextId++, name: 'Ares ' + n, left: depart, months, due: depart + months, paid, aboard: [], cargo };
+  g.ships.push(ship);
+  for (const s of SKILL_ORDER) for (let i = 0; i < (team[s] || 0); i++) ship.aboard.push(recruit(g, s));
+  say(g, depart > g.turn ? ship.name + ' is booked to leave Earth in ' + dateText(depart) + '.' : ship.name + ' has left Earth.', 'info');
   return true;
 }
+/** Call off a booked ship before it leaves, for all the money back. */
+export function cancelShip(g: Game, id: number): boolean {
+  const s = g.ships.find(x => x.id === id);
+  if (!s || s.left <= g.turn) return false;
+  g.funds += s.paid; g.ships.splice(g.ships.indexOf(s), 1);
+  say(g, s.name + ' was called off.');
+  return true;
+}
+/** Send a person to a building by hand, or null to let the colony decide. */
+export function sendTo(g: Game, person: number, building: number | null): boolean {
+  const p = g.crew.find(x => x.id === person);
+  if (!p || p.born) return false;
+  if (building === null) delete p.pin; else p.pin = building;
+  return true;
+}
+/** Jobs in a field, counting every finished building. */
+export const jobsFor = (g: Game, s: SkillId) => g.buildings.filter(b => running(b) && SKILLS[s].at.includes(b.type)).reduce((n, b) => n + crewOf(b), 0);

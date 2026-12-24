@@ -72,10 +72,18 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('researching', await state(() => mars.ui.g.research === 'recycling'));
   for (let i = 0; i < 7; i++) { if (await p.$('[data-do="choose:1"]')) await on('choose:1'); await p.keyboard.press(' '); }
   ok('months pass, Ares 2 lands', await state(() => mars.ui.g.turn >= 6 && mars.ui.g.people === 10), await state(() => [mars.ui.g.turn, mars.ui.g.people]));
-  await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 17; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });
-  await on('open:earth'); for (let i = 0; i < 4; i++) await on('more:crew'); await on('more:parts');
+  await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 18; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });
+  await on('open:earth'); for (const s of ['botanist', 'botanist', 'geologist', 'doctor']) await on('hire:' + s); await on('more:parts');
+  if (shots) await p.screenshot({ path: shots + '/order.png' });
   await on('launch'); ok('ship launched', await state(() => mars.ui.g.ships.length === 1 && mars.ui.g.ships[0].cargo.crew === 4));
   if (shots) await p.screenshot({ path: shots + '/earth.png' });
+  await on('when:1'); await on('long:-1'); await on('more:parts'); await on('launch');
+  ok('second ship booked for next month', await state(() => mars.ui.g.ships.length === 2 && mars.ui.g.ships[1].left === mars.ui.g.turn + 1));
+  await on('close'); await on('open:people');
+  const who = await state(() => mars.ui.g.crew.find(c => c.skill === 'geologist').id); await on('person:' + who);
+  const place = await state(() => mars.ui.g.buildings.find(b => b.type === 'green').id); await p.selectOption('#job', String(place));
+  ok('sent someone to the greenhouse', await state(`mars.ui.e.jobs[${place}].some(x => x.id === ${who})`));
+  if (shots) await p.screenshot({ path: shots + '/people.png' });
   await on('close'); await on('open:menu'); await on('open:help'); await p.keyboard.press('Escape');
   const before = await state(() => mars.ui.g.turn);
   await on('skip'); await p.waitForTimeout(2500);

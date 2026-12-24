@@ -16,13 +16,16 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Events that ask the player to choose.
-import { BUILDINGS } from './data';
+import { BUILDINGS, RANK_MONTHS } from './data';
 import { Building, Game, running, say } from './state';
 import { chance, pick } from './rng';
+import { Person, canWork, firstName } from './people';
 import { economy } from './economy';
 
-interface Option { label: string; note: string; can?: (g: Game) => boolean; go: (g: Game, b?: Building) => void }
-interface EventDef { title: string; text: (g: Game, b?: Building) => string; when: (g: Game) => boolean; site?: (b: Building) => boolean; options: Option[] }
+interface Option { label: string; note: string; can?: (g: Game) => boolean; go: (g: Game, b?: Building, p?: Person) => void }
+interface EventDef { title: string; text: (g: Game, b: Building | undefined, p: Person) => string; when: (g: Game) => boolean; site?: (b: Building) => boolean;
+  /** Who it is about. Without it, anyone. */
+  who?: (p: Person) => boolean; options: Option[] }
 const bump = (g: Game, morale: number, health = 0) => {
   g.morale = Math.max(0, Math.min(100, g.morale + morale));
   g.health = Math.max(0, Math.min(100, g.health + health));
@@ -52,7 +55,8 @@ export const EVENTS: Record<string, EventDef> = {
   },
   fossil: {
     title: 'Something in the rock', when: g => g.turn > 14,
-    text: () => 'A drill core shows layered patterns that could be ancient microbes. The scientists want time with it. Earth wants the pictures now.',
+    who: p => p.skill === 'geologist' || p.skill === 'scientist',
+    text: (_g, _b, p) => p.name + ' has found a drill core with layered patterns that could be ancient microbes, and wants time to study it. Earth wants the pictures now.',
     options: [
       { label: 'Study it here', note: 'Gain 25 research', go: g => { g.science += 25; say(g, 'The core taught your scientists a lot.', 'good'); } },
       { label: 'Broadcast it to Earth', note: 'Gain 30 M funding and morale', go: g => { g.funds += 30; bump(g, 5); say(g, 'Earth is fascinated by the drill core. Funding is up.', 'good'); } },
@@ -61,7 +65,8 @@ export const EVENTS: Record<string, EventDef> = {
   blight: {
     title: 'Wilting crops', when: g => g.stock.food > 20 && g.buildings.some(b => b.type === 'green' && running(b)),
     site: b => b.type === 'green',
-    text: () => 'A fungus is spreading through a greenhouse. Burning the infected trays would stop it.',
+    who: p => p.skill === 'botanist',
+    text: (_g, _b, p) => 'A fungus is spreading through a greenhouse. ' + p.name + ' says burning the infected trays would stop it.',
     options: [
       { label: 'Burn the trays', note: 'Lose 15 food', go: g => { g.stock.food = Math.max(0, g.stock.food - 15); say(g, 'Infected crops were burned.'); } },
       { label: 'Treat it and hope', note: 'Even chance: no loss, or lose 40 food', go: g => {
@@ -72,7 +77,7 @@ export const EVENTS: Record<string, EventDef> = {
   },
   quarrel: {
     title: 'Cabin fever', when: g => g.people >= 8 && g.morale < 80,
-    text: () => 'Months in small rooms are wearing on people. Tempers are short, and a group is asking for a holiday.',
+    text: (_g, _b, p) => 'Months in small rooms are wearing on people. ' + p.name + ' speaks for a group that is asking for a holiday.',
     options: [
       { label: 'Give them a feast', note: 'Use 12 food, morale rises', can: g => g.stock.food >= 12, go: g => { g.stock.food -= 12; bump(g, 10); say(g, 'A long dinner did everyone good.', 'good'); } },
       { label: 'Back to work', note: 'Morale falls', go: g => { bump(g, -9); say(g, 'The holiday was refused. People are grumbling.', 'bad'); } },
@@ -80,7 +85,7 @@ export const EVENTS: Record<string, EventDef> = {
   },
   film: {
     title: 'A call from Earth', when: g => g.turn > 8 && g.people >= 8,
-    text: () => 'A studio offers good money for a documentary about daily life in the colony. The crew would have cameras in their homes for a month.',
+    text: (_g, _b, p) => 'A studio offers good money for a documentary about daily life in the colony, with ' + p.name + ' as its star. The crew would have cameras in their homes for a month.',
     options: [
       { label: 'Accept', note: 'Gain 25 M, morale falls a little', go: g => { g.funds += 25; bump(g, -5); say(g, 'The documentary paid well.', 'good'); } },
       { label: 'Decline', note: 'People appreciate it', go: g => { bump(g, 4); say(g, 'You turned the cameras away. People are glad.'); } },
@@ -94,23 +99,44 @@ export const EVENTS: Record<string, EventDef> = {
       { label: 'Salvage the rock first', note: 'Gain 25 metals, the building stays broken', go: (g, b) => { g.stock.metals += 25; if (b) b.broken = true; say(g, 'The meteorite was cut up for metal. The building still needs repair.'); } },
     ],
   },
+  accident: {
+    title: 'An accident at work', when: g => g.people >= 6 && g.turn > 6,
+    text: (_g, _b, p) => p.name + ' has had a bad fall. Nothing that will not heal, but it needs care.',
+    options: [
+      { label: 'Let it heal', note: 'Three months without work', go: (g, _b, p) => { if (p) { p.away = g.turn + 3; say(g, p.name + ' is off work for three months.'); } } },
+      { label: 'Print a brace', note: 'Uses 3 parts, back next month', can: g => g.stock.parts >= 3, go: (g, _b, p) => { g.stock.parts -= 3; if (p) { p.away = g.turn + 1; say(g, p.name + ' will be back at work next month.', 'good'); } } },
+    ],
+  },
+  idea: {
+    title: 'A bright idea', when: g => g.turn > 9 && g.people >= 8, who: p => p.rank < 3,
+    text: (_g, _b, p) => p.name + ' has a new way of doing things in mind and asks for two months to work it out.',
+    options: [
+      { label: 'Give them the time', note: 'Two months away from work, then a rank higher', go: (g, _b, p) => { if (p) { p.away = g.turn + 2; p.rank++; p.months = Math.max(p.months, RANK_MONTHS[p.rank]); bump(g, 2); say(g, firstName(p) + '\'s idea works, and everyone wants to hear about it.', 'good'); } } },
+      { label: 'Not now', note: 'Morale falls a little', go: (g, _b, p) => { bump(g, -3); if (p) say(g, firstName(p) + ' took the no quietly.'); } },
+    ],
+  },
 };
 
+const persons = (g: Game, id: string) => g.crew.filter(p => canWork(g, p) && (!EVENTS[id].who || EVENTS[id].who!(p)));
+/** The person an open choice is about; if they are gone, someone else. */
+export const personOf = (g: Game) => g.crew.find(p => p.id === g.choice?.person) || g.crew[0];
 export function maybeEvent(g: Game, p: number) {
   if (g.choice || !chance(g, p)) return;
   const ready = Object.keys(EVENTS).filter(id => EVENTS[id].when(g) && id !== g.lastEvent
-    && (!EVENTS[id].site || g.buildings.some(b => running(b) && !b.broken && EVENTS[id].site!(b))));
+    && (!EVENTS[id].site || g.buildings.some(b => running(b) && !b.broken && EVENTS[id].site!(b)))
+    && persons(g, id).length > 0);
   if (!ready.length) return;
   const id = pick(g, ready), site = EVENTS[id].site;
   g.lastEvent = id;
-  g.choice = { event: id, building: site ? pick(g, g.buildings.filter(b => running(b) && !b.broken && site(b))).id : undefined };
+  g.choice = { event: id, building: site ? pick(g, g.buildings.filter(b => running(b) && !b.broken && site(b))).id : undefined, person: pick(g, persons(g, id)).id };
 }
 export function choose(g: Game, index: number): boolean {
   if (!g.choice) return false;
   const e = EVENTS[g.choice.event], o = e.options[index];
   if (!o || (o.can && !o.can(g))) return false;
   const b = g.buildings.find(x => x.id === g.choice!.building);
+  const p = personOf(g);
   g.choice = null;
-  o.go(g, b);
+  o.go(g, b, p);
   return true;
 }

@@ -41,6 +41,7 @@ for (const d of Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]) {
       }
       if (g.phase === 'won') { won++; months.push(g.turn); } else if (g.phase === 'lost') { lost++; end.push(g.turn); }
       deaths += g.deaths;
+      if (trace && !idle) g.log.filter(l => l.text.includes(' died')).slice(0, 1).forEach(l => console.log(d, 'game', i, 'month', l.turn, l.text));
     }
     months.sort((a, b) => a - b); end.sort((a, b) => a - b);
     console.log(d, idle ? 'doing nothing' : 'bot', 'won', won, 'lost', lost, 'of', games, 'median win month', months[months.length >> 1] ?? '-',

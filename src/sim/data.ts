@@ -123,11 +123,25 @@ export const CARGO: Record<CargoId, { name: string; lot: number; mass: number; p
   oxygen: { name: 'Oxygen', lot: 10, mass: 4, price: 2 },
 };
 export const CARGO_ORDER: CargoId[] = ['crew', 'parts', 'metals', 'food', 'water', 'oxygen'];
-export const ROUTES = {
-  slow: { name: 'Slow transfer', months: 8, price: 50, mass: 50 },
-  fast: { name: 'Fast transfer', months: 5, price: 80, mass: 36 },
+export const SHIP_PRICE = 50;
+
+/** What people are trained for. `at` lists the buildings where it counts. */
+export type SkillId = 'engineer' | 'botanist' | 'geologist' | 'scientist' | 'doctor' | 'builder';
+export const SKILLS: Record<SkillId, { name: string; many: string; at: BuildingId[]; desc: string }> = {
+  engineer: { name: 'Engineer', many: 'Engineers', at: ['shop'], desc: 'Machine shops. Every engineer also prevents some breakdowns.' },
+  botanist: { name: 'Botanist', many: 'Botanists', at: ['green'], desc: 'Greenhouses.' },
+  geologist: { name: 'Geologist', many: 'Geologists', at: ['ice', 'mine'], desc: 'Ice and ore mines.' },
+  scientist: { name: 'Scientist', many: 'Scientists', at: ['lab'], desc: 'Laboratories.' },
+  doctor: { name: 'Doctor', many: 'Doctors', at: ['med'], desc: 'Clinics.' },
+  builder: { name: 'Builder', many: 'Builders', at: [], desc: 'Construction, whenever they have no other job.' },
 };
-export type RouteId = keyof typeof ROUTES;
+export const SKILL_ORDER = Object.keys(SKILLS) as SkillId[];
+export const RANK = ['', 'trained', 'experienced', 'master'];
+/** Output of a person at work: outside their field, then by rank. */
+export const RANK_WORK = [0.9, 1.1, 1.2, 1.3];
+export const RANK_BUILD = [1, 1.5, 1.8, 2.1];
+/** Months of work in their own field to reach ranks 2 and 3. */
+export const RANK_MONTHS = [0, 0, 18, 48];
 
 export interface Difficulty { name: string; desc: string; trouble: number; funds: number; stores: number }
 export const DIFFICULTY: Record<'easy' | 'normal' | 'hard', Difficulty> = {

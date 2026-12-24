@@ -17,9 +17,11 @@
 
 import { BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
 import { Building, Game, Ship, has, running, say } from './state';
-import { Economy, economy, needs } from './economy';
+import { Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
-import { stormSeason, windowOpen } from './orbits';
+import { stormSeason } from './orbits';
+import { landingHealth, windowOpen } from './transfer';
+import { add, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
 import { repair, repairCost } from './actions';
 
@@ -79,17 +81,25 @@ export function endTurn(g: Game): Report {
   g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * 0.18;
   if (g.health < 30) {
     rep.died = Math.min(g.people, Math.max(1, Math.round(g.people * (0.08 + (30 - g.health) / 30 * 0.3))));
-    g.people -= rep.died; g.deaths += rep.died; g.morale = Math.max(0, g.morale - 8);
+    const gone = lose(g, rep.died);
+    g.deaths += rep.died; g.morale = Math.max(0, g.morale - 8);
     const why = oxygen > 0.01 ? 'There was not enough air.' : water > 0.01 ? 'There was not enough water.' : food > 0.01 ? 'There was not enough food.' : 'Their health was too poor.';
-    say(g, rep.died + (rep.died === 1 ? ' person has' : ' people have') + ' died. ' + why, 'bad');
+    say(g, namesOf(gone) + (rep.died === 1 ? ' has' : ' have') + ' died. ' + why, 'bad');
   }
   if (g.people >= 8 && g.people < e.housing && g.health > 60 && g.morale > 55 && e.care > 0) {
     g.birthPool += g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1);
     while (g.birthPool >= 1) {
-      g.birthPool--; g.people++; g.births++; rep.born++;
-      say(g, g.births === 1 ? 'The first child has been born on Mars!' : 'A child was born.', 'good');
+      g.birthPool--; g.births++; rep.born++;
+      const child = { ...makePerson(g, null), born: true, home: 'Mars' };
+      add(g, [child]);
+      say(g, g.births === 1 ? child.name + ' is the first child born on Mars!' : child.name + ' was born.', 'good');
     }
   }
+
+  // Experience: working in your own field teaches; builders learn while there is something to build.
+  const site = g.buildings.some(b => b.todo > 0);
+  for (const b of g.buildings) for (const p of e.jobs[b.id] || []) if (fits(p, b) && e.run[b.id].rate > 0) learn(g, p);
+  if (site) for (const p of e.free) if (p.skill === 'builder') learn(g, p);
 
   // Construction: finish things in the order they were started.
   let work = e.work;
@@ -129,9 +139,10 @@ export function endTurn(g: Game): Report {
   }
 
   // Breakdowns and repairs
+  const hands = g.crew.reduce((n, p) => n + (p.skill === 'engineer' ? p.rank : 0), 0), watch = 1 - 0.4 * Math.min(1, hands / Math.max(4, g.buildings.length * 0.4));
   for (const b of g.buildings) {
     if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot') continue;
-    if (chance(g, 0.013 * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
+    if (chance(g, 0.016 * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
       b.broken = true;
       if (g.autoRepair && repair(g, b)) { say(g, BUILDINGS[b.type].name + ' broke down and was fixed with ' + repairCost(b) + ' parts.'); continue; }
       rep.broke.push(b);
@@ -143,6 +154,7 @@ export function endTurn(g: Game): Report {
   // Ships
   const pad = g.buildings.some(b => b.type === 'pad' && !b.todo);
   for (const s of g.ships) {
+    if (s.left === g.turn && s.due > g.turn) say(g, s.name + ' has left Earth.');
     if (s.landed || g.turn < s.due) continue;
     if (!s.checked && s.name !== 'Ares 2') {
       s.checked = true;
@@ -156,9 +168,9 @@ export function endTurn(g: Game): Report {
       const n = c === 'crew' ? s.cargo[c]! : Math.round(s.cargo[c]! * k);
       if (!n) continue;
       if (c === 'crew') {
-        const h = s.route === 'fast' ? 92 : 76;
+        const h = landingHealth(s.months);
         g.health = (g.health * g.people + h * n) / (g.people + n);
-        g.people += n;
+        add(g, s.aboard);
       } else g.stock[c as Stock] += n;
       list.push(n + ' ' + CARGO[c].name.toLowerCase());
     }
@@ -168,7 +180,7 @@ export function endTurn(g: Game): Report {
 
   if (windowOpen(g.turn) && !windowOpen(g.turn - 1)) {
     rep.windowOpened = true;
-    say(g, 'The launch window is open. Order ships from Earth now.', 'info');
+    say(g, 'Earth and Mars line up well now. Ships can carry the most.', 'info');
   }
 
   const e2 = economy(g);

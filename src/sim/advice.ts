@@ -18,11 +18,12 @@
 // What needs the player's attention, most urgent first.
 import { BUILDINGS, TECH_ORDER } from './data';
 import { Game } from './state';
-import { Economy } from './economy';
+import { Economy, fits } from './economy';
 import { canResearch } from './actions';
-import { monthsToWindow, stormSeason, windowOpen } from './orbits';
+import { stormSeason } from './orbits';
+import { bestFlight, monthsToWindow, windowOpen } from './transfer';
 
-export interface Advice { tone: 'bad' | 'warn' | 'info'; text: string; open?: 'research' | 'earth' | 'build'; tile?: { q: number; r: number } }
+export interface Advice { tone: 'bad' | 'warn' | 'info'; text: string; open?: 'research' | 'earth' | 'build' | 'people'; tile?: { q: number; r: number } }
 const plural = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's');
 
 export function advice(g: Game, e: Economy): Advice[] {
@@ -46,8 +47,10 @@ export function advice(g: Game, e: Economy): Advice[] {
     const later = g.buildings.filter(b => b.todo > 0 && BUILDINGS[b.type].housing).length;
     out.push({ tone: 'warn', text: coming + ' people arrive in ' + plural(soon, 'month') + ', but there is room for ' + room + (later ? ' until the new homes are done.' : '. Build a habitat.'), open: 'build' });
   }
-  if (windowOpen(g.turn)) out.push({ tone: 'info', text: 'The launch window is open. Order ships now.', open: 'earth' });
-  else if (monthsToWindow(g.turn) <= 3) out.push({ tone: 'info', text: 'Launch window opens in ' + plural(monthsToWindow(g.turn), 'month') + '.', open: 'earth' });
+  if (windowOpen(g.turn)) out.push({ tone: 'info', text: 'A good time to launch: ships leaving now carry up to ' + bestFlight(g.turn).cargo + ' t.', open: 'earth' });
+  else if (monthsToWindow(g.turn) <= 3) out.push({ tone: 'info', text: 'The next good launch window opens in ' + plural(monthsToWindow(g.turn), 'month') + '.', open: 'earth' });
+  const off = Object.entries(e.jobs).reduce((n, [id, list]) => { const b = g.buildings.find(x => x.id === Number(id))!; return n + list.filter(p => !fits(p, b)).length; }, 0);
+  if (off >= 3 && off * 3 > e.crewUsed) out.push({ tone: 'info', text: plural(off, 'person').replace('persons', 'people') + ' working outside their field. See which skills are missing.', open: 'people' });
   if (!g.research && TECH_ORDER.some(t => !canResearch(g, t))) out.push({ tone: 'info', text: 'Nothing is being researched.', open: 'research' });
   if (!g.storm && stormSeason(g.turn) && e.chargeMax < 60) out.push({ tone: 'info', text: 'It is dust storm season. Fuel cells carry you through the dark.' });
   if (e.idle >= 3 && !g.buildings.some(b => b.todo > 0)) out.push({ tone: 'info', text: plural(e.idle, 'person').replace('persons', 'people') + ' without a job. Build something.', open: 'build' });

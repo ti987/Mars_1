@@ -45,18 +45,16 @@ export function position(p: Elements, days: number): { lon: number; r: number } 
   const nu = 2 * Math.atan2(Math.sqrt(1 + p.e) * Math.sin(E / 2), Math.sqrt(1 - p.e) * Math.cos(E / 2));
   return { lon: nu + p.peri * RAD, r: p.a * (1 - p.e * Math.cos(E)) };
 }
+/** Speed away from the Sun and along the orbit, km/s. */
+export function velocity(p: Elements, days: number): { vr: number; vt: number } {
+  const nu = position(p, days).lon - p.peri * RAD, k = Math.sqrt(132712440018 / (p.a * 149597870.7 * (1 - p.e * p.e)));
+  return { vr: k * p.e * Math.sin(nu), vt: k * (1 + p.e * Math.cos(nu)) };
+}
 const wrap180 = (d: number) => ((d + 540) % 360 + 360) % 360 - 180;
-/** Degrees Mars is ahead of Earth. A slow transfer wants about 44. */
+/** Degrees Mars is ahead of Earth. The cheapest transfers leave near 44. */
 export function phase(turn: number): number {
   const d = daysAt(turn);
   return wrap180((position(MARS, d).lon - position(EARTH, d).lon) / RAD);
-}
-export const windowOpen = (turn: number) => Math.abs(wrap180(phase(turn + 0.5) - 44)) <= 17;
-/** Months until ships can next leave Earth (0 = now). */
-export function monthsToWindow(turn: number): number {
-  let n = 0;
-  while (!windowOpen(turn + n) && n < 40) n++;
-  return n;
 }
 /** Sunlight at Mars relative to its average. */
 export const sunlight = (turn: number) => (MARS.a / position(MARS, daysAt(turn + 0.5)).r) ** 2;

@@ -36,5 +36,11 @@ export const ICON: Record<string, string> = {
   skip: svg('<path d="M4 5l8 7-8 7zM12 5l8 7-8 7z"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   work: svg('<path d="M14 6a4 4 0 0 0 5 5l-9 9-4-4 9-9z"/>'),
+  engineer: svg('<path d="M14 6a4 4 0 0 0 5 5l-9 9-4-4 9-9z"/>'),
+  botanist: svg('<path d="M12 21v-9"/><path d="M12 12C5 12 4 7 4 4c5 0 8 3 8 8z"/><path d="M12 15c5 0 8-2 8-7-4 0-8 2-8 7z"/>'),
+  geologist: svg('<path d="M5 20L15 10"/><path d="M8 5c5-2 10 1 12 7-4-3-8-5-12-7z"/>'),
+  scientist: svg('<path d="M10 3v6L4.500 18.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M8.500 3h7"/>'),
+  doctor: svg('<path d="M9 4h6v5h5v6h-5v5H9v-5H4V9h5z"/>'),
+  builder: svg('<path d="M3 17h18M5 17a7 7 0 0 1 14 0M10 10V7h4v3"/>'),
   crew: svg('<circle cx="12" cy="8" r="4"/><path d="M5 21c0-5 3-7 7-7s7 2 7 7"/>'),
 };
