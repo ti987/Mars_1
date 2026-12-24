@@ -17,6 +17,7 @@
 
 import { BuildingId, CargoId, DIFFICULTY, SKILLS, SKILL_ORDER, SkillId, Stock, TechId, Terrain } from './data';
 import { Person, add, makePerson, mixedSkills, namesOf } from './people';
+import type { Path } from './transfer';
 import { DIRS, Hex, dist, key, neighbours } from './hex';
 import { chance, fbm, pick, rand, randInt } from './rng';
 
@@ -31,10 +32,18 @@ export interface Ship {
   id: number; name: string;
   /** Turn it leaves (later than now: booked), planned months of flight, turn it lands. */
   left: number; months: number; due: number; paid: number; aboard: Person[];
-  cargo: Partial<Record<CargoId, number>>; landed?: boolean; checked?: boolean;
+  cargo: Partial<Record<CargoId, number>>; landed?: boolean;
+  /** Tonnes of spare fuel, and of everything loaded. */
+  spare?: number; load?: number;
+  /** The path it has flown, when that is no longer the planned one: each part starts in month `from`. */
+  legs?: (Path & { from: number })[];
+  /** Had its bit of bad luck; health lost on the way; no fuel left to land gently. */
+  troubled?: boolean; worn?: number; hard?: boolean;
 }
 export interface LogEntry { turn: number; text: string; tone: 'good' | 'bad' | 'info' }
-export interface Choice { event: string; building?: number; person?: number }
+export interface Choice { event: string; building?: number; person?: number;
+  /** For trouble on the way: the ship, and how far off its speed was (km/s). */
+  ship?: number; slip?: number }
 export interface Game extends Record<string, unknown> {
   version: 2; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
   phase: 'landing' | 'play' | 'won' | 'lost'; endless: boolean;

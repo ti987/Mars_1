@@ -27,7 +27,7 @@ GPL v3 or later, like Orbits: start each new source file with the same notice.
     screen and `endTurn()` use it, so they must never be split.
   - `turn.ts`: `endTurn()`, milestones, win and loss. `actions.ts`: what the player can
     do; each `can...()` returns '' or the reason why not.
-  - `events.ts`: choices. Every event needs one option without `can`.
+  - `trouble.ts`: choices on ships in flight. `events.ts`: choices on Mars. Every event needs one option without `can`.
   - `orbits.ts`: Kepler positions. Turn 0 is February 2036. The cheapest flights
     leave when Mars is about 44 degrees ahead of Earth.
 - `src/gfx/`: `terrain.ts` (ground, hex <-> world, picking), `models.ts` (buildings from
@@ -56,10 +56,20 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   then own field, then the rest). Work 0.9 outside the field, 1.1/1.2/1.3 by rank; 18 and 48
   months in the field to rank up. Engineers cut breakdowns by up to 40%. Names are made up
   from lists; use no gendered pronouns for them.
-- Saves: `version` 2. `migrate()` gives people to version 1 saves; keep it working.
+- Trouble on the way (0.3.0, `src/sim/trouble.ts`): at most one per ship, 7% a month per ship
+  (counting up to 3 ships) x difficulty; Ares 2 has none. It replaced a hidden 10% chance of
+  landing late. `course` is real: the ship leaves 40-90 m/s off, `steer()` gives the burn to
+  Mars on time or in the cheapest other month (sometimes earlier), about 25 t of fuel per
+  km/s; waiting makes it dearer. The other five are made up. Every trouble has a free way
+  out; a doctor or engineer aboard solves illness or bad air. Spare fuel (`ship.spare`, 1 M
+  and 1 t each) also prevents a hard landing without a pad, and becomes 2 oxygen per tonne.
+  A corrected ship keeps its real path in `ship.legs`; `g.choice.ship` marks these choices,
+  and `current(g)` in `events.ts` gives any open choice ready to show.
+- Saves: `version` 2 (the ship fields above are optional). `migrate()` gives people to version 1 saves; keep it working.
 - Parts come only from Earth until Machining: that is the dependence to escape.
 - Ares 2 (6 people) always lands in month 6, to give the opening a deadline.
 - Life support is staffed and powered first (`priority` in `data.ts`).
+- Balance with 0.3.0, same runs: Calm 24 (month 85), Standard 24 (87), Harsh 23 (117).
 - Balance with 0.2.0, same runs: Calm won 24 (month 85), Standard 24 (95), Harsh 23 (110).
   The user has put balance off until later.
 - Balance when 0.1.0 was made (24 bot games per level): Calm won 24, median month 83;
@@ -67,5 +77,5 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 
 ## Ideas not done yet
 
-A 3D view of a flight and things going wrong on the way, tutorial, more events,
+A 3D view of a flight, tutorial, more events,
 a second colony, touch camera hints.

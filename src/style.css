@@ -125,3 +125,4 @@ h1{font-size:clamp(72px,15vw,190px);line-height:.85;font-weight:600;letter-spaci
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .ahead th,.ahead td{font-weight:400;text-align:left;padding:5px 8px 5px 0}.ahead th{font-size:14px;color:var(--soft)}
+.off{fill:none;stroke:#ff8f8f;stroke-width:2}.sheet.end .scroll{display:grid;gap:12px}.sheet.end .orbits{height:clamp(180px,34vh,320px)}.aboard{color:var(--soft)}.key i.k-off,.key i.k-route{width:22px;height:0;vertical-align:4px;border-top:2px solid #ff8f8f;margin:0 4px 0 0}.key i.k-route{border-top:2px dashed var(--go)}

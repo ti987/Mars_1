@@ -8,6 +8,8 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
 - Real flights: choose when a ship leaves and how long it flies. The fuel, and so the
   cargo it can carry, is worked out from the orbits of Earth and Mars, and no two
   launch windows are alike
+- Trouble on the way: a ship off course can be put right with spare fuel, or arrive
+  late, worked out from its real path
 - People with names, skills and experience
 - Dust storms, breakdowns and events that ask you to choose
 - Music and sounds made by the game itself

@@ -43,12 +43,13 @@ export function lambert(r1: number, r2: number, angle: number, sec: number): { v
   };
 }
 
-export interface Flight {
+/** Where something is, and its speed away from the Sun and along its orbit (AU, radians, km/s). */
+export interface Path { r: number; lon: number; vr: number; vt: number }
+export interface Flight extends Path {
   depart: number; months: number;           // turns
   out: number; arrive: number;              // speed left over at Earth and at Mars, km/s
   burn: number;                             // everything the engines must do, km/s
   cargo: number;                            // tonnes a ship can carry this way
-  r: number; lon: number; vr: number; vt: number;
 }
 const MU_E = 398600.4, LEO = 6678, SPEED = 4.6, DRY = 65, FULL = 270;
 const cache = new Map<number, Flight>();
@@ -96,16 +97,17 @@ export function bestBetween(from: number, to: number): Flight {
   return best;
 }
 /** Where a ship is after some days on its way: its own ellipse round the Sun. */
-export function along(f: Flight, days: number): { lon: number; r: number } {
+export function along(f: Path, days: number): Path {
   const r0 = f.r * AU, h = r0 * f.vt, a = 1 / (2 / r0 - (f.vr ** 2 + f.vt ** 2) / MU);
   const ec = h * h / (MU * r0) - 1, es = f.vr * h / MU, e = Math.min(0.999, Math.hypot(ec, es)), nu0 = Math.atan2(es, ec);
-  if (a <= 0) return { lon: f.lon, r: f.r };         // never offered: such a flight carries nothing
+  if (a <= 0) return { r: f.r, lon: f.lon, vr: f.vr, vt: f.vt };   // never offered: such a flight carries nothing
   const E0 = 2 * Math.atan2(Math.sqrt(1 - e) * Math.sin(nu0 / 2), Math.sqrt(1 + e) * Math.cos(nu0 / 2));
   const M = E0 - e * Math.sin(E0) + Math.sqrt(MU / a ** 3) * days * 86400;
   let E = M;
   for (let i = 0; i < 30; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
   const nu = 2 * Math.atan2(Math.sqrt(1 + e) * Math.sin(E / 2), Math.sqrt(1 - e) * Math.cos(E / 2));
-  return { lon: f.lon + nu - nu0, r: a * (1 - e * Math.cos(E)) / AU };
+  const r = a * (1 - e * Math.cos(E));
+  return { lon: f.lon + nu - nu0, r: r / AU, vr: MU / h * e * Math.sin(nu), vt: h / r };
 }
 
 /** The next good windows: when, the most a ship can carry, and the most in a quick flight. */
@@ -124,3 +126,12 @@ export function windowsAhead(turn: number, count: number): { from: number; to: n
   }
   return out;
 }
+
+/** The burn that takes something from where it is in one month to Mars in another. */
+export function steer(p: Path, now: number, due: number): { path: Path; dv: number } {
+  const d1 = daysAt(now), d2 = daysAt(due), m = position(MARS, d2), full = 2 * Math.PI;
+  const l = lambert(p.r * AU, m.r * AU, ((m.lon - p.lon) % full + full) % full, (d2 - d1) * 86400);
+  return { path: { r: p.r, lon: p.lon, vr: l.vr1, vt: l.vt1 }, dv: Math.hypot(l.vr1 - p.vr, l.vt1 - p.vt) };
+}
+/** Whole tonnes of fuel for a burn, by a ship carrying some load. */
+export const fuelFor = (dv: number, load: number) => Math.ceil((DRY + load) * (Math.exp(dv / SPEED) - 1));

@@ -19,7 +19,8 @@
 // and the chart of what a ship can carry for each month and length of flight.
 import { Game } from '../sim/state';
 import { EARTH, MARS, dateText, daysAt, position } from '../sim/orbits';
-import { FLIGHT_MAX, FLIGHT_MIN, Flight, along, bestFlight, flight, windowOpen } from '../sim/transfer';
+import { drift, legsOf, shipAt } from '../sim/trouble';
+import { FLIGHT_MAX, FLIGHT_MIN, Flight, Path, along, bestFlight, flight, windowOpen } from '../sim/transfer';
 import { AHEAD } from '../sim/actions';
 
 const R = 92, xy = (p: { lon: number; r: number }) => [p.r * R * Math.cos(p.lon), -p.r * R * Math.sin(p.lon)].map(v => v.toFixed(1));
@@ -32,17 +33,20 @@ const lengthOf = (f: Flight) => daysAt(f.depart + f.months) - daysAt(f.depart);
 
 export function orbitMap(g: Game, plan: Flight | null): string {
   const now = daysAt(g.turn), [ex, ey] = xy(position(EARTH, now)), [mx, my] = xy(position(MARS, now));
-  const route = (f: Flight, kind: string) => `<path class="${kind}" d="${line(48, k => along(f, k * lengthOf(f)))}"/>`;
-  const ships = g.ships.filter(s => s.left <= g.turn).map(s => {
-    const f = flight(s.left, s.months), [x, y] = xy(along(f, Math.min(1, (g.turn - s.left) / (s.due - s.left)) * lengthOf(f)));
-    return route(f, 'route') + `<circle class="ship" cx="${x}" cy="${y}" r="3.500"/>${g.turn > s.left ? `<text x="${Number(x) + 7}" y="${Number(y) - 5}">${s.name}</text>` : ''}`;
+  const route = (p: Path, days: number, kind: string) => `<path class="${kind}" d="${line(48, k => along(p, k * days))}"/>`;
+  const ships = g.ships.filter(s => s.left <= g.turn && (!g.choice?.slip || s.id === g.choice.ship)).map(s => {
+    const legs = legsOf(s), slip = g.choice?.ship === s.id ? g.choice.slip : 0, off = slip ? drift(s, slip) : null;
+    const [x, y] = xy(off ? along(off, now - daysAt(s.left)) : shipAt(s, Math.min(g.turn, s.due)));
+    return legs.map((l, i) => route(l, daysAt(legs[i + 1]?.from ?? s.due) - daysAt(l.from), 'route')).join('') + (off ? route(off, daysAt(s.due) - daysAt(s.left), 'off') : '') + `<circle class="ship" cx="${x}" cy="${y}" r="3.500"/>${g.turn > s.left ? `<text x="${Number(x) + 7}" y="${Number(y) - 5}">${s.name}</text>` : ''}`;
   }).join('');
   let ghost = '';
   if (plan && plan.cargo > 0) {
     // Where the planets will be when the ship leaves and when it lands.
     const [ax, ay] = xy(position(EARTH, daysAt(plan.depart))), [bx, by] = xy(position(MARS, daysAt(plan.depart + plan.months)));
-    ghost = route(plan, 'plan') + `<circle class="then e" cx="${ax}" cy="${ay}" r="5"/><circle class="then m" cx="${bx}" cy="${by}" r="5"/>`;
+    ghost = route(plan, lengthOf(plan), 'plan') + `<circle class="then e" cx="${ax}" cy="${ay}" r="5"/><circle class="then m" cx="${bx}" cy="${by}" r="5"/>`;
   }
+  const lost = g.choice?.slip ? g.ships.find(s => s.id === g.choice!.ship) : null;
+  if (lost) { const [bx, by] = xy(position(MARS, daysAt(lost.due))); ghost += `<circle class="then m" cx="${bx}" cy="${by}" r="5"/>`; }
   const side = (x: string) => Number(x) > 95 ? 'text-anchor="end" x="' + (Number(x) - 11) + '"' : 'x="' + (Number(x) + 11) + '"';
   return `<svg class="orbits" viewBox="-165 -165 330 330" role="img" aria-label="Positions of Earth and Mars around the Sun, and the planned flight">
     <path class="ring" d="${line(72, f => position(EARTH, f * 360 / EARTH.rate))}"/><path class="ring" d="${line(72, f => position(MARS, f * 360 / MARS.rate))}"/><circle class="sun" r="8"/>${ghost}${ships}

@@ -20,16 +20,17 @@ import { BUILDINGS, BuildingId, SKILL_ORDER, TECH_ORDER } from './data';
 import { Building, Game, land, siteScore } from './state';
 import { build, canBuildType, canPlace, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
 import { economy, needs } from './economy';
-import { choose, EVENTS } from './events';
+import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
 import { countSkill, mixedSkills } from './people';
 
+const SPARE = 4;                             // tonnes of fuel in every ship, for trouble
 export function botLand(g: Game) {
   const best = Object.values(g.tiles).sort((a, b) => siteScore(g, b) - siteScore(g, a))[0];
   land(g, best.q, best.r);
 }
 export function botTurn(g: Game) {
-  if (g.choice) { const o = EVENTS[g.choice.event].options; choose(g, !o[0].can || o[0].can(g) ? 0 : 1); }
+  if (g.choice) choose(g, current(g)!.options.findIndex(o => o.can));
   if (!g.research) { const t = TECH_ORDER.find(x => !canResearch(g, x)); if (t) setResearch(g, t); }
   const full = (type: BuildingId) => g.buildings.filter(b => b.type === type);
   const units = (type: BuildingId) => full(type).reduce((n, b) => n + b.level + (b.upgrading ? 1 : 0), 0);
@@ -72,12 +73,12 @@ export function botTurn(g: Game) {
   if (windowOpen(g.turn)) for (let n = 0; n < 6; n++) {
     const way = bestFlight(g.turn), room = economy(g).housing - g.people - g.ships.reduce((k, s) => k + (s.cargo.crew || 0), 0) + 10;
     const m: Manifest = { crew: Math.max(0, Math.min(15, room)), parts: 0 };
-    m.parts = Math.min(10, Math.floor((way.cargo - m.crew! * 2) / 2));
-    while (shipCost(g, m).price > g.funds && m.parts! > 2) m.parts!--;
+    m.parts = Math.min(10, Math.floor((way.cargo - SPARE - m.crew! * 2) / 2));
+    while (shipCost(g, m, SPARE).price > g.funds && m.parts! > 2) m.parts!--;
     // Send first the skills that are short, then a mix.
     const team: Team = {}; let left = m.crew!;
     for (const s of SKILL_ORDER) { const k = Math.min(left, Math.max(0, jobsFor(g, s) - countSkill(g.crew, s))); team[s] = k; left -= k; }
     const rest = mixedSkills(left); for (const s of SKILL_ORDER) team[s] = (team[s] || 0) + (rest[s] || 0);
-    if (!launch(g, g.turn, way.months, m, team)) break;
+    if (!launch(g, g.turn, way.months, m, team, SPARE)) break;
   }
 }

@@ -16,16 +16,17 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Rule checks: npm test
-import { newGame, land, siteScore, Game } from '../src/sim/state';
+import { newGame, land, siteScore, Game, Ship } from '../src/sim/state';
 import { build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, upgrade } from '../src/sim/actions';
 import { endTurn } from '../src/sim/turn';
 import { economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
 import { STOCKS, TECHS, TechId } from '../src/sim/data';
-import { EVENTS, choose } from '../src/sim/events';
+import { EVENTS, choose, current } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
-import { along, bestFlight, flight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
+import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
 import { position, MARS, daysAt } from '../src/sim/orbits';
+import { TROUBLES, corrections, shipAt } from '../src/sim/trouble';
 import { fits } from '../src/sim/economy';
 import { migrate } from '../src/sim/state';
 declare const process: { exitCode: number };
@@ -64,7 +65,7 @@ ok('level 2', s.level === 2 && canUpgrade(g, s).includes('Modular'));
 for (let seed = 1; seed <= 12; seed++) {
   const h = started(seed);
   while (h.phase === 'play' && h.turn < 140) {
-    if (h.choice) { const o = EVENTS[h.choice.event].options; if (!choose(h, seed % 2)) choose(h, o.length - 1); }
+    if (h.choice) { const o = current(h)!.options; if (!choose(h, seed % 2)) choose(h, o.length - 1); }
     if (seed % 3) botTurn(h);
     const e = economy(h), want = { ...h.stock }; STOCKS.forEach(k => { want[k] += e.delta[k]; });
     const quiet = JSON.parse(JSON.stringify(h)) as Game; quiet.ships = []; quiet.autoRepair = false;
@@ -120,6 +121,33 @@ ok('old saves get people', up.crew.length === v.people && up.people === v.people
 for (let i = 0; i < 20; i++) { botTurn(up); endTurn(up); }
 ok('and play on', up.turn === v.turn + 20 || up.phase !== 'play', up.turn);
 ok('techs reachable', (Object.keys(TECHS) as TechId[]).every(x => (TECHS[x].needs || []).every(y => y in TECHS)));
+// Trouble on the way
+const y = started(11); y.funds = 900; y.turn = opens[0];
+const go = goodFlight(y.turn);
+ok('spare fuel counts as weight, not as cargo', canLaunch(y, y.turn, go.months, {}, 4) === 'The ship is empty' && canLaunch(y, y.turn, go.months, { parts: 1 }, go.cargo).startsWith('Too heavy'));
+launch(y, y.turn, go.months, { crew: 6, parts: 4 }, { doctor: 1, engineer: 1, builder: 4 }, 6);
+const lost = y.ships[1], fuels: number[] = [], fresh = JSON.stringify(y);
+for (const k of [1, 2, 3]) { y.turn = lost.left + k; fuels.push(corrections(y, lost, -0.08).onTime.fuel); }
+ok('waiting makes a correction dearer', fuels[0] < fuels[1] && fuels[1] < fuels[2], fuels);
+const gapTo = (s: Ship) => { const p = shipAt(s, s.due), q = position(MARS, daysAt(s.due)); return Math.hypot(p.r * Math.cos(p.lon) - q.r * Math.cos(q.lon), p.r * Math.sin(p.lon) - q.r * Math.sin(q.lon)); };
+for (const w of windowsAhead(0, 8)) for (const slip of [-0.09, -0.04, 0.04, 0.09]) for (const k of [1, 2, 3]) {
+  const z: Game = JSON.parse(fresh), f = goodFlight(w.from), sh = z.ships[1];
+  sh.left = w.from; sh.months = f.months; sh.due = w.from + f.months; sh.spare = 99; z.turn = w.from + k;
+  const before = corrections(z, sh, slip).miss, n = 3;
+  for (let i = 0; i < n; i++) {
+    const zz: Game = JSON.parse(JSON.stringify(z)); zz.choice = { event: 'course', ship: sh.id, slip };
+    const legs = zz.ships[1], had = current(zz)!.options.length;
+    if (i >= had) continue;
+    if (!(choose(zz, i) && before > 1 && gapTo(legs) < 1e-6)) ok('corrected ships meet Mars', false, [w.from, slip, k, i, before, gapTo(legs)]);
+  }
+}
+for (const id of Object.keys(TROUBLES)) for (const spare of [0, 9]) for (const crew of [0, 6]) {
+  const z: Game = JSON.parse(fresh), sh = z.ships[1]; z.turn++; sh.spare = spare; if (!crew) sh.aboard = [];
+  if (!TROUBLES[id].when(z, sh)) continue;
+  z.choice = { event: id, ship: sh.id, person: sh.aboard[0]?.id, slip: id === 'course' ? 0.06 : undefined };
+  const c = current(z)!;
+  ok('trouble ' + id + ' always has a way out', c.options.some(o => o.can) && !/undefined|NaN/.test(c.text + c.options.map(o => o.label + o.note).join()) && choose(z, c.options.findIndex(o => o.can)) && !z.choice);
+}
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

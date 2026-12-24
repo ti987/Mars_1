@@ -23,6 +23,7 @@ import { stormSeason } from './orbits';
 import { landingHealth, windowOpen } from './transfer';
 import { add, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
+import { maybeTrouble } from './trouble';
 import { repair, repairCost } from './actions';
 
 /** What happened in a month, for sounds, animations and the skip button. */
@@ -156,24 +157,27 @@ export function endTurn(g: Game): Report {
   for (const s of g.ships) {
     if (s.left === g.turn && s.due > g.turn) say(g, s.name + ' has left Earth.');
     if (s.landed || g.turn < s.due) continue;
-    if (!s.checked && s.name !== 'Ares 2') {
-      s.checked = true;
-      if (chance(g, 0.1 * trouble)) { s.due += randInt(g, 1, 2); say(g, s.name + ' is running late. New arrival in ' + (s.due - g.turn) + ' months.', 'bad'); continue; }
-    }
     s.landed = true; rep.landed.push(s);
     let k = pad ? 1.2 : 1;
-    if (!pad && s.name !== 'Ares 2' && chance(g, 0.12 * trouble)) { k = 0.6; say(g, s.name + ' landed hard on open ground. Part of the cargo is lost.', 'bad'); }
+    let spare = s.spare || 0;
+    if (s.hard) { k = 0.6; say(g, s.name + ' came down hard with its tanks nearly dry. Part of the cargo is lost.', 'bad'); }
+    else if (!pad && s.name !== 'Ares 2' && chance(g, 0.12 * trouble)) {
+      if (spare >= 2) { spare -= 2; say(g, s.name + ' used spare fuel to pick a smoother place to land.', 'good'); }
+      else { k = 0.6; say(g, s.name + ' landed hard on open ground. Part of the cargo is lost.', 'bad'); }
+    }
+    g.stock.oxygen += spare * 2;             // spare fuel is mostly liquid oxygen
     const list: string[] = [];
     for (const c of Object.keys(s.cargo) as CargoId[]) {
       const n = c === 'crew' ? s.cargo[c]! : Math.round(s.cargo[c]! * k);
       if (!n) continue;
       if (c === 'crew') {
-        const h = landingHealth(s.months);
+        const h = Math.max(20, landingHealth(s.due - s.left) - (s.worn || 0));
         g.health = (g.health * g.people + h * n) / (g.people + n);
         add(g, s.aboard);
       } else g.stock[c as Stock] += n;
       list.push(n + ' ' + CARGO[c].name.toLowerCase());
     }
+    if (spare) list.push(spare * 2 + ' oxygen from the spare fuel');
     say(g, s.name + ' has landed with ' + list.join(', ') + '.', 'good');
   }
   g.ships = g.ships.filter(s => !s.landed);
@@ -189,6 +193,7 @@ export function endTurn(g: Game): Report {
       g.milestones.push(m.id); g.funds += m.funds; rep.milestone.push(m.text);
       say(g, m.text + '. Earth sends ' + m.funds + ' M.', 'good');
     }
+  maybeTrouble(g, 0.07 * trouble);
   if (g.people > 0 && g.turn > 3) maybeEvent(g, 0.085 * (0.6 + 0.4 * trouble));
 
   const ok = selfSufficient(g, e2);

@@ -18,9 +18,9 @@
 import { BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
 import { Game, Tile, buildingAt, has, land, migrate, newGame, running, siteScore } from '../sim/state';
 import { Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
-import { AHEAD, Manifest, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, upgrade } from '../sim/actions';
+import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
-import { EVENTS, choose, personOf } from '../sim/events';
+import { choose, current } from '../sim/events';
 import { dateText } from '../sim/orbits';
 import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFlight, landingHealth, monthsToWindow, windowOpen, windowsAhead } from '../sim/transfer';
 import { Person, canWork, countSkill } from '../sim/people';
@@ -46,6 +46,7 @@ export class UI {
   private hovered: Tile | null = null;
   private plan = { depart: -1, months: 8 };
   private team: Team = {};
+  private spare = 0;                 // tonnes of fuel on the ship being loaded
   private person = 0;                // the one opened in the people list
   private cargo: Manifest = {};
   private buildOpen = window.innerWidth > 900;
@@ -190,7 +191,7 @@ export class UI {
   private stopSkip() { clearTimeout(this.skipping); this.skipping = 0; }
 
   private start(g: Game) {
-    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.plan.depart = -1; this.sheet = null; this.confirmNew = false;
+    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.spare = 0; this.plan.depart = -1; this.sheet = null; this.confirmNew = false;
     this.scene.setGame(g); this.scene.touring = false; this.setPlacing(null); this.changed(); this.draw();
   }
 
@@ -236,11 +237,16 @@ export class UI {
       case 'best': this.choosePlan(this.plan.depart, bestFlight(this.plan.depart).months); break;
       case 'more': this.lots(arg as CargoId, ev.shiftKey ? 5 : 1); break;
       case 'less': this.lots(arg as CargoId, ev.shiftKey ? -5 : -1); break;
+      case 'spare': {
+        const n = Math.max(0, this.spare + Number(arg) * (ev.shiftKey ? 5 : 1));
+        if (n > this.spare && this.tooHeavy(this.cargo, n)) break;
+        this.spare = n; this.sound.play('click'); this.draw(); break;
+      }
       case 'hire': this.hire(arg as SkillId, 1); break;
       case 'drop': this.hire(arg as SkillId, -1); break;
       case 'launch': {
         const now = this.plan.depart === g.turn;
-        if (launch(g, this.plan.depart, this.plan.months, this.cargo, this.team)) { this.cargo = {}; this.team = {}; this.sound.play(now ? 'rocket' : 'done'); this.changed(); this.draw(); }
+        if (launch(g, this.plan.depart, this.plan.months, this.cargo, this.team, this.spare)) { this.cargo = {}; this.team = {}; this.spare = 0; this.sound.play(now ? 'rocket' : 'done'); this.changed(); this.draw(); }
         break;
       }
       case 'calloff': if (cancelShip(g, Number(arg))) { this.sound.play('click'); this.changed(); this.draw(); } break;
@@ -251,14 +257,18 @@ export class UI {
       case 'night': this.prefs.night = !this.prefs.night; this.scene.daylight = this.prefs.night; this.savePrefs(); this.draw(); break;
     }
   }
+  private tooHeavy(m: Manifest, spare: number): boolean {
+    if (shipCost(this.g, m, spare).mass <= flight(this.plan.depart, this.plan.months).cargo) return false;
+    this.say('That would be too heavy for this flight.'); return true;
+  }
   private lots(c: CargoId, d: number) {
     const next = { ...this.cargo, [c]: Math.max(0, (this.cargo[c] || 0) + d) };
-    if (d > 0 && shipCost(this.g, next).mass > flight(this.plan.depart, this.plan.months).cargo) { this.say('That would be too heavy for this flight.'); return; }
+    if (d > 0 && this.tooHeavy(next, this.spare)) return;
     this.cargo = next; this.sound.play('click'); this.draw();
   }
   private hire(s: SkillId, d: number) {
     const team = { ...this.team, [s]: Math.max(0, (this.team[s] || 0) + d) }, next = { ...this.cargo, crew: teamSize(team) };
-    if (d > 0 && shipCost(this.g, next).mass > flight(this.plan.depart, this.plan.months).cargo) { this.say('That would be too heavy for this flight.'); return; }
+    if (d > 0 && this.tooHeavy(next, this.spare)) return;
     this.team = team; this.cargo = next; this.sound.play('click'); this.draw();
   }
   private choosePlan(depart: number, months: number) {
@@ -417,8 +427,9 @@ export class UI {
     if (g.phase === 'won') return `<div class="veil"><section class="sheet end"><h2>Mars is home</h2><p>${dateText(g.turn)}. ${g.people} people live on Mars, ${g.births} of them born there, and the colony no longer needs Earth. It took ${Math.floor(g.turn / 12)} years and ${months(g.turn % 12)}.${g.deaths ? ` ${g.deaths} did not live to see it.` : ' Nobody was lost.'}</p><div class="acts"><button class="go" data-do="endless">Keep playing</button><button data-do="title">New colony</button></div></section></div>`;
     if (g.phase === 'lost') return `<div class="veil"><section class="sheet end"><h2>The colony has fallen silent</h2><p>It lasted ${months(g.turn)}. ${esc([...g.log].reverse().find(l => l.text.includes('died'))?.text.replace(/^.*died\. /, '') || '')} Next time, keep an eye on the numbers under water, oxygen and food: they show what next month will bring.</p><div class="acts"><button class="go" data-do="title">Try again</button></div></section></div>`;
     if (g.choice) {
-      const ev = EVENTS[g.choice.event], b = g.buildings.find(x => x.id === g.choice!.building);
-      return `<div class="veil"><section class="sheet end" role="dialog" aria-label="${ev.title}"><h2>${ev.title}</h2><p>${esc(ev.text(g, b, personOf(g)))}</p><div class="choices">${ev.options.map((o, i) => { const no = o.can && !o.can(g); return `<button data-do="choose:${i}" ${no ? 'aria-disabled="true" title="You do not have enough"' : ''}><b>${o.label}</b><small>${o.note}</small></button>`; }).join('')}</div></section></div>`;
+      const ev = current(g)!, ship = g.ships.find(x => x.id === g.choice!.ship);
+      const state = ship ? `<p class="aboard">${ship.name}: ${ship.spare || 0} t of spare fuel, ${ship.aboard.length === 1 ? '1 person' : ship.aboard.length + ' people'} aboard, due ${dateText(ship.due)}.</p>` : '';
+      return `<div class="veil"><section class="sheet end" role="dialog" aria-label="${ev.title}"><div class="scroll"><h2>${ev.title}</h2><p>${esc(ev.text)}</p>${g.choice.slip ? orbitMap(g, null) + '<p class="key"><span><i class="k-off"></i> Where it is heading</span><span><i class="k-route"></i> Planned path</span></p>' : ''}${state}<div class="choices">${ev.options.map((o, i) => `<button data-do="choose:${i}" ${o.can ? '' : 'aria-disabled="true" title="You do not have enough"'}><b>${esc(o.label)}</b><small>${esc(o.note)}</small></button>`).join('')}</div></div></section></div>`;
     }
     switch (this.sheet) {
       case 'research': return this.frame('Research', `<p>${n0(g.science)} points saved, ${signed(this.e.science)} a month. Laboratories speed this up.</p><div class="techs">${TECH_ORDER.map(t => {
@@ -456,10 +467,10 @@ export class UI {
       ${g.lost.length ? `<h3>Remembered</h3><p>${g.lost.map(p => esc(p.name) + ' (' + dateText(p.turn) + ')').join(', ')}</p>` : ''}`;
   }
   private earth() {
-    const g = this.g, { depart, months: len } = this.plan, f = flight(depart, len), best = bestFlight(depart), c = shipCost(g, this.cargo), now = depart === g.turn, why = canLaunch(g, depart, len, this.cargo);
+    const g = this.g, { depart, months: len } = this.plan, f = flight(depart, len), best = bestFlight(depart), c = shipCost(g, this.cargo, this.spare), now = depart === g.turn, why = canLaunch(g, depart, len, this.cargo, this.spare);
     const step = (go: string, label: string, value: string, a: boolean, z: boolean) => `<div class="step"><span>${label}</span><button data-do="${go}:-1" aria-label="${label}: earlier or shorter" ${a ? '' : 'aria-disabled="true"'}>−</button><b>${value}</b><button data-do="${go}:1" aria-label="${label}: later or longer" ${z ? '' : 'aria-disabled="true"'}>+</button></div>`;
     const count = (less: string, more: string, name: string, sub: string, n: number) => `<tr><th>${name}<small>${sub}</small></th><td><button data-do="${less}" aria-label="Fewer ${name}">−</button><b>${n}</b><button data-do="${more}" aria-label="More ${name}">+</button></td></tr>`;
-    const going = g.ships.map(s => `<li><b>${s.name}</b> ${(Object.keys(s.cargo) as CargoId[]).map(k => s.cargo[k] + ' ' + CARGO[k].name.toLowerCase()).join(', ')}<small>${s.left > g.turn ? `leaves ${dateText(s.left)}, lands ${dateText(s.due)} <button data-do="calloff:${s.id}">Call off, ${s.paid} M back</button>` : 'lands in ' + months(Math.max(1, s.due - g.turn))}</small>${s.aboard.length ? `<small>${s.aboard.map(p => esc(p.name) + ', ' + SKILLS[p.skill!].name.toLowerCase()).join('; ')}</small>` : ''}</li>`).join('');
+    const going = g.ships.map(s => `<li><b>${s.name}</b> ${(Object.keys(s.cargo) as CargoId[]).map(k => s.cargo[k] + ' ' + CARGO[k].name.toLowerCase()).concat(s.spare ? s.spare + ' t spare fuel' : []).join(', ')}<small>${s.left > g.turn ? `leaves ${dateText(s.left)}, lands ${dateText(s.due)} <button data-do="calloff:${s.id}">Call off, ${s.paid} M back</button>` : 'lands ' + dateText(s.due) + ', in ' + months(Math.max(1, s.due - g.turn)) + (s.due === s.left + s.months ? '' : s.due > s.left + s.months ? ', later than planned' : ', earlier than planned') + (s.hard ? ', with little fuel to land' : '')}</small>${s.aboard.length ? `<small>${s.aboard.map(p => esc(p.name) + ', ' + SKILLS[p.skill!].name.toLowerCase()).join('; ')}</small>` : ''}</li>`).join('');
     const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0), onWay = (s: SkillId) => g.ships.reduce((n, x) => n + countSkill(x.aboard, s), 0);
     return `<div class="earth"><div><h3>1. Choose a flight</h3>${flightChart(g, depart, len)}
       <div class="steps">${step('when', 'Leave', now ? 'Now' : dateText(depart), depart > g.turn, depart < g.turn + AHEAD)}${step('long', 'Flight', months(len), len > FLIGHT_MIN, len < FLIGHT_MAX)}</div>
@@ -471,7 +482,8 @@ export class UI {
       <div><h3>2. Load the ship</h3><div class="work ${c.mass > f.cargo ? 'bad' : ''}"><i style="width:${f.cargo ? Math.min(100, 100 * c.mass / f.cargo) : 0}%"></i><span>${c.mass} of ${f.cargo} t</span></div>
       <p>Colonists, ${CARGO.crew.price} M and ${CARGO.crew.mass} t each. Homes: ${this.e.housing}, people here or coming: ${g.people + coming}.</p>
       <table>${SKILL_ORDER.map(k => { const have = countSkill(g.crew, k) + onWay(k), jobs = jobsFor(g, k); return count('drop:' + k, 'hire:' + k, SKILLS[k].many, SKILLS[k].at.length ? `${have} here or coming, ${jobs} ${jobs === 1 ? 'job' : 'jobs'}` : `${have} here or coming`, this.team[k] || 0); }).join('')}
-      ${CARGO_ORDER.filter(k => k !== 'crew').map(k => count('less:' + k, 'more:' + k, CARGO[k].name, `${CARGO[k].lot} for ${CARGO[k].price} M, ${CARGO[k].mass} t`, (this.cargo[k] || 0) * CARGO[k].lot)).join('')}</table>
+      ${CARGO_ORDER.filter(k => k !== 'crew').map(k => count('less:' + k, 'more:' + k, CARGO[k].name, `${CARGO[k].lot} for ${CARGO[k].price} M, ${CARGO[k].mass} t`, (this.cargo[k] || 0) * CARGO[k].lot)).join('')}${count('spare:-1', 'spare:1', 'Spare fuel', `1 t for ${SPARE_PRICE} M, for trouble on the way`, this.spare)}</table>
+      ${this.spare < 3 && c.mass > this.spare ? '<p class="info">Three or four tonnes of spare fuel fix most trouble. What is left on landing becomes oxygen.</p>' : ''}
       <button class="go" data-do="launch" ${why ? `aria-disabled="true" title="${why}"` : ''}>${now ? 'Launch' : 'Book'} for ${c.price} M <small>of ${n0(g.funds)} M</small></button>${why ? `<p class="info">${why}.</p>` : now ? '' : '<p class="info">You pay now, and can call it off until it leaves.</p>'}</div></div>`;
   }
   private help() {
@@ -479,7 +491,7 @@ export class UI {
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is next month's change.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so add a habitat before then. An ore mine keeps you building.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last. Anyone without a job helps with construction.</p>
-      <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead. Parts come from Earth until you research machining.</p>
+      <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen. Parts come from Earth until you research machining.</p>
       <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Fuel cells and reactors carry you through.</p>
       <h3>Keys</h3><dl class="keys"><dt>Space</dt><dd>Next month</dd><dt>F</dt><dd>Skip ahead</dd><dt>B, R, P, E, L</dt><dd>Build, research, people, Earth, log</dd><dt>Shift-click</dt><dd>Keep building the same thing</dd><dt>Esc</dt><dd>Cancel or close</dd></dl>`;
   }

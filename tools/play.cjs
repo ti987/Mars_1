@@ -80,6 +80,11 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   if (shots) await p.screenshot({ path: shots + '/earth.png' });
   await on('when:1'); await on('long:-1'); await on('more:parts'); await on('launch');
   ok('second ship booked for next month', await state(() => mars.ui.g.ships.length === 2 && mars.ui.g.ships[1].left === mars.ui.g.turn + 1));
+  await on('spare:1'); ok('spare fuel can be loaded', (await p.textContent('[data-do=launch]')).includes('51 M'));
+  await state(() => { const g = mars.ui.g, s = g.ships[0]; window.keep = [g.turn, g.choice]; s.spare = 9; g.turn = s.left + 2; g.choice = { event: 'course', ship: s.id, slip: -0.08 }; mars.ui.changed(); mars.ui.draw(); });
+  if (shots) await p.screenshot({ path: shots + '/course.png' });
+  await on('choose:0'); ok('course corrected with spare fuel', await state(() => !mars.ui.g.choice && mars.ui.g.ships[0].spare < 9 && mars.ui.g.ships[0].legs.length === 2));
+  await state(() => { mars.ui.g.turn = window.keep[0]; mars.ui.changed(); mars.ui.draw(); });
   await on('close'); await on('open:people');
   const who = await state(() => mars.ui.g.crew.find(c => c.skill === 'geologist').id); await on('person:' + who);
   const place = await state(() => mars.ui.g.buildings.find(b => b.type === 'green').id); await p.selectOption('#job', String(place));

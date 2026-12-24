@@ -102,32 +102,34 @@ export function setResearch(g: Game, t: TechId): boolean {
 export type Manifest = Partial<Record<CargoId, number>>;   // in lots
 export type Team = Partial<Record<SkillId, number>>;
 export const teamSize = (t: Team) => SKILL_ORDER.reduce((n, s) => n + (t[s] || 0), 0);
+/** Price of a tonne of spare fuel, M. */
+export const SPARE_PRICE = 1;
 /** How far ahead a ship can be booked. */
 export const AHEAD = 30;
-export function shipCost(g: Game, m: Manifest) {
-  let mass = 0, price = SHIP_PRICE * (has(g, 'fuel') ? 0.67 : 1);
+export function shipCost(g: Game, m: Manifest, spare = 0) {
+  let mass = spare, price = SHIP_PRICE * (has(g, 'fuel') ? 0.67 : 1) + spare * SPARE_PRICE;
   for (const c of Object.keys(m) as CargoId[]) { mass += CARGO[c].mass * m[c]!; price += CARGO[c].price * m[c]!; }
   return { mass, price: Math.round(price) };
 }
-export function canLaunch(g: Game, depart: number, months: number, m: Manifest): string {
+export function canLaunch(g: Game, depart: number, months: number, m: Manifest, spare = 0): string {
   if (depart < g.turn || depart > g.turn + AHEAD) return 'Pick a month from now on';
-  const c = shipCost(g, m), most = flight(depart, months).cargo;
+  const c = shipCost(g, m, spare), most = flight(depart, months).cargo;
   if (most <= 0) return 'No ship can make that flight';
-  if (c.mass <= 0) return 'The ship is empty';
+  if (c.mass <= spare) return 'The ship is empty';
   if (c.mass > most) return 'Too heavy for this flight';
   if (c.price > g.funds) return 'Costs more than you have';
   return '';
 }
 /** Launch now, or book a ship for a later month. `team` says who the colonists are. */
-export function launch(g: Game, depart: number, months: number, m: Manifest, team: Team = mixedSkills(m.crew || 0)): boolean {
-  if (teamSize(team) !== (m.crew || 0) || canLaunch(g, depart, months, m)) return false;
-  const paid = shipCost(g, m).price;
+export function launch(g: Game, depart: number, months: number, m: Manifest, team: Team = mixedSkills(m.crew || 0), spare = 0): boolean {
+  if (teamSize(team) !== (m.crew || 0) || canLaunch(g, depart, months, m, spare)) return false;
+  const { price: paid, mass: load } = shipCost(g, m, spare);
   g.funds -= paid;
   const cargo: Manifest = {};
   for (const c of Object.keys(m) as CargoId[]) if (m[c]) cargo[c] = m[c]! * CARGO[c].lot;
   const n = 3 + ((g.shipCount as number) || 0);
   g.shipCount = n - 2;
-  const ship: Ship = { id: g.nextId++, name: 'Ares ' + n, left: depart, months, due: depart + months, paid, aboard: [], cargo };
+  const ship: Ship = { id: g.nextId++, name: 'Ares ' + n, left: depart, months, due: depart + months, paid, aboard: [], cargo, spare, load };
   g.ships.push(ship);
   for (const s of SKILL_ORDER) for (let i = 0; i < (team[s] || 0); i++) ship.aboard.push(recruit(g, s));
   say(g, depart > g.turn ? ship.name + ' is booked to leave Earth in ' + dateText(depart) + '.' : ship.name + ' has left Earth.', 'info');

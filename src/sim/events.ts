@@ -21,6 +21,7 @@ import { Building, Game, running, say } from './state';
 import { chance, pick } from './rng';
 import { Person, canWork, firstName } from './people';
 import { economy } from './economy';
+import { TROUBLES, Way } from './trouble';
 
 interface Option { label: string; note: string; can?: (g: Game) => boolean; go: (g: Game, b?: Building, p?: Person) => void }
 interface EventDef { title: string; text: (g: Game, b: Building | undefined, p: Person) => string; when: (g: Game) => boolean; site?: (b: Building) => boolean;
@@ -130,13 +131,23 @@ export function maybeEvent(g: Game, p: number) {
   g.lastEvent = id;
   g.choice = { event: id, building: site ? pick(g, g.buildings.filter(b => running(b) && !b.broken && site(b))).id : undefined, person: pick(g, persons(g, id)).id };
 }
+/** The open choice, on Mars or on a ship, ready to show. */
+export function current(g: Game): { title: string; text: string; options: Way[] } | null {
+  const c = g.choice;
+  if (!c) return null;
+  if (c.ship !== undefined) {
+    const t = TROUBLES[c.event], s = g.ships.find(x => x.id === c.ship);
+    if (!t || !s) return { title: 'All is well', text: 'The trouble has passed.', options: [{ label: 'Carry on', note: '', can: true, go: () => undefined }] };
+    const p = s.aboard.find(x => x.id === c.person), slip = c.slip || 0;
+    return { title: t.title, text: t.text(g, s, p, slip), options: t.ways(g, s, p, slip) };
+  }
+  const e = EVENTS[c.event], b = g.buildings.find(x => x.id === c.building), p = personOf(g);
+  return { title: e.title, text: e.text(g, b, p), options: e.options.map(o => ({ label: o.label, note: o.note, can: !o.can || o.can(g), go: () => o.go(g, b, p) })) };
+}
 export function choose(g: Game, index: number): boolean {
-  if (!g.choice) return false;
-  const e = EVENTS[g.choice.event], o = e.options[index];
-  if (!o || (o.can && !o.can(g))) return false;
-  const b = g.buildings.find(x => x.id === g.choice!.building);
-  const p = personOf(g);
+  const o = current(g)?.options[index];
+  if (!o || !o.can) return false;
   g.choice = null;
-  o.go(g, b, p);
+  o.go();
   return true;
 }
