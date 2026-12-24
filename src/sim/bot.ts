@@ -49,7 +49,7 @@ export function botTurn(g: Game) {
   const add = (type: BuildingId): boolean => {
     // Bigger ones as the colony grows, or the biggest there is room and money for.
     const most = type === 'dome' ? (g.people < 20 ? 1 : g.people < 45 ? 2 : 3) : g.people < 45 ? 2 : g.people < 70 ? 3 : 4;
-    const sizes = sizesOf(type).filter(n => n <= most).reverse();
+    const sizes = sizesOf(type).filter(n => n && n <= most).reverse();
     if (type !== 'dome' && full(type).length >= 3) { const b = full(type).find((b: Building) => b.level < most && !canUpgrade(g, b)); if (b) return upgrade(g, b); }
     for (const size of sizes) {
       if (size === 1 && type !== 'dome' && units(type) >= 1 && canBuildType(g, type, 2)) break;       // save up for a real one

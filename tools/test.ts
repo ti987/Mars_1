@@ -22,8 +22,8 @@ import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, ca
 import { dietMorale, endTurn } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
-import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, STOCKS, TECHS, TechId } from '../src/sim/data';
-import { EVENTS, choose, current } from '../src/sim/events';
+import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, STOCKS, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
+import { EVENTS, choose, current, maybeEvent } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
 import { position, MARS, daysAt } from '../src/sim/orbits';
@@ -124,9 +124,9 @@ ok('every technology builds on lower tiers', all.every(x => (TECHS[x].tier === 1
 ok('no two share a place in the tree', new Set(all.map(place)).size === all.length);
 ok('some need several fields', all.filter(x => new Set([...(TECHS[x].needs || []).map(y => TECHS[y].field), TECHS[x].field]).size > 1).length >= 8);
 const t = started(3); t.guide = undefined; Object.assign(t.stock, { metals: 900, mech: 90, elec: 90 });
-ok('only the dome kit is free', canBuildType(t, 'dome', 1) === '' && canBuildType(t, 'dome', 2).includes('Dome building')); t.kits = 0;
-ok('then domes need research', canBuildType(t, 'dome', 1).includes('Dome building')); t.techs = ['domes'];
-ok('small and medium domes', !canBuildType(t, 'dome', 1) && !canBuildType(t, 'dome', 2) && canBuildType(t, 'dome', 3).includes('Great domes') && canBuildType(t, 'dome', 4).includes('City domes'));
+ok('extra small and small domes need no research, others do', [0, 1].every(n => !canBuildType(t, 'dome', n)) && canBuildType(t, 'dome', 2).includes('Dome building')); t.kits = 0;
+ok('nor without the kit', [0, 1].every(n => !canBuildType(t, 'dome', n))); t.techs = ['domes'];
+ok('medium domes', !canBuildType(t, 'dome', 2) && canBuildType(t, 'dome', 3).includes('Great domes') && canBuildType(t, 'dome', 4).includes('City domes'));
 ok('large ones need the technology of their field', !canBuildType(t, 'solar', 2) && canBuildType(t, 'solar', 3).includes('Power grid') && canBuildType(t, 'lab', 3).includes('Tall buildings'));
 t.techs = ['modular']; ok('huge needs large first', canBuildType(t, 'solar', 4).includes('Power grid')); t.techs = ['grid']; ok('and modular', canBuildType(t, 'solar', 4).includes('Modular') && !canBuildType(t, 'solar', 3));
 ok('locked until its needs are known', !setResearch(t, 'fission')); t.techs = ['dustoff', 'machining']; ok('needs from two fields', setResearch(t, 'fission'));
@@ -260,6 +260,16 @@ ok('a mine needs only one tile of ice', [1, 2, 3].every(n => poor.some(o => o.n 
 const rate = (n: number) => { const o = poor.find(x => x.n === n)!; Object.assign(o.z.stock, { metals: 90, mech: 9, elec: 9 }); const y = build(o.z, 'ice', o.t.q, o.t.r, 2)!; finish(o.z, y); const v = outputFactor(o.z, y); demolish(o.z, y); return v; };
 ok('and makes less then', rate(1) < 0.45 && rate(1) < rate(2) && rate(2) < rate(3) && rate(3) >= 0.8, [rate(1), rate(2), rate(3)]);
 }
-for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
+for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can && !o.tech));
+// Events that depend on research
+{ const g = started(4); Object.assign(g, { people: g.crew.length, turn: 30, births: 1, techs: [] });
+  for (const id of Object.keys(EVENTS)) { const e = EVENTS[id]; g.techs = []; g.choice = { event: id, building: g.buildings[0].id, person: g.crew[0].id };
+    const cut = current(g)!.options.map(o => !!o.lacks); ok(id + ' locks what is not known', cut.every((x, i) => x === !!e.options[i].tech)); g.techs = TECH_ORDER.slice(); ok(id + ' opens it', current(g)!.options.every(o => !o.lacks) && !!current(g)!.text); }
+  const seen = (techs: TechId[]) => { const out = new Set<string>(); g.techs = techs; g.seen = {}; for (let i = 0; i < 80; i++) { g.choice = null; maybeEvent(g, 1); if (g.choice) out.add((g.choice as { event: string }).event); } return out; };
+  const none = seen([]), some = seen(['methods', 'fuel']); ok('events wait for their technology', none.size > 1 && [...none].every(x => !EVENTS[x].tech)); ok('and come with it', some.has('paper') && some.has('fuelsale') && !some.has('games'), [...some]); }
+// The extra small dome
+{ const g = started(4); Object.assign(g.stock, { metals: 200, mech: 30, elec: 30 }); g.kits = 0; const at = spot(g, 'dome', 0)!, m = g.stock.metals, b = build(g, 'dome', at.q, at.r, 0)!; finish(g, b);
+  ok('an extra small dome has six plots', b.level === 0 && plots(g) === 6 && g.stock.metals === m - 14 && powerOf(g, b) === -1, [plots(g), powerOf(g, b)]);
+  ok('a habitat fits inside', places(g, 'habitat', 1).length > 0); const why = canUpgrade(g, b); if (!why) { upgrade(g, b); finish(g, b); } ok('it grows to a small one', !!why || b.level === 1 && plots(g) === 18, why); }
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

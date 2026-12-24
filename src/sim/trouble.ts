@@ -23,7 +23,9 @@ import { Path, along, flight, fuelFor, steer } from './transfer';
 import { Person, firstName } from './people';
 import { chance, pick, rand } from './rng';
 
-export interface Way { label: string; note: string; can: boolean; go: () => void }
+export interface Way { label: string; note: string; can: boolean;
+  /** The technology it still lacks. */
+  lacks?: string; go: () => void }
 /** Tonnes the small thrusters can manage without spare fuel. */
 const THRUSTERS = 2;
 const AU_KM = 149.597871;                    // million km

@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What the player can do. Each check returns '' when allowed, else the reason.
-import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor } from './data';
+import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor, usual } from './data';
 import { crewOf, cropOf } from './economy';
 import { Building, Game, REACH, Ship, Tile, buildingAt, cover, domeGround, domeOver, domeSize, has, layout, running, say, share, tilesOf, touch } from './state';
 import { Hex, apart, around, footprint, key, neighbours, within } from './hex';
@@ -31,8 +31,8 @@ export const plotsIn = (g: Game, b: Building) => tilesOf(b).filter(h => !buildin
 export const plots = (g: Game) => g.buildings.filter(b => b.type === 'dome').reduce((n, b) => n + plotsIn(g, b), 0);
 export interface Price { metals: number; mech: number; elec: number; work: number }
 /** The cost of a new building of this size. */
-export function buildCost(type: BuildingId, size = sizesOf(type)[0]): Price {
-  if (type === 'dome') { const { metals, mech, elec, work } = DOMES[size]!; return { metals, mech, elec, work }; }
+export function buildCost(type: BuildingId, size = usual(type)): Price {
+  if (type === 'dome') { const { metals, mech, elec, work } = DOMES[size]; return { metals, mech, elec, work }; }
   const d = BUILDINGS[type], k = SIZE_COST[size];
   return { metals: Math.round(d.metals * k), mech: Math.round(d.mech * k), elec: Math.round(d.elec * k), work: Math.round(d.work * k) };
 }
@@ -50,7 +50,7 @@ function afford(g: Game, c: Price): string {
 /** The first technology still missing for this size, if any. */
 export const lacks = (g: Game, type: BuildingId, size: number) => techsFor(type, size).find(t => !has(g, t));
 const known = (g: Game, type: BuildingId, size: number) => { const t = lacks(g, type, size); return t ? 'Research ' + TECHS[t].name + ' first' : ''; };
-export function canBuildType(g: Game, type: BuildingId, size = sizesOf(type)[0]): string {
+export function canBuildType(g: Game, type: BuildingId, size = usual(type)): string {
   if (type === 'dome' && size === 1 && g.kits > 0) return '';
   return known(g, type, size) || afford(g, buildCost(type, size));
 }
@@ -79,7 +79,7 @@ function noRoom(g: Game, type: BuildingId, tiles: Hex[], own?: Building): string
 }
 export interface Fit { turn: number; why: string; tiles: Hex[] }
 /** How a building would stand with its first tile here. Without a turn, the one that fits best is found. */
-export function fit(g: Game, type: BuildingId, q: number, r: number, size = sizesOf(type)[0], turn?: number): Fit {
+export function fit(g: Game, type: BuildingId, q: number, r: number, size = usual(type), turn?: number): Fit {
   const at = { q, r };
   if (type === 'dome') {
     const tiles = cover(type, at, size), l = layout(g), k = key(q, r);
@@ -103,12 +103,12 @@ export const canPlace = (g: Game, type: BuildingId, q: number, r: number, size?:
 /** Everywhere this could stand now. */
 export function places(g: Game, type: BuildingId, size?: number, turn?: number): Tile[] {
   // Its first tile is at most three steps from one within reach, or a dome's radius.
-  const l = layout(g), near = new Set<string>(), n = type === 'dome' ? Math.ceil(DOMES[size || 1]!.reach) : 2;
+  const l = layout(g), near = new Set<string>(), n = type === 'dome' ? Math.ceil(DOMES[size ?? 1].reach) : 2;
   for (const k of l.reach) { const [q, r] = k.split(',').map(Number); if (!neighbours({ q, r }).every(h => l.reach.has(key(h.q, h.r)))) for (const h of around({ q, r }, n)) near.add(key(h.q, h.r)); else near.add(k); }
   return Object.values(g.tiles).filter(t => near.has(key(t.q, t.r)) && !canPlace(g, type, t.q, t.r, size, turn));
 }
 export const anyPlace = (g: Game, type: BuildingId, size?: number) => Object.values(g.tiles).some(t => !canPlace(g, type, t.q, t.r, size));
-export function build(g: Game, type: BuildingId, q: number, r: number, size = sizesOf(type)[0], turn?: number): Building | null {
+export function build(g: Game, type: BuildingId, q: number, r: number, size = usual(type), turn?: number): Building | null {
   if (g.phase === 'landing' || type === 'hub' || !TILES[type][size] || canBuildType(g, type, size)) return null;
   const f = fit(g, type, q, r, size, turn);
   if (f.why) return null;

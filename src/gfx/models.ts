@@ -28,7 +28,7 @@ const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshSt
 /** An air dome's radius on the ground by size. */
 export const domeR = (size: number) => domeWall(size) * S * Math.sqrt(3);
 /** Height of its roof, as a share of the radius: big domes are flatter. */
-export const ROOF = [0, 0.74, 0.62, 0.55, 0.48];
+export const ROOF = [0.95, 0.74, 0.62, 0.55, 0.48];
 export const MAT = {
   hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
   solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
@@ -92,8 +92,8 @@ function dome(k: Kit, size: number) {
   around(6, a => tree(k, Math.cos(a) * 0.72, Math.sin(a) * 0.72, 0.42 + (a * 7 % 1) * 0.12), Math.PI / 6);
   // Greenery and lamps along the wall, clear of the plots.
   const clear = (x: number, z: number) => tiles.every(h => Math.hypot(x - hexX(h), z - hexZ(h)) > 1.02);
-  around(size * 12, a => { const x = Math.cos(a) * (R - 0.25), z = Math.sin(a) * (R - 0.25); if (clear(x, z)) lamp(k, x, z); }, 0.26);
-  around(size * 26, (a, i) => { const x = Math.cos(a) * (R - 0.4), z = Math.sin(a) * (R - 0.4); if (i % 3 && clear(x, z)) tree(k, x, z, 0.4 + (i * 5 % 4) * 0.09); });
+  around(size * 12 || 6, a => { const x = Math.cos(a) * (R - 0.25), z = Math.sin(a) * (R - 0.25); if (clear(x, z)) lamp(k, x, z); }, 0.26);
+  around(size * 26 || 14, (a, i) => { const x = Math.cos(a) * (R - 0.4), z = Math.sin(a) * (R - 0.4); if (i % 3 && clear(x, z)) tree(k, x, z, 0.4 + (i * 5 % 4) * 0.09); });
   // Geodesic frame: the edges of a finely split icosahedron, cut off at the wall.
   const p = new THREE.IcosahedronGeometry(1, 2 + size).attributes.position, seen = new Set<string>(), v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i), rod = 0.022 + 0.005 * size;
   for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
@@ -349,7 +349,7 @@ export function buildingModel(type: BuildingId, size: number, crop: CropId = 'po
   const id = (inside ? 'in ' : '') + type + size + (type === 'green' ? crop : '');
   if (!cache.has(id)) {
     const k = new Kit(), list: Spot[] = size ? (type === 'dome' ? [] : spots(type, TILES[type][size])) : [[0, 0, 1, 0]];
-    if (type === 'dome') dome(k, size || 1);
+    if (type === 'dome') dome(k, size);
     else {
       if (!size) { if (!inside && type !== 'pad') k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], undefined, 6); }
       else if (inside) base(k, TILES[type][size], type === 'park' || type === 'green' ? 'grass' : 'path', 0.02, 0.05);

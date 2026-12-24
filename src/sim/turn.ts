@@ -203,7 +203,7 @@ export function endTurn(g: Game): Report {
       say(g, m.text + '. Earth sends ' + m.funds + ' M.', 'good');
     }
   maybeTrouble(g, 0.07 * trouble);
-  if (g.people > 0 && g.turn > 3) maybeEvent(g, 0.085 * (0.6 + 0.4 * trouble));
+  if (g.people > 0 && g.turn > 3) maybeEvent(g, (0.085 + 0.002 * g.techs.length) * (0.6 + 0.4 * trouble));
 
   const ok = selfSufficient(g, e2);
   if (g.people >= GOAL_PEOPLE && ok.food && ok.power && ok.parts) g.selfStreak++;

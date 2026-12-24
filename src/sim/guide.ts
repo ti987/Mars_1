@@ -49,7 +49,7 @@ export const STEPS: Step[] = [
   build('ice', 'Water from the ground', () => 'An ice mine needs white ice under at least one of its tiles, and makes more the more it covers. Every person drinks 1 water a month, and your air and food are made from it too.'),
   build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on as much dark ore as it can cover, keeps you building.'),
   build('electro', 'Air to breathe', () => 'An oxygen plant splits water into air. It can stand on any open ground.'),
-  build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. People can walk about inside without a suit. Larger ones can come later. Select Air dome, then a lit tile for its middle.'),
+  build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. People can walk about inside without a suit. The small one is free, and you can add more small or extra small ones at any time. Bigger ones need research. Select Air dome, then a lit tile for its middle.'),
   build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a small habitat inside your dome. It has beds for four.`; }),
   build('green', 'Food', () => 'A greenhouse turns water into food. It starts with potatoes. Later, click it on the map to grow something else.'),
   { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,

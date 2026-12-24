@@ -118,7 +118,7 @@ export class Scene {
     r.setPixelRatio(1); r.setSize(n, n, false); r.setClearColor(0, 0);
     const copy = document.createElement('canvas'); copy.width = copy.height = n;
     for (const id of ['hub', ...BUILD_ORDER, ...CROP_ORDER.map(c => 'green:' + c)]) {
-      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, 0, crop, !!BUILDINGS[type].indoor);
+      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, type === 'dome' ? 1 : 0, crop, !!BUILDINGS[type].indoor);
       if (type === 'wind') { cam.position.set(5.6, 5.6, 8.2); cam.lookAt(0, 1.55, 0); } else if (type === 'dome') { cam.position.set(9.5, 9.5, 14); cam.lookAt(0, 1, 0); } else { cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0); }
       if (crop) { cam.position.set(1.6, 2.6, 3.4); cam.lookAt(0, 0.2, 0.35); } s.add(m); r.render(s, cam); s.remove(m);
       const x = copy.getContext('2d')!; x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');

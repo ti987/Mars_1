@@ -69,6 +69,8 @@ export interface Game extends Record<string, unknown> {
   storm: { left: number; strength: number } | null;
   /** Inflatable air domes brought along, ready to set up for nothing. */
   kits: number;
+  /** How often each event has happened. */
+  seen?: Record<string, number>;
   selfStreak: number; milestones: string[];
   /** Step of the guide for the first months, while it is on. */
   guide?: number;
@@ -118,10 +120,10 @@ function makeTiles(g: { rng: number }, seed: number): Record<string, Tile> {
 }
 
 /** What a building of this kind and size would cover. */
-export const cover = (type: BuildingId, at: Hex, size: number, turn = 0) => (type === 'dome' ? within(at, DOMES[size]!.reach) : footprint(at, TILES[type][size], turn));
+export const cover = (type: BuildingId, at: Hex, size: number, turn = 0) => (type === 'dome' ? within(at, DOMES[size].reach) : footprint(at, TILES[type][size], turn));
 export const tilesOf = (b: Building) => cover(b.type, b, b.level, b.turn);
 /** Tiles just outside a dome that its wall runs over. */
-export const wallTiles = (at: Hex, size: number) => within(at, domeWall(size) + 0.42).filter(h => apart(h, at) > DOMES[size]!.reach + 1e-9);
+export const wallTiles = (at: Hex, size: number) => within(at, domeWall(size) + 0.42).filter(h => apart(h, at) > DOMES[size].reach + 1e-9);
 
 /** Who stands where. */
 interface Layout { count: number; at: Map<string, Building>; roof: Map<string, Building>; wall: Set<string>; reach: Set<string> }

@@ -64,9 +64,13 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
     if (!await p.$(`[data-do="pick:${type}"]`)) await on('palette');
     await on('pick:' + type);
     // Bring a good tile into view first, as a player would.
-    const good = await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, ui.placing, t.q, t.r, ui.size)); if (t) scene.flyTo(t, true); return !!t; });
+    // The map differs each time, so one may be hidden behind a mountain: try a few.
+    let xy = null, good = true;
+    for (let i = 0; i < 5 && good && !xy; i++) {
+      good = await p.evaluate(i => { const { ui, scene } = mars, all = Object.values(ui.g.tiles).filter(t => !mars.canPlace(ui.g, ui.placing, t.q, t.r, ui.size)), t = all[Math.floor(all.length * i / 5)]; if (t) scene.flyTo(t, true); return !!t; }, i);
+      if (good) xy = await spot('(t, ui) => !mars.canPlace(ui.g, ui.placing, t.q, t.r, ui.size)');
+    }
     if (!good) { ok('a place for ' + type, false); continue; }
-    const xy = await spot('(t, ui) => !mars.canPlace(ui.g, ui.placing, t.q, t.r, ui.size)');
     if (xy) await p.mouse.click(...xy);
     ok('built ' + type, await state(`mars.ui.g.buildings.some(b => b.type === '${type}')`), xy);
   }
@@ -82,8 +86,8 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   // Sizes of domes: on a copy of the game, which is put back
   await state(() => { const u = mars.ui; window.kept = JSON.stringify(u.g); Object.assign(u.g.stock, { metals: 300, mech: 50, elec: 50 }); u.changed(); u.draw(); });
   if (!await p.$('.palette')) await on('palette');
-  await on('pick:dome'); ok('a second dome needs research', await state(() => !mars.ui.placing)); await state(() => { mars.ui.g.techs.push('domes'); mars.ui.draw(); });
-  await on('pick:dome'); ok('four sizes to choose from', (await p.$$('.sizes button')).length === 4);
+  await on('pick:dome'); ok('two dome sizes without research', (await p.$$('.sizes button:not(.off)')).length === 2); await state(() => { mars.ui.g.techs.push('domes'); mars.ui.draw(); });
+  ok('five dome sizes to choose from', (await p.$$('.sizes button')).length === 5);
   const medium = await state(() => mars.ui.noSize(2));
   if (!medium) {
     await on('size:2'); await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, 'dome', t.q, t.r, 2)); scene.flyTo(t, true); });
@@ -130,6 +134,8 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   const study = await state(() => mars.ui.g.research); await on('tech:biosphere'); ok('a locked one only explains itself', await state(() => mars.ui.g.research) === study && (await p.textContent('.about')).includes('Needs')); if (shots) await p.screenshot({ path: shots + '/tree.png' });
   await on('close'); await state(() => { const g = mars.ui.g; g.choice = null; g.techs = g.techs.filter(t => t !== 'tubes'); g.research = 'tubes'; g.science = 99; mars.ui.draw(); }); await on('month');
   ok('a discovery is announced', await state(() => mars.ui.g.techs.includes('tubes') && (mars.ui.g.choice || !!document.querySelector('.found')))); await state(() => { mars.ui.g.choice = null; mars.ui.draw(); });
+  await state(() => { const g = mars.ui.g; g.techs = ['tubes']; g.choice = { event: 'cave', person: g.crew[0].id }; mars.ui.draw(); });
+  ok('an event shows what research would allow', (await p.textContent('.choices button[aria-disabled]')).includes('Needs Builder robots')); await on('choose:1'); ok('and can be answered', await state(() => !mars.ui.g.choice));
   await on('open:menu'); await on('copy'); const then = await state(() => mars.ui.g.turn);
   await on('close'); await on('month'); await state(() => { if (mars.ui.g.choice) { mars.ui.g.choice = null; mars.ui.draw(); } });
   await on('open:menu'); await on('title');

@@ -73,11 +73,15 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
 - Saves: `version` 6. `migrate()` refuses anything older: the user said (0.8.0) that old colonies need
   not be kept at this early stage. Raise the version when the state changes shape.
+- Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
+  an option that only they can choose it (shown locked to others). Give every event an option with
+  neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.
+- The extra small dome is level 0 (only domes have one), so never test a size with `||`.
 - Research tree (0.10.0, the user wanted categories, a tree, needs across them, pictures, and
   research before larger facilities such as air domes):
   - `TECHS` in `data.ts`: `field` (lane), `tier` (column), `row` (0 or 1); needs always come from lower
     tiers. `techsFor(type, size)` is all a building needs: large ones the technology of their field,
-    huge ones `modular` too, domes `domes`, `domes2`, `domes3`. Only the dome kit is free of it.
+    huge ones `modular` too, domes `domes`, `domes2`, `domes3`. Extra small and small domes need none (0.11.0).
   - Small and medium facilities need none (but for their own `tech`), as the first months do.
   - `src/ui/tree.ts` draws it. `scene.techPictures()` makes the pictures from the models, once, when
     the tree is first opened. Clicking an open technology studies it, a locked one shows the way.

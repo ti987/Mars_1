@@ -112,27 +112,29 @@ export const VARIETY = [0, -5, 0, 4, 6, 8];
 
 /** Oxygen a dome loses each month when it is broken or has no power, times its size. */
 export const LEAK = 6;
-/** Sizes of buildings: this is a building's `level`. A few facilities come in one size only, which counts as medium. */
-export const SIZE = ['', 'Small', 'Medium', 'Large', 'Huge'];
+/** Sizes of buildings: this is a building's `level`. Only domes come extra small. A few facilities come in one size only, which counts as medium. */
+export const SIZE = ['Extra small', 'Small', 'Medium', 'Large', 'Huge'];
 /** How many tiles each size covers; 0 where there is no such size. Domes are in DOMES. */
 export const TILES: Record<BuildingId, number[]> = {
-  hub: [0, 0, 7], pad: [0, 0, 7], dome: [0, 1, 1, 1, 1],
+  hub: [0, 0, 7], pad: [0, 0, 7], dome: [1, 1, 1, 1, 1],
   ice: [0, 2, 3, 7, 10], mine: [0, 2, 3, 7, 10], electro: [0, 1, 2, 4, 7], green: [0, 2, 4, 7, 10],
   solar: [0, 2, 4, 7, 10], wind: [0, 1, 2, 3], battery: [0, 1, 2, 3], reactor: [0, 3, 5, 7, 10],
   shop: [0, 2, 4, 7], fab: [0, 2, 4, 7], depot: [0, 2, 3, 5, 7],
   habitat: [0, 2, 3, 5, 7], tube: [0, 2, 4, 7], lab: [0, 2, 3, 5, 7], med: [0, 2, 3, 5], park: [0, 1, 2, 4, 7],
 };
-export const sizesOf = (t: BuildingId) => [1, 2, 3, 4].filter(n => TILES[t][n]);
+export const sizesOf = (t: BuildingId) => [0, 1, 2, 3, 4].filter(n => TILES[t][n]);
+/** The size meant where none is given: small, or the only one there is. */
+export const usual = (t: BuildingId) => (TILES[t][1] ? 1 : 2);
 /** Air domes by size: round, reaching this many steps in a straight line. One tile in the middle is the square. */
-export const DOMES = [null, { reach: 2, metals: 26, mech: 3, elec: 2, work: 16 }, { reach: 3.61, metals: 58, mech: 6, elec: 5, work: 32 },
+export const DOMES = [{ reach: 1, metals: 14, mech: 2, elec: 1, work: 9 }, { reach: 2, metals: 26, mech: 3, elec: 2, work: 16 }, { reach: 3.61, metals: 58, mech: 6, elec: 5, work: 32 },
   { reach: 5.3, metals: 95, mech: 11, elec: 9, work: 52 }, { reach: 7, metals: 150, mech: 17, elec: 14, work: 80 }] as const;
 /** Radius of a dome's wall, in steps between tiles. */
-export const domeWall = (size: number) => DOMES[size]!.reach + 0.66;
+export const domeWall = (size: number) => DOMES[size].reach + 0.66;
 /** Crops in the open air of a dome do better than under their own glass. */
 export const FIELD = 1.15;
 // By size. Small ones are cheap, but need a whole crew for half the work.
 export const SIZE_OUT = [0, 0.5, 1, 2.1, 3.6];
-export const SIZE_POWER = [0, 0.5, 1, 1.9, 3];
+export const SIZE_POWER = [0.25, 0.5, 1, 1.9, 3];
 export const SIZE_CREW = [0, 0.5, 1, 2, 3];
 export const SIZE_COST = [0, 0.55, 1, 1.9, 3];
 
@@ -167,7 +169,7 @@ export const TECHS: Record<TechId, TechDef> = {
   drilling: { name: 'Deep drilling', desc: 'Ice and ore mines produce 40% more.', cost: 85, field: 'industry', tier: 3, row: 1, needs: ['heavy'] },
   autofab: { name: 'Automated factories', desc: 'Machine and electronics shops make 50% more from the same metals.', cost: 170, field: 'industry', tier: 4, row: 0, needs: ['upkeep', 'robots'] },
 
-  domes: { name: 'Dome building', desc: 'Unlocks small and medium air domes. Until then you have only the one that came as a kit.', cost: 30, field: 'building', tier: 1, row: 0 },
+  domes: { name: 'Dome building', desc: 'Unlocks medium air domes, with three times the room of a small one.', cost: 30, field: 'building', tier: 1, row: 0 },
   tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50, field: 'building', tier: 1, row: 1 },
   highrise: { name: 'Tall buildings', desc: 'Unlocks large habitats, lava tube habitats, laboratories, clinics and gardens.', cost: 60, field: 'building', tier: 2, row: 0, needs: ['domes'] },
   robots: { name: 'Builder robots', desc: 'Adds 5 construction work a month.', cost: 55, field: 'building', tier: 2, row: 1, needs: ['machining'] },
@@ -188,7 +190,7 @@ const LARGE: Partial<Record<BuildingId, TechId>> = { ice: 'biglife', electro: 'b
   mine: 'heavy', shop: 'heavy', fab: 'heavy', depot: 'heavy', habitat: 'highrise', tube: 'highrise', lab: 'highrise', med: 'highrise', park: 'highrise' };
 /** All it takes to build one of this size. */
 export function techsFor(type: BuildingId, size: number): TechId[] {
-  if (type === 'dome') return [size > 3 ? 'domes3' : size > 2 ? 'domes2' : 'domes'];
+  if (type === 'dome') return size > 3 ? ['domes3'] : size > 2 ? ['domes2'] : size > 1 ? ['domes'] : [];
   const list: TechId[] = [], own = BUILDINGS[type].tech, large = LARGE[type];
   if (own) list.push(own); if (size > 2 && large) list.push(large); if (size > 3) list.push('modular');
   return list;
