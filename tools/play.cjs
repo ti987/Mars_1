@@ -129,13 +129,18 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   const before = await state(() => mars.ui.g.turn);
   await on('skip'); await p.waitForTimeout(2500);
   ok('skip ahead moves on', await state(() => mars.ui.g.turn) > before);
-  await on('open:research'); ok('the tree has thirty technologies and lines between them', (await p.$$('.tech')).length === 30 && await state(() => { const l = document.querySelector('.links'); return l.getBoundingClientRect().width > 900 && l.querySelectorAll('path').length > 30; }));
+  ok('the colony is still going', await state(() => mars.ui.g.phase === 'play')); await state(() => { mars.ui.stopSkip(); mars.ui.g.choice = null; mars.ui.draw(); });   // an event may have stopped it
+  await on('open:research'); ok('the tree has its technologies and lines between them', (await p.$$('.tech')).length === 31 && await state(() => { const l = document.querySelector('.links'); return l.getBoundingClientRect().width > 900 && l.querySelectorAll('path').length > 30; }));
   ok('every technology has a picture', await state(() => [...document.querySelectorAll('.tech img')].every(i => i.src.length > 1500)));
   const study = await state(() => mars.ui.g.research); await on('tech:biosphere'); ok('a locked one only explains itself', await state(() => mars.ui.g.research) === study && (await p.textContent('.about')).includes('Needs')); if (shots) await p.screenshot({ path: shots + '/tree.png' });
   await on('close'); await state(() => { const g = mars.ui.g; g.choice = null; g.techs = g.techs.filter(t => t !== 'tubes'); g.research = 'tubes'; g.science = 99; mars.ui.draw(); }); await on('month');
   ok('a discovery is announced', await state(() => mars.ui.g.techs.includes('tubes') && (mars.ui.g.choice || !!document.querySelector('.found')))); await state(() => { mars.ui.g.choice = null; mars.ui.draw(); });
+  await state(() => { const u = mars.ui, g = u.g; g.choice = null; Object.assign(g.stock, { metals: 90, mech: 20, elec: 20 }); if (!Object.keys(u.e.sites).length) { const t = Object.values(g.tiles).find(t => !mars.canPlace(g, 'solar', t.q, t.r, 2)); mars.build(g, 'solar', t.q, t.r, 2); } u.changed(); u.draw(); });
+  const crowd = await state(() => { const w = mars.scene.walkers; for (let i = 0; i < 600 && !(w.count().building && w.count().moving); i++) w.step(0.05, i * 0.05); return w.count(); });   // up to 30 seconds
+  ok('robots build and people walk about', crowd.building > 0 && crowd.people > 0 && crowd.robots === await state(() => mars.ui.g.robots), JSON.stringify(crowd));
   await state(() => { const g = mars.ui.g; g.techs = ['tubes']; g.choice = { event: 'cave', person: g.crew[0].id }; mars.ui.draw(); });
-  ok('an event shows what research would allow', (await p.textContent('.choices button[aria-disabled]')).includes('Needs Builder robots')); await on('choose:1'); ok('and can be answered', await state(() => !mars.ui.g.choice));
+  ok('an event shows what research would allow', (await p.textContent('.choices button[aria-disabled]')).includes('Needs Smart robots')); await on('choose:1'); ok('and can be answered', await state(() => !mars.ui.g.choice));
+  await on('open:people'); ok('everyone in the list has a portrait of their own', await state(() => { const f = [...document.querySelectorAll('.folk .face')].map(x => x.innerHTML); return f.length === mars.ui.g.crew.length && new Set(f).size === f.length && document.querySelector('.folk .face').getBoundingClientRect().width === 44; })); if (shots) await p.screenshot({ path: shots + '/people.png' }); await on('close');
   await on('open:menu'); await on('copy'); const then = await state(() => mars.ui.g.turn);
   await on('close'); await on('month'); await state(() => { if (mars.ui.g.choice) { mars.ui.g.choice = null; mars.ui.draw(); } });
   await on('open:menu'); await on('title');

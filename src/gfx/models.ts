@@ -208,6 +208,12 @@ const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
     for (const x of [-0.62, -0.2, 0.22]) k.add('solar', new THREE.BoxGeometry(0.36, 0.03, 0.4), [x, 0.16, 0.95], [0.3, 0, 0]);
     k.cyl('dark', 0.015, 0.015, 0.75, [0.78, 0.69, -0.5]).ball('trim', 0.05, [0.78, 1.45, -0.5]).box('gold', 0.3, 0.22, 0.3, [0.72, 0, 0.9]).box('trim', 1.92, 0.06, 1.27, [0, 0.52, -0.1]);
   },
+  robofab(k) {
+    k.box('hull', 2.0, 0.85, 1.05, [0, 0, -0.3]).box('dark', 1.1, 0.6, 0.04, [-0.25, 0.02, 0.225]).box('glow', 1.0, 0.08, 0.03, [-0.25, 0.52, 0.235]).box('trim', 2.02, 0.1, 1.07, [0, 0.62, -0.3]);
+    for (const x of [-0.7, 0, 0.7]) k.box('cool', 0.4, 0.06, 0.8, [x, 0.85, -0.3]);
+    k.cyl('grey', 0.1, 0.13, 0.5, [0.75, 0, 0.6]).add('trim', new THREE.BoxGeometry(0.55, 0.09, 0.09), [0.52, 0.62, 0.6], [0, 0, -0.45]).add('trim', new THREE.BoxGeometry(0.4, 0.07, 0.07), [0.14, 0.62, 0.6], [0, 0, 0.7]).ball('dark', 0.08, [0.75, 0.5, 0.6]).ball('dark', 0.06, [0.29, 0.74, 0.6]);
+    k.box('grey', 1.2, 0.1, 0.4, [-0.4, 0, 0.62]); robot(k, -0.15, 0.1, 0.62, 0.9); robot(k, -0.7, 0.1, 0.62, 0.9);
+  },
   depot(k) {
     for (const [x, z] of [[-0.6, -0.5], [0.6, -0.5]]) k.cyl('hull', 0.48, 0.48, 1.0, [x, 0, z]).dome('hull', 0.48, [x, 1.0, z], 0.45).ring('trim', 0.485, 0.03, [x, 0.75, z]);
     for (const [x, y, z, m] of [[-0.8, 0, 0.55, 'trim'], [-0.15, 0, 0.6, 'grey'], [0.55, 0, 0.6, 'hull'], [-0.5, 0.36, 0.57, 'hull'], [0.2, 0.36, 0.6, 'trim']] as [number, number, number, Mat][])
@@ -271,6 +277,7 @@ const ONE: Record<number, Spot[]> = {
 const MANY: Partial<Record<BuildingId, Record<number, Spot[]>>> = {
   green: { 7: [[-1.02, -0.62, 0.78, 0], [1.02, -0.62, 0.78, 0], [0, 1.15, 0.78, 0]], 10: [[-1.7, -0.95, 0.8, 0], [0.75, -1.0, 0.8, 0], [-0.75, 1.0, 0.8, 0], [1.7, 0.95, 0.8, 0]] },
   depot: { 7: [[-1.02, -0.62, 0.78, 0], [1.02, -0.62, 0.78, 0], [0, 1.15, 0.78, 0]] },
+  robofab: { 7: [[-0.95, 0, 0.95, Math.PI / 2], [0.95, 0, 0.95, Math.PI / 2]] },
   shop: { 7: [[-0.95, 0, 0.95, Math.PI / 2], [0.95, 0, 0.95, Math.PI / 2]] },
 };
 const EACH: BuildingId[] = ['solar', 'battery', 'wind'];         // one on every tile
@@ -371,6 +378,34 @@ export function shipModel(): THREE.Group {
   around(4, a => { k.add('dark', new THREE.BoxGeometry(0.6, 0.9, 0.06), [Math.cos(a) * 0.65, 0.75, Math.sin(a) * 0.65], [0, -a, 0]); k.cyl('grey', 0.03, 0.05, 0.7, [Math.cos(a) * 0.85, 0, Math.sin(a) * 0.85]); });
   around(5, a => k.ball('glow', 0.08, [Math.cos(a) * 0.46, 3.4, Math.sin(a) * 0.46]));
   return k.done();
+}
+/** A construction robot: a low body on six legs' worth of wheels, one eye, and a long arm. */
+function robot(k: Kit, x: number, y: number, z: number, s: number) {
+  const at = (a: number, b: number, c: number): V3 => [x + a * s, y + b * s, z + c * s];
+  k.box('gold', 0.34 * s, 0.13 * s, 0.24 * s, at(0, 0.09, 0)).box('dark', 0.36 * s, 0.03 * s, 0.26 * s, at(0, 0.08, 0)).cyl('grey', 0.03 * s, 0.03 * s, 0.13 * s, at(0.08, 0.22, 0), undefined, 8).box('hull', 0.1 * s, 0.09 * s, 0.17 * s, at(0.1, 0.33, 0)).box('cool', 0.02 * s, 0.045 * s, 0.13 * s, at(0.155, 0.355, 0));
+  for (const a of [-0.12, 0.12]) for (const c of [-0.14, 0.14]) k.add('dark', new THREE.CylinderGeometry(0.075 * s, 0.075 * s, 0.06 * s, 10), at(a, 0.075, c), [Math.PI / 2, 0, 0]);
+}
+/** One mesh with the colours in its corners, so that many can be drawn at once. */
+function bake(k: Kit): THREE.BufferGeometry {
+  return mergeGeometries(k.done().children.map(o => {
+    const m = o as THREE.Mesh, g = m.geometry, c = (m.material as THREE.MeshStandardMaterial).color, n = g.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv');
+    return g;
+  }));
+}
+/** The moving parts of robots and people. People are one unit tall and look along x; arms and legs hang from their joint. */
+export function figures() {
+  const body = new Kit(), arm = new Kit(), suit = new Kit(), shirt = new Kit(), head = new Kit(), leg = new Kit(), spark = new Kit();
+  robot(body, 0, 0, 0, 1);
+  arm.box('trim', 0.3, 0.045, 0.045, [0.15, -0.02, 0]).box('grey', 0.05, 0.2, 0.04, [0.29, -0.2, 0]).ball('dark', 0.035, [0, 0, 0]).ball('dark', 0.035, [0.29, 0, 0]).ball('dark', 0.03, [0.29, -0.2, 0]);
+  suit.cyl('hull', 0.13, 0.16, 0.36, [0, 0.42, 0], undefined, 12).ball('hull', 0.165, [0, 0.87, 0]).ball('gold', 0.13, [0.065, 0.87, 0], [0.9, 0.8, 1]).box('grey', 0.13, 0.32, 0.24, [-0.18, 0.46, 0]).cyl('trim', 0.155, 0.155, 0.05, [0, 0.5, 0], undefined, 12);
+  for (const z of [-0.18, 0.18]) suit.cyl('hull', 0.05, 0.055, 0.3, [0.02, 0.44, z], undefined, 8).ball('trim', 0.055, [0.03, 0.42, z]);
+  shirt.cyl('hull', 0.1, 0.13, 0.36, [0, 0.44, 0], undefined, 12); for (const z of [-0.15, 0.15]) shirt.cyl('hull', 0.04, 0.045, 0.32, [0.01, 0.46, z], undefined, 8);
+  head.ball('hull', 0.1, [0, 0.9, 0]).ball('dark', 0.105, [-0.025, 0.93, 0]);
+  leg.box('hull', 0.1, 0.44, 0.09, [0, -0.44, 0]).box('dark', 0.15, 0.06, 0.1, [0.02, -0.46, 0]);
+  spark.ball('hull', 0.05, [0, 0, 0]);
+  return { body: bake(body), arm: bake(arm), suit: bake(suit), shirt: bake(shirt), head: bake(head), leg: bake(leg), spark: bake(spark) };
 }
 export function roverModel(): THREE.Group {
   const k = new Kit();

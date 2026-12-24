@@ -59,7 +59,7 @@ export const EVENTS: Record<string, EventDef> = {
     options: [
       { label: 'Fit a new seal', note: 'Uses 3 mechanical parts', can: g => g.stock.mech >= 3, go: g => { g.stock.mech -= 3; say(g, 'The leak was sealed in time.', 'good'); } },
       { label: 'Close it off slowly', note: 'Lose a quarter of your oxygen', go: g => { g.stock.oxygen *= 0.75; say(g, 'A quarter of the oxygen leaked away.', 'bad'); } },
-      { label: 'Send a robot', note: 'It welds the crack shut from outside. Costs nothing', tech: 'robots', go: g => { say(g, 'A builder robot welded the leak shut.', 'good'); } },
+      { label: 'Send a robot', note: 'It welds the crack shut from outside. Costs nothing', tech: 'robots', go: g => { say(g, 'A robot welded the leak shut.', 'good'); } },
     ],
   },
   fossil: {
@@ -177,10 +177,10 @@ export const EVENTS: Record<string, EventDef> = {
   },
   lost: {
     title: 'A robot is missing', tech: 'robots', when: g => g.people >= 6,
-    text: (_g, _b, p) => 'One of the builder robots walked off in the night and its signal has faded. ' + p.name + ' offers to follow the tracks.',
+    text: (_g, _b, p) => 'One of your robots walked off in the night and its signal has faded. ' + p.name + ' offers to follow the tracks.',
     options: [
       { label: 'Follow the tracks', note: 'They are away for two months', go: (g, _b, p) => { if (p) p.away = g.turn + 2; bump(g, 2); say(g, (p ? p.name : 'The search party') + ' found the robot building a neat wall in the desert.', 'good'); } },
-      { label: 'Write it off', note: 'Lose up to 4 mechanical and 3 electrical parts', go: g => { g.stock.mech = Math.max(0, g.stock.mech - 4); g.stock.elec = Math.max(0, g.stock.elec - 3); say(g, 'A new robot was built from spare parts.'); } },
+      { label: 'Write it off', note: 'Lose one robot', go: g => { g.robots = Math.max(1, g.robots - 1); say(g, 'The robot was never seen again.', 'bad'); } },
       { label: 'Let the computer guess', note: 'It works out where the robot went. Costs nothing', tech: 'ai', go: g => { say(g, 'The computer knew where to look. The robot was home by dinner.', 'good'); } },
     ],
   },

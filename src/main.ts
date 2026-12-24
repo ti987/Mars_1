@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import { Scene } from './gfx/scene';
-import { canPlace } from './sim/actions';
+import { build, canPlace } from './sim/actions';
 import { Music, Sound } from './audio/music';
 import { UI } from './ui/ui';
 
@@ -26,7 +26,7 @@ try {
   const frame = () => { scene.render(); requestAnimationFrame(frame); };
   frame();
   // For tests and for poking about in the console.
-  (window as unknown as { mars: unknown }).mars = { ui, scene, canPlace, Music };
+  (window as unknown as { mars: unknown }).mars = { ui, scene, canPlace, build, Music };
 } catch (err) {
   console.error(err);
   root.innerHTML = '<div class="veil"><div class="sheet"><h2>The 3D view could not start</h2><p>Mars 1 needs WebGL 2. Try a current browser, and check that hardware acceleration is on.</p></div></div>';

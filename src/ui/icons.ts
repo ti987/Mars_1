@@ -44,5 +44,6 @@ export const ICON: Record<string, string> = {
   scientist: svg('<path d="M10 3v6L4.500 18.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M8.500 3h7"/>'),
   doctor: svg('<path d="M9 4h6v5h5v6h-5v5H9v-5H4V9h5z"/>'),
   builder: svg('<path d="M3 17h18M5 17a7 7 0 0 1 14 0M10 10V7h4v3"/>'),
+  robot: svg('<path d="M6 10h12v8H6zM12 10V6M9 18v2.500M15 18v2.500M3 13v3M21 13v3M9.500 13.500v.01M14.500 13.500v.01"/><circle cx="12" cy="4.500" r="1.500"/>'),
   crew: svg('<circle cx="12" cy="8" r="4"/><path d="M5 21c0-5 3-7 7-7s7 2 7 7"/>'),
 };

@@ -17,8 +17,8 @@
 
 // One month of the colony, worked out without changing anything. The screen
 // uses it as the forecast and endTurn() applies it, so the two always agree.
-import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEAK, RANK_BUILD, RANK_WORK, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
-import { Building, Game, has, indoors, running, share, tilesOf } from './state';
+import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEADS, LEAK, RANK_WORK, ROBOT_MAX, ROBOT_WORK, roomFor, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
+import { Building, Game, domeOver, has, indoors, running, share, tilesOf } from './state';
 import { Person, canWork } from './people';
 import { sunlight } from './orbits';
 
@@ -33,8 +33,12 @@ export interface Economy {
   /** Different crops that make a real share of the harvest. */
   variety: CropId[];
   housing: number; science: number; morale: number; care: number; productivity: number;
-  work: number; run: Record<number, RunState>;
-  /** Who works where, and who has no job and helps with construction. */
+  work: number; /** Robots at each building site, and who supervises there. */
+  sites: Record<number, number>; bosses: Record<number, Person[]>;
+  /** Robots that someone supervises; robots made this month. */
+  led: number; robots: number;
+  run: Record<number, RunState>;
+  /** Who works where, and who has no job and can supervise robots. */
   jobs: Record<number, Person[]>; free: Person[];
 }
 
@@ -70,6 +74,10 @@ export function powerOf(g: Game, b: Building): number {
   return p * SIZE_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : BUILDINGS[b.type].wind ? windFactor(g) : b.type === 'reactor' && has(g, 'fusion') ? 1.6 : 1);
 }
 
+/** How many robots this person can supervise. */
+export const leads = (g: Game, p: Person) => LEADS[p.skill === 'builder' ? p.rank : 0] + (has(g, 'robots') ? 2 : 0);
+/** Building sites where work can go on: inside a dome, the dome comes first. */
+export const openSites = (g: Game) => g.buildings.filter(b => b.todo > 0 && !(indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0));
 export const fits = (p: Person, b: Building) => !!p.skill && SKILLS[p.skill].at.includes(b.type);
 /** Fill the jobs: people sent by hand, then the best in each field, then whoever is left. */
 function assign(able: Person[], staffed: Building[]): { jobs: Record<number, Person[]>; rest: Person[] } {
@@ -86,7 +94,7 @@ function assign(able: Person[], staffed: Building[]): { jobs: Record<number, Per
 export function economy(g: Game): Economy {
   const run: Record<number, RunState> = {};
   const live: Building[] = [];
-  let made = 0, chargeMax = 0, housing = 0, storage = 0, care = 0, morale = 0, science = 1;
+  let made = 0, chargeMax = 0, housing = 0, storage = 0, care = 0, morale = 0, science = 1, robots = 0;
   for (const b of g.buildings) {
     if (!running(b)) { run[b.id] = { rate: 0, why: 'Under construction', boost: 1 }; continue; }
     const d = BUILDINGS[b.type], f = SIZE_OUT[b.level];
@@ -104,11 +112,14 @@ export function economy(g: Game): Economy {
 
   const able = g.crew.filter(p => canWork(g, p));
   let free = able.length, crewNeeded = 0, used = 0;
+  // While something is being built, one person is kept back to supervise the robots, unless life support needs them.
+  const keep = g.robots > 0 && openSites(g).length ? 1 : 0;
   const powered: Building[] = [];
   for (const b of live) {
     const crew = crewOf(b);
     crewNeeded += crew;
     if (crew > free) { run[b.id] = { rate: 0, why: 'Needs ' + crew + ' crew', boost: 1 }; continue; }
+    if (crew && BUILDINGS[b.type].priority > 3 && crew > free - keep) { run[b.id] = { rate: 0, why: 'Its crew is supervising robots', boost: 1 }; continue; }
     const need = -Math.min(0, powerOf(g, b));
     if (used + need > made + g.charge + 1e-9) { run[b.id] = { rate: 0, why: 'No power', boost: 1 }; continue; }
     free -= crew; used += need; powered.push(b);
@@ -138,6 +149,7 @@ export function economy(g: Game): Economy {
       run[b.id] = { rate: 0, why: 'New crop growing', boost: lift }; return;
     }
     // Making something that would only spill: run just enough to fill up.
+    if (d.robots && g.robots >= ROBOT_MAX) { run[b.id] = { rate: 0, why: 'Enough robots', boost: lift }; return; }
     const goods = Object.keys(d.makes || {}) as Stock[];
     if (goods.length) {
       const main = goods[0];
@@ -153,6 +165,7 @@ export function economy(g: Game): Economy {
     for (const s of goods)
       now[s] += d.makes![s]! * f * rate * lift * techLift(g, s);
     if (b.type === 'green') harvest[cropOf(b)] = (harvest[cropOf(b)] || 0) + d.makes!.food! * f * lift;
+    if (d.robots) robots += d.robots * f * lift * rate;
     if (d.science) science += d.science * f * lift * (has(g, 'methods') ? 1.25 : 1);
     if (d.morale) morale += d.morale * f * rate;
     if (d.health) care += d.health * f * lift;
@@ -174,13 +187,22 @@ export function economy(g: Game): Economy {
   for (const b of powered) if (!['ice', 'green', 'electro'].includes(b.type)) work1(b, {});
 
   const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);
+  // Robots go to the sites in the order they were started, each with someone to watch it.
+  const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = ROBOT_WORK * productivity;
+  const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}; let left = led, who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
+  for (const b of openSites(g)) {
+    let n = Math.min(left, roomFor(b.type, b.level), Math.ceil(b.todo / each - 1e-9));
+    if (n <= 0) break;
+    sites[b.id] = n; bosses[b.id] = []; left -= n;
+    while (n > 0) { if (!spare) spare = leads(g, able2[++who]); bosses[b.id].push(able2[who]); const k = Math.min(n, spare); n -= k; spare -= k; }
+  }
   const delta = {} as Record<Stock, number>;
   for (const s of STOCKS) delta[s] = Math.min(Math.max(now[s], 0), Math.max(cap[s], g.stock[s])) - g.stock[s];
   return {
     powerMade: made, powerUsed: used, charge: Math.max(0, Math.min(chargeMax, g.charge + made - used)), chargeMax,
     crewNeeded, crewUsed: able.length - free, idle: free, cap, delta, short,
     variety, housing, science, morale, care, productivity,
-    work: 4 + (has(g, 'robots') ? 5 : 0) + rest.reduce((n, p) => n + RANK_BUILD[p.skill === 'builder' ? p.rank : 0], 0) * productivity, run,
+    work: led * each, sites, bosses, led, robots, run,
     jobs, free: rest,
   };
 }

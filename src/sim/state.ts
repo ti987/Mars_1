@@ -15,7 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { BUILDINGS, BuildingId, CargoId, CropId, DIFFICULTY, DOMES, SIZE, SkillId, Stock, TILES, TechId, Terrain, domeWall, sizesOf } from './data';
+import { BUILDINGS, BuildingId, CargoId, CropId, DIFFICULTY, DOMES, ROBOTS, SIZE, SkillId, Stock, TILES, TechId, Terrain, domeWall, sizesOf } from './data';
 import { Person, add, makePerson, namesOf } from './people';
 import type { Path } from './transfer';
 import { Hex, apart, around, dist, footprint, key, neighbours, within } from './hex';
@@ -69,6 +69,8 @@ export interface Game extends Record<string, unknown> {
   storm: { left: number; strength: number } | null;
   /** Inflatable air domes brought along, ready to set up for nothing. */
   kits: number;
+  /** Construction robots, and how far the next one is (0..1). */
+  robots: number; making: number;
   /** How often each event has happened. */
   seen?: Record<string, number>;
   selfStreak: number; milestones: string[];
@@ -193,7 +195,7 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
       funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
-      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1,
+      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0,
       history: { people: [], water: [], oxygen: [], food: [] },
     };
     const good = Object.values(tiles).filter(t => siteScore(g, t) > 7).length;
@@ -224,7 +226,10 @@ export const roll = (g: Game, p: number) => chance(g, p);
 /** A saved game, if this version can still read it. Older ones cannot be opened: their land had bigger tiles. */
 export function migrate(data: unknown): Game | null {
   const g = data as Game;
-  return g && typeof g === 'object' && g.tiles && g.buildings && g.version === 6 ? g : null;
+  if (!g || typeof g !== 'object' || !g.tiles || !g.buildings || g.version !== 6) return null;
+  // Colonies from before 0.12.0 had no robots to count.
+  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0;
+  return g;
 }
 /** What to call a building, with its size where there is a choice. */
 export const nameOf = (b: Building) => sizedName(b.type, b.level);

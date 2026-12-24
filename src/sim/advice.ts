@@ -16,9 +16,9 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What needs the player's attention, most urgent first.
-import { BUILDINGS, CARGO, CROPS, TECH_ORDER } from './data';
+import { BUILDINGS, CARGO, CROPS, ROBOT_MAX, TECH_ORDER, roomFor } from './data';
 import { Game, running } from './state';
-import { Economy, fits } from './economy';
+import { Economy, fits, openSites } from './economy';
 import { buildCost, canResearch, plots } from './actions';
 import { stormSeason } from './orbits';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -41,6 +41,11 @@ export function advice(g: Game, e: Economy): Advice[] {
   else if (dark.length) out.push({ tone: 'bad', text: plural(dark.length, 'building') + ' without power. Add solar arrays or switch something off.', tile: dark[0].b });
   if (broken.length) out.push({ tone: 'warn', text: BUILDINGS[broken[0].b.type].name + (broken.length > 1 ? ' and ' + (broken.length - 1) + ' more need' : ' needs') + ' repair.', tile: broken[0].b });
   if (empty.length) out.push({ tone: 'warn', text: plural(empty.length, 'building') + ' without crew. Bring more people, or switch off what you need least.', tile: empty[0].b });
+  const sites = openSites(g), idle = Math.min(g.robots, sites.reduce((n, b) => n + roomFor(b.type, b.level), 0)) - e.led;
+  if (sites.length && !g.robots) out.push({ tone: 'warn', text: 'You have no robots, so nothing gets built. Order some from Earth.', open: 'earth' });
+  else if (sites.length && !e.led) out.push({ tone: 'warn', text: 'Nobody is free to supervise the robots, so nothing gets built.', open: 'people' });
+  else if (idle > 0) out.push({ tone: 'info', text: plural(idle, 'robot') + (idle === 1 ? ' stands' : ' stand') + ' still for want of a supervisor. Builders can manage the most.', open: 'people' });
+  else if (g.robots < ROBOT_MAX && sites.reduce((n, b) => n + b.todo, 0) > e.work * 6) out.push({ tone: 'info', text: 'Your robots have work for half a year. More of them would build faster.', open: 'earth' });
   if (e.powerUsed > e.powerMade + 0.01 && !dark.length) out.push({ tone: 'warn', text: 'Using more power than you make. Fuel cells last ' + plural(Math.floor(g.charge / (e.powerUsed - e.powerMade)), 'month') + '.' });
   const leaking = run.filter(x => x.b.type === 'dome' && running(x.b) && x.why);
   if (leaking.length) out.push({ tone: 'bad', text: 'Air is escaping from an air dome. ' + (leaking[0].b.broken ? 'Repair it.' : 'It has no power.'), tile: leaking[0].b });

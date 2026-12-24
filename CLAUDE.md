@@ -73,6 +73,19 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
 - Saves: `version` 6. `migrate()` refuses anything older: the user said (0.8.0) that old colonies need
   not be kept at this early stage. Raise the version when the state changes shape.
+- Robots (0.12.0, the user's rules): only robots build (`ROBOT_WORK` each a month), and only as many as
+  people without a job can supervise (`LEADS`: anyone 2, builders 4/6/8, +2 with `robots`). 4 at the
+  start, more from Earth (cargo `robot`) or, late on purpose, the `robofab`. `economy()` hands them out:
+  `sites` (robots per building site) and `bosses`. One person is kept free for it while something is
+  being built, except from life support. Old saves get robots in `migrate()`.
+- `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
+  domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
+- `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and
+  shirt come from `src/gfx/looks.ts`, shared with the walkers. Each layer is drawn flat, then again
+  filled with light and shadow (`lit()`); a shape that overlaps itself must be one path, or it shows through. No beards or the like: the game does not
+  say who is a man or a woman.
+- "Harsh should be harsh" (the user): do not tune so that the bot wins there. Calm, Standard and the
+  guide (test) must work.
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
   an option that only they can choose it (shown locked to others). Give every event an option with
   neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.

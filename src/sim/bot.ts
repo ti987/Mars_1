@@ -31,7 +31,7 @@ export function botLand(g: Game) {
   land(g, best.q, best.r);
 }
 /** What it studies first. */
-const PLAN: TechId[] = ['methods', 'domes', 'recycling', 'crops', 'machining', 'dustoff', 'electronics', 'robots', 'tubes', 'fission', 'heavy', 'highrise', 'biglife', 'closedair', 'medicine', 'upkeep',
+const PLAN: TechId[] = ['methods', 'domes', 'recycling', 'crops', 'machining', 'dustoff', 'electronics', 'robots', 'tubes', 'fission', 'heavy', 'highrise', 'biglife', 'robofab', 'closedair', 'medicine', 'upkeep',
   'drilling', 'grid', 'domes2', 'modular', 'training', 'super', 'fuel', 'farms', 'ai', 'biosphere', 'autofab', 'fusion', 'gravity', 'domes3'];
 export function botTurn(g: Game) {
   if (g.choice) choose(g, current(g)!.options.findIndex(o => o.can));
@@ -82,6 +82,7 @@ export function botTurn(g: Game) {
     [units('lab') < 1 + Math.floor(g.people / 14), 'lab'],
     [units('mine') < 1 + Math.floor(g.people / 9), 'mine'],
     [units('shop') < Math.ceil(g.people / 35), 'shop'], [units('fab') < Math.ceil(g.people / 35), 'fab'],
+    [g.techs.includes('robofab') && units('robofab') < 0.5 && g.robots < 16, 'robofab'],
     [units('battery') < 1 + Math.floor(g.people / 25), 'battery'],
     [units('med') < Math.ceil(g.people / 30), 'med'],
     [units('depot') < Math.floor(g.people / 16), 'depot'], [full('pad').length < 1 && g.people >= 10, 'pad'],
@@ -96,8 +97,11 @@ export function botTurn(g: Game) {
     const way = bestFlight(g.turn), room = economy(g).housing - g.people - g.ships.reduce((k, s) => k + (s.cargo.crew || 0), 0) + 10;
     const m: Manifest = { crew: Math.max(0, Math.min(15, room)), mech: 0, elec: 0 };
     const lots = Math.min(5, Math.floor((way.cargo - SPARE - m.crew! * 2) / 3));
-    m.mech = m.elec = Math.max(0, lots);
+    m.robot = Math.max(0, Math.min(4, 4 + Math.floor((g.people + m.crew!) / 5) - g.robots - g.ships.reduce((k, s) => k + (s.cargo.robot || 0), 0)));
+    m.mech = m.elec = Math.max(0, lots - m.robot);
+    while (shipCost(g, m, SPARE).mass > way.cargo && m.robot) m.robot--;
     while (shipCost(g, m, SPARE).price > g.funds && m.mech! > 1) { m.mech!--; m.elec!--; }
+    while (shipCost(g, m, SPARE).price > g.funds && m.robot) m.robot--;
     // Send first the skills that are short, then a mix.
     const team: Team = {}; let left = m.crew!;
     for (const s of SKILL_ORDER) { const k = Math.min(left, Math.max(0, jobsFor(g, s) - countSkill(g.crew, s))); team[s] = k; left -= k; }

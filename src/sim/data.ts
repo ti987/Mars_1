@@ -42,6 +42,7 @@ export interface BuildingDef {
   workers?: number;
   uses?: Amounts; makes?: Amounts;
   housing?: number; battery?: number; storage?: number;
+  robots?: number;          // made each month
   science?: number; morale?: number; health?: number; pad?: number;
   terrain?: Terrain; tech?: TechId;
   indoor?: boolean;         // stands inside an air dome
@@ -49,7 +50,7 @@ export interface BuildingDef {
   priority: number;         // low number = staffed and powered first
 }
 export type BuildingId = 'hub' | 'dome' | 'ice' | 'electro' | 'green' | 'solar' | 'wind' | 'battery' | 'reactor' | 'mine'
-  | 'shop' | 'fab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'pad';
+  | 'shop' | 'fab' | 'robofab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'pad';
 
 export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   hub: { name: 'Lander', desc: 'Your first home, with a small reactor, stores and construction robots.', group: 'People',
@@ -74,6 +75,8 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 24, mech: 6, elec: 2, work: 16, power: -5, workers: 2, uses: { metals: 5 }, makes: { mech: 2.5 }, tech: 'machining', priority: 7 },
   fab: { name: 'Electronics shop', desc: 'Makes electrical parts from metals: wiring, chips, solar cells.', group: 'Industry', indoor: true,
     metals: 18, mech: 3, elec: 7, work: 16, power: -7, workers: 2, uses: { metals: 3 }, makes: { elec: 2.5 }, tech: 'electronics', priority: 7 },
+  robofab: { name: 'Robot factory', desc: 'Builds construction robots, slowly and with great care.', group: 'Industry',
+    metals: 36, mech: 10, elec: 10, work: 26, power: -8, workers: 2, uses: { metals: 4, mech: 0.5, elec: 0.5 }, robots: 0.25, tech: 'robofab', priority: 8 },
   depot: { name: 'Depot', desc: 'Adds room for every kind of store.', group: 'Industry',
     metals: 12, mech: 0, elec: 0, work: 6, storage: 100, priority: 9 },
   pad: { name: 'Landing pad', desc: 'Ships land safely, and unload a fifth more cargo.', group: 'Industry',
@@ -92,7 +95,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 12, mech: 1, elec: 1, work: 12, power: -3, uses: { water: 1 }, morale: 9, priority: 8 },
 };
 export const BUILD_ORDER: BuildingId[] = ['dome', 'ice', 'electro', 'green', 'solar', 'wind', 'battery', 'reactor',
-  'mine', 'shop', 'fab', 'depot', 'pad', 'habitat', 'tube', 'lab', 'med', 'park'];
+  'mine', 'shop', 'fab', 'robofab', 'depot', 'pad', 'habitat', 'tube', 'lab', 'med', 'park'];
 
 /** What a greenhouse can grow, each month at medium size. */
 export type CropId = 'potato' | 'wheat' | 'soy' | 'salad' | 'mushroom';
@@ -119,7 +122,7 @@ export const TILES: Record<BuildingId, number[]> = {
   hub: [0, 0, 7], pad: [0, 0, 7], dome: [1, 1, 1, 1, 1],
   ice: [0, 2, 3, 7, 10], mine: [0, 2, 3, 7, 10], electro: [0, 1, 2, 4, 7], green: [0, 2, 4, 7, 10],
   solar: [0, 2, 4, 7, 10], wind: [0, 1, 2, 3], battery: [0, 1, 2, 3], reactor: [0, 3, 5, 7, 10],
-  shop: [0, 2, 4, 7], fab: [0, 2, 4, 7], depot: [0, 2, 3, 5, 7],
+  shop: [0, 2, 4, 7], fab: [0, 2, 4, 7], robofab: [0, 2, 4, 7], depot: [0, 2, 3, 5, 7],
   habitat: [0, 2, 3, 5, 7], tube: [0, 2, 4, 7], lab: [0, 2, 3, 5, 7], med: [0, 2, 3, 5], park: [0, 1, 2, 4, 7],
 };
 export const sizesOf = (t: BuildingId) => [0, 1, 2, 3, 4].filter(n => TILES[t][n]);
@@ -140,7 +143,7 @@ export const SIZE_COST = [0, 0.55, 1, 1.9, 3];
 
 export type TechId = 'recycling' | 'crops' | 'closedair' | 'biglife' | 'farms' | 'biosphere'
   | 'dustoff' | 'grid' | 'fission' | 'super' | 'fusion'
-  | 'machining' | 'electronics' | 'heavy' | 'upkeep' | 'drilling' | 'autofab'
+  | 'machining' | 'electronics' | 'heavy' | 'upkeep' | 'drilling' | 'autofab' | 'robofab'
   | 'domes' | 'tubes' | 'highrise' | 'robots' | 'domes2' | 'modular' | 'domes3'
   | 'methods' | 'medicine' | 'training' | 'fuel' | 'ai' | 'gravity';
 export type Field = 'life' | 'power' | 'industry' | 'building' | 'science';
@@ -168,11 +171,12 @@ export const TECHS: Record<TechId, TechDef> = {
   upkeep: { name: 'Predictive upkeep', desc: 'Half as many breakdowns.', cost: 75, field: 'industry', tier: 3, row: 0, needs: ['electronics'] },
   drilling: { name: 'Deep drilling', desc: 'Ice and ore mines produce 40% more.', cost: 85, field: 'industry', tier: 3, row: 1, needs: ['heavy'] },
   autofab: { name: 'Automated factories', desc: 'Machine and electronics shops make 50% more from the same metals.', cost: 170, field: 'industry', tier: 4, row: 0, needs: ['upkeep', 'robots'] },
+  robofab: { name: 'Robots building robots', desc: 'Unlocks the robot factory.', cost: 120, field: 'industry', tier: 4, row: 1, needs: ['heavy', 'electronics', 'robots'] },
 
   domes: { name: 'Dome building', desc: 'Unlocks medium air domes, with three times the room of a small one.', cost: 30, field: 'building', tier: 1, row: 0 },
   tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50, field: 'building', tier: 1, row: 1 },
   highrise: { name: 'Tall buildings', desc: 'Unlocks large habitats, lava tube habitats, laboratories, clinics and gardens.', cost: 60, field: 'building', tier: 2, row: 0, needs: ['domes'] },
-  robots: { name: 'Builder robots', desc: 'Adds 5 construction work a month.', cost: 55, field: 'building', tier: 2, row: 1, needs: ['machining'] },
+  robots: { name: 'Smart robots', desc: 'Robots that think ahead: everyone can supervise two more of them.', cost: 55, field: 'building', tier: 2, row: 1, needs: ['machining'] },
   domes2: { name: 'Great domes', desc: 'Unlocks large air domes.', cost: 95, field: 'building', tier: 3, row: 0, needs: ['highrise', 'heavy'] },
   modular: { name: 'Modular expansion', desc: 'Unlocks huge facilities, wherever you already know how to build large ones.', cost: 110, field: 'building', tier: 3, row: 1, needs: ['robots', 'heavy'] },
   domes3: { name: 'City domes', desc: 'Unlocks huge air domes: a whole town under one roof.', cost: 190, field: 'building', tier: 4, row: 0, needs: ['domes2', 'modular'] },
@@ -187,7 +191,7 @@ export const TECHS: Record<TechId, TechDef> = {
 export const TECH_ORDER = Object.keys(TECHS) as TechId[];
 /** What large ones of each kind need. Huge ones need `modular` as well. */
 const LARGE: Partial<Record<BuildingId, TechId>> = { ice: 'biglife', electro: 'biglife', green: 'biglife', solar: 'grid', wind: 'grid', battery: 'grid', reactor: 'super',
-  mine: 'heavy', shop: 'heavy', fab: 'heavy', depot: 'heavy', habitat: 'highrise', tube: 'highrise', lab: 'highrise', med: 'highrise', park: 'highrise' };
+  mine: 'heavy', shop: 'heavy', fab: 'heavy', robofab: 'heavy', depot: 'heavy', habitat: 'highrise', tube: 'highrise', lab: 'highrise', med: 'highrise', park: 'highrise' };
 /** All it takes to build one of this size. */
 export function techsFor(type: BuildingId, size: number): TechId[] {
   if (type === 'dome') return size > 3 ? ['domes3'] : size > 2 ? ['domes2'] : size > 1 ? ['domes'] : [];
@@ -197,9 +201,10 @@ export function techsFor(type: BuildingId, size: number): TechId[] {
 }
 
 /** What a ship can carry. Mass in tonnes, price in millions. */
-export type CargoId = 'crew' | Stock;
+export type CargoId = 'crew' | 'robot' | Stock;
 export const CARGO: Record<CargoId, { name: string; lot: number; mass: number; price: number }> = {
   crew: { name: 'Colonists', lot: 1, mass: 2, price: 3 },
+  robot: { name: 'Robots', lot: 1, mass: 3, price: 12 },
   mech: { name: 'Mechanical parts', lot: 5, mass: 2, price: 7 },
   elec: { name: 'Electrical parts', lot: 5, mass: 1, price: 9 },
   metals: { name: 'Metals', lot: 10, mass: 4, price: 4 },
@@ -207,24 +212,29 @@ export const CARGO: Record<CargoId, { name: string; lot: number; mass: number; p
   water: { name: 'Water', lot: 10, mass: 4, price: 2 },
   oxygen: { name: 'Oxygen', lot: 10, mass: 4, price: 2 },
 };
-export const CARGO_ORDER: CargoId[] = ['crew', 'mech', 'elec', 'metals', 'food', 'water', 'oxygen'];
+export const CARGO_ORDER: CargoId[] = ['crew', 'robot', 'mech', 'elec', 'metals', 'food', 'water', 'oxygen'];
 export const SHIP_PRICE = 50;
 
 /** What people are trained for. `at` lists the buildings where it counts. */
 export type SkillId = 'engineer' | 'botanist' | 'geologist' | 'scientist' | 'doctor' | 'builder';
 export const SKILLS: Record<SkillId, { name: string; many: string; at: BuildingId[]; desc: string }> = {
-  engineer: { name: 'Engineer', many: 'Engineers', at: ['shop', 'fab'], desc: 'Machine shops. Every engineer also prevents some breakdowns.' },
+  engineer: { name: 'Engineer', many: 'Engineers', at: ['shop', 'fab', 'robofab'], desc: 'Machine shops and factories. Every engineer also prevents some breakdowns.' },
   botanist: { name: 'Botanist', many: 'Botanists', at: ['green'], desc: 'Greenhouses.' },
   geologist: { name: 'Geologist', many: 'Geologists', at: ['ice', 'mine'], desc: 'Ice and ore mines.' },
   scientist: { name: 'Scientist', many: 'Scientists', at: ['lab'], desc: 'Laboratories.' },
   doctor: { name: 'Doctor', many: 'Doctors', at: ['med'], desc: 'Clinics.' },
-  builder: { name: 'Builder', many: 'Builders', at: [], desc: 'Construction, whenever they have no other job.' },
+  builder: { name: 'Builder', many: 'Builders', at: [], desc: 'Supervise robots: 4 when trained, 6 when experienced, 8 as a master. Anyone else manages 2.' },
 };
 export const SKILL_ORDER = Object.keys(SKILLS) as SkillId[];
 export const RANK = ['', 'trained', 'experienced', 'master'];
 /** Output of a person at work: outside their field, then by rank. */
 export const RANK_WORK = [0.9, 1.1, 1.2, 1.3];
-export const RANK_BUILD = [1, 1.5, 1.8, 2.1];
+/** Robots one person can supervise: anyone but a builder, then builders by rank. */
+export const LEADS = [2, 4, 6, 8];
+/** Construction work of one robot in a month, robots at the start, and the most a colony can use. */
+export const ROBOT_WORK = 1.8, ROBOTS = 4, ROBOT_MAX = 40;
+/** How many robots find room at one site. */
+export const roomFor = (t: BuildingId, size: number) => (t === 'dome' ? 4 : 2) + 2 * size;
 /** Months of work in their own field to reach ranks 2 and 3. */
 export const RANK_MONTHS = [0, 0, 18, 48];
 

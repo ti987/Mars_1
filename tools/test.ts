@@ -30,7 +30,7 @@ import { position, MARS, daysAt } from '../src/sim/orbits';
 import { TROUBLES, corrections, shipAt } from '../src/sim/trouble';
 import { STEP_SIZE, cannotYet, follow, readStep, stepOf } from '../src/sim/guide';
 import { apart, dist, footprint, key, neighbours } from '../src/sim/hex';
-import { fits } from '../src/sim/economy';
+import { fits, leads } from '../src/sim/economy';
 import { migrate } from '../src/sim/state';
 declare const process: { exitCode: number };
 let bad = 0, n = 0;
@@ -267,6 +267,18 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
     const cut = current(g)!.options.map(o => !!o.lacks); ok(id + ' locks what is not known', cut.every((x, i) => x === !!e.options[i].tech)); g.techs = TECH_ORDER.slice(); ok(id + ' opens it', current(g)!.options.every(o => !o.lacks) && !!current(g)!.text); }
   const seen = (techs: TechId[]) => { const out = new Set<string>(); g.techs = techs; g.seen = {}; for (let i = 0; i < 80; i++) { g.choice = null; maybeEvent(g, 1); if (g.choice) out.add((g.choice as { event: string }).event); } return out; };
   const none = seen([]), some = seen(['methods', 'fuel']); ok('events wait for their technology', none.size > 1 && [...none].every(x => !EVENTS[x].tech)); ok('and come with it', some.has('paper') && some.has('fuelsale') && !some.has('games'), [...some]); }
+// Robots build, people supervise
+{ const g = started(4); Object.assign(g.stock, { metals: 400, mech: 60, elec: 60, water: 90, oxygen: 90, food: 90 }); ok('four robots at the start', g.robots === 4);
+  ok('supervisors by skill', leads(g, { ...g.crew[0], skill: 'botanist', rank: 3 }) === 2 && [1, 2, 3].every(r => leads(g, { ...g.crew[0], skill: 'builder', rank: r }) === 2 + 2 * r));
+  const a = spot(g, 'solar', 2)!, b = build(g, 'solar', a.q, a.r, 2)!; let e = economy(g); ok('robots go to the site with a supervisor', e.sites[b.id] === 4 && e.bosses[b.id].length === 2, e.sites);
+  for (const p of g.crew) p.away = 99; e = economy(g); ok('without people nothing is built', e.work === 0 && !e.sites[b.id]); const todo = b.todo; endTurn(g); g.choice = null; ok('and it stays as it was', b.todo === todo);
+  for (const p of g.crew) p.away = 0; g.robots = 0; ok('nor without robots', economy(g).work === 0); g.robots = 1; endTurn(g); ok('one robot is slow', b.todo < todo && todo - b.todo < 2.2, todo - b.todo);
+  g.robots = 2; g.ships = []; g.funds = 999; const w = windowsAhead(g.turn, 1)[0]; ok('robots can be ordered', launch(g, w.from, bestFlight(w.from).months, { robot: 2 }) && g.ships[0].cargo.robot === 2);
+  g.ships[0].left = g.turn - 5; g.ships[0].due = g.turn + 1; g.choice = null; endTurn(g); ok('and come by ship', g.robots >= 3 && !g.ships.length, g.robots); g.choice = null;
+  ok('the factory needs several technologies', TECHS.robofab.needs!.length === 3 && canBuildType(g, 'robofab').startsWith('Research'));
+  g.techs = ['robofab']; g.robots = 4; g.people = g.crew.length; const f = spot(g, 'robofab', 2)!, fab = build(g, 'robofab', f.q, f.r, 2)!; finish(g, fab); finish(g, b); for (let i = 0; i < 4; i++) { const p = spot(g, 'solar', 2)!; finish(g, build(g, 'solar', p.q, p.r, 2)!); }
+  const made = economy(g).robots; ok('and takes months for each robot', made > 0.1 && made < 0.4, made); g.making = 0.99; endTurn(g); ok('one is done', g.robots === 5, g.robots);
+  const old = JSON.parse(JSON.stringify(g)); delete old.robots; delete old.making; ok('old colonies get robots', migrate(old)!.robots >= 4); }
 // The extra small dome
 { const g = started(4); Object.assign(g.stock, { metals: 200, mech: 30, elec: 30 }); g.kits = 0; const at = spot(g, 'dome', 0)!, m = g.stock.metals, b = build(g, 'dome', at.q, at.r, 0)!; finish(g, b);
   ok('an extra small dome has six plots', b.level === 0 && plots(g) === 6 && g.stock.metals === m - 14 && powerOf(g, b) === -1, [plots(g), powerOf(g, b)]);

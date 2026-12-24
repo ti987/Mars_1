@@ -22,6 +22,7 @@ import { Building, Game, Tile, buildingAt, cover, domeOver, indoors, layout, run
 import { cropOf, Economy, economy } from '../sim/economy';
 import { Hex, around, key, middle, neighbours } from '../sim/hex';
 import { topOf, airlockModel, domeR, passageModel, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
+import { Walkers } from './walkers';
 import { Floor, S, Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; why: string }
@@ -61,6 +62,7 @@ export class Scene {
   private ghost: THREE.Group | null = null; private ghostType = '';
   private landings: Landing[] = [];
   private rovers: Rover[] = [];
+  walkers = new Walkers();
   private clock = new THREE.Clock();
   private time = DAY * 0.12; private storm = 0;
   private focus: THREE.Vector3 | null = null;
@@ -134,7 +136,7 @@ export class Scene {
       recycling: () => both([one('electro'), 0, 0, 1], [one('depot'), 2.5, -0.8, 0.8]), crops: () => one('green', 2, 'wheat', true), closedair: () => one('electro', 4), biglife: () => one('ice', 3), farms: () => one('green', 4, 'salad'), biosphere: () => one('park', 4),
       dustoff: () => one('solar', 1), grid: () => both([one('solar', 3), 0, 0, 1], [one('wind', 1), 2.4, -1.8, 1.2]), fission: () => one('reactor', 1), super: () => one('battery', 3), fusion: () => one('reactor', 4),
       machining: () => one('shop', 1), electronics: () => one('fab', 1), heavy: () => one('mine', 3), upkeep: () => both([roverModel(), 0, 0, 2.2], [one('depot'), -1.6, -1, 0.6]), drilling: () => one('ice'), autofab: () => one('fab', 3),
-      domes: () => one('dome', 1), tubes: () => one('tube'), highrise: () => one('habitat', 4), robots: () => both([craneModel(), 0, 0, 1], [roverModel(), 0.1, 0.4, 2.4]), domes2: () => one('dome', 2), modular: () => both([one('shop', 3), 0, 0, 1], [craneModel(), 0.4, 0.2, 1.4]), domes3: () => both([one('dome', 3), 0, 0, 1], [one('dome', 1), 9.4, 3, 1]),
+      robofab: () => one('robofab', 2), domes: () => one('dome', 1), tubes: () => one('tube'), highrise: () => one('habitat', 4), robots: () => both([craneModel(), 0, 0, 1], [roverModel(), 0.1, 0.4, 2.4]), domes2: () => one('dome', 2), modular: () => both([one('shop', 3), 0, 0, 1], [craneModel(), 0.4, 0.2, 1.4]), domes3: () => both([one('dome', 3), 0, 0, 1], [one('dome', 1), 9.4, 3, 1]),
       methods: () => one('lab', 1), training: () => one('lab', 3), medicine: () => one('med', 1), fuel: () => both([shipModel(), 0, 0, 1], [one('depot'), 1.9, 0.5, 0.7]), ai: () => both([one('fab', 1), 0, 0, 1], [one('battery', 3), 1.9, -0.6, 0.8]), gravity: () => one('med', 3),
     };
     const out = {} as Record<TechId, string>, r = this.renderer, n = 160, s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 1, 0.1, 200), key = new THREE.DirectionalLight(0xfff0dc, 3.4);
@@ -153,7 +155,7 @@ export class Scene {
   }
   setGame(g: Game) {
     this.g = g;
-    this.world.clear(); this.shown.clear(); this.links.clear(); this.doors.clear(); this.walks = []; this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
+    this.world.clear(); this.walkers.clear(); this.world.add(this.walkers.group); this.shown.clear(); this.links.clear(); this.doors.clear(); this.walks = []; this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
     if (this.terrain) this.terrain.group.traverse(o => { (o as THREE.Mesh).geometry?.dispose(); });
     this.terrain = new Terrain(g); this.world.add(this.terrain.group);
     this.hover(null); this.select(null); this.zone(null);
@@ -203,6 +205,7 @@ export class Scene {
     }
     this.shown.forEach((s, id) => { if (!live.has(id)) { this.world.remove(s.group); this.shown.delete(id); changed = true; } });
     if (changed) { this.terrain.clear(); this.makeLinks(); }
+    this.walkers.sync(g, e, this.terrain, this.walks, this.doors);
     const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
     while (this.rovers.length < want) { const mesh = roverModel(); mesh.scale.setScalar(0.8); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
@@ -413,7 +416,7 @@ export class Scene {
     this.controls.update();
     const floor = this.terrain.heightAt(this.camera.position.x, this.camera.position.z) + 1.2;
     if (this.camera.position.y < floor) this.camera.position.y = floor;
-    this.moveRovers(dt); this.moveShips(dt); this.light(dt);
+    this.moveRovers(dt); this.walkers.step(dt, this.time); this.moveShips(dt); this.light(dt);
     this.renderer.render(this.scene, this.camera);
   }
   /** Where the day stands, 0..1; 0.25 is noon. For tests and photos. */
