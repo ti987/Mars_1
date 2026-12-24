@@ -29,7 +29,8 @@ npm run build
 Then open `dist/index.html`. It is one file and needs no server.
 Over SSH, `npm run serve` serves it at http://localhost:8766/.
 
-The game saves itself in the browser every month. While the game is this young, a new version may not
+The game saves itself in the browser after everything you do. **Menu > Save and quit** takes you to the
+title screen, which keeps up to six colonies. While the game is this young, a new version may not
 open colonies saved by an older one.
 
 ## License

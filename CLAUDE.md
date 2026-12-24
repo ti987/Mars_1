@@ -73,6 +73,10 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
 - Saves: `version` 6. `migrate()` refuses anything older: the user said (0.8.0) that old colonies need
   not be kept at this early stage. Raise the version when the state changes shape.
+- Save slots (0.9.0, `src/ui/saves.ts`): six colonies in localStorage, `mars1.save` (slot 1, the old
+  name) and `mars1.save2` to `6`. A colony gets the first free slot when it lands and saves itself
+  there; "Save a copy" fills another. Nothing is ever overwritten: with all in use the player must
+  delete one. A lost colony gives up its slot.
 - Small tiles (0.8.0, the user found it odd that all facilities were the same size): a tile is 1 unit
   (`S`), RADIUS 24, 1801 tiles, on the same land as before.
   - `b.level` is the size, 1 small to 4 huge; medium = the numbers in BUILDINGS. `TILES` says how many

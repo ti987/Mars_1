@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import { LEAK, SIZE, SIZE_CREW, SIZE_OUT, SIZE_POWER, TILES, sizesOf, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
-import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, migrate, nameOf, newGame, running, share, siteScore, sizedName, tilesOf } from '../sim/state';
+import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, running, share, siteScore, sizedName, tilesOf } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
 import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, places, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
@@ -30,9 +30,10 @@ import { dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
 import { ICON } from './icons';
+import { SLOTS, freeSlot, load, remove, saved, store } from './saves';
 import { flightChart, orbitMap } from './orbitmap';
 
-const SAVE = 'mars1.save', PREF = 'mars1.prefs';
+const PREF = 'mars1.prefs';
 const n0 = (v: number) => String(Math.round(v));
 const signed = (v: number) => (v > 0.05 ? '+' : v < -0.05 ? '\u2212' : '\u00b1') + (Math.abs(v) < 9.95 ? Math.abs(v).toFixed(1).replace(/\.0$/, '') : Math.round(Math.abs(v)));
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -55,19 +56,23 @@ export class UI {
   private buildOpen = window.innerWidth > 900;
   private skipping = 0;
   private level: keyof typeof DIFFICULTY = 'normal';
-  private prefs = { music: 0.6, sfx: 0.7, night: true, guided: false };
+  private prefs = { music: 0.6, sfx: 0.7, night: true, guided: false, slot: 0 };
   private guiding = true;            // offer the guide with a new colony
   private pointed = -1;              // step whose button was last brought into view
   private cropsOpen = false;
   private thumbs: Record<string, string>;
   private toast = ''; private toastTimer = 0;
-  private confirmNew = false;
+  private slot = 0;                  // where this colony is kept; 0 before it has landed
+  private kept = true;               // the browser took the last save
+  private dropping = 0;              // slot about to be deleted, asking first
 
   constructor(private root: HTMLElement, private canvas: HTMLCanvasElement, private scene: Scene, private sound: Sound) {
     try { Object.assign(this.prefs, JSON.parse(localStorage.getItem(PREF) || '{}')); } catch { /* private window */ }
     this.sound.volumes(this.prefs.music, this.prefs.sfx); this.scene.daylight = this.prefs.night; this.guiding = !this.prefs.guided;
     this.thumbs = scene.thumbnails();
-    this.g = this.load() || newGame(this.seed()); this.e = economy(this.g);
+    // The colony last played is behind the title screen.
+    const old = this.colonies()[0]; this.slot = old?.n || 0;
+    this.g = old?.g || newGame(this.seed()); this.e = economy(this.g);
     scene.setGame(this.g);
     scene.onLand = s => this.sound.play(s === 'start' ? 'rocket' : 'thud');
     root.addEventListener('click', ev => this.click(ev));
@@ -76,10 +81,16 @@ export class UI {
     this.mouse(); this.keys(); this.draw();
   }
   private seed() { return Math.floor(Math.random() * 2 ** 31); }
-  private load(): Game | null {
-    try { const g = migrate(JSON.parse(localStorage.getItem(SAVE) || 'null')); return g && g.phase !== 'landing' && g.phase !== 'lost' ? g : null; } catch { return null; }
+  /** Saved colonies, the one last played first. */
+  private colonies() { return saved().sort((a, b) => Number(b.n === this.prefs.slot) - Number(a.n === this.prefs.slot)); }
+  private save(): boolean { return this.g.phase === 'landing' || !this.slot || (this.kept = store(this.slot, this.g)); }
+  private play(slot: number) { this.slot = this.prefs.slot = slot; this.savePrefs(); }
+  /** To the title screen. The colony stays in its slot. */
+  private quit() {
+    this.stopSkip(); this.setPlacing(null);
+    if (!this.save()) { this.say('This browser would not save the colony, so it stays open'); return; }
+    this.sheet = 'title'; this.dropping = 0; this.scene.touring = true; this.selected = null; this.scene.select(null); this.draw();
   }
-  private save() { try { if (this.g.phase !== 'landing') localStorage.setItem(SAVE, JSON.stringify(this.g)); } catch { /* full or blocked */ } }
   private savePrefs() { try { localStorage.setItem(PREF, JSON.stringify(this.prefs)); } catch { /* blocked */ } }
 
   // ---- input ----
@@ -121,7 +132,7 @@ export class UI {
   }
   private open(s: Sheet) {
     if (s !== this.sheet) this.leaving();
-    if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; this.sheet = s; this.confirmNew = false; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw();
+    if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; this.sheet = s; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw();
   }
   /** Closing a panel the guide asked to look at finishes that step. */
   private leaving() { const step = stepOf(this.g); if (step?.sheet && step.sheet === this.sheet && !step.done) this.nextStep(); }
@@ -169,11 +180,12 @@ export class UI {
   private touchdown() {
     const t = this.selected; if (!t || !land(this.g, t.q, t.r)) return;
     if (this.guiding) this.g.guide = 0;
+    this.play(freeSlot());
     this.selected = null; this.scene.select(null); this.scene.touring = false; this.sound.play('thud');
     this.changed(); this.setPlacing(null); this.scene.flyTo(t, true); this.buildOpen = window.innerWidth > 900; this.draw();
   }
-  private say(text: string) {
-    this.toast = text; this.sound.play('no'); clearTimeout(this.toastTimer);
+  private say(text: string, bad = true) {
+    this.toast = text; if (bad) this.sound.play('no'); clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => { this.toast = ''; this.drawToast(); }, 3200); this.drawToast();
   }
   private drawToast() { const t = this.root.querySelector('#toast'); if (t) { t.textContent = this.toast; t.classList.toggle('on', !!this.toast); } }
@@ -214,7 +226,7 @@ export class UI {
   private stopSkip() { clearTimeout(this.skipping); this.skipping = 0; }
 
   private start(g: Game) {
-    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.spare = 0; this.plan.depart = -1; this.sheet = null; this.confirmNew = false;
+    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.spare = 0; this.plan.depart = -1; this.sheet = null;
     this.scene.setGame(g); this.scene.touring = false; this.setPlacing(null); this.changed(); this.draw();
   }
 
@@ -228,10 +240,15 @@ export class UI {
     if (el.getAttribute('aria-disabled') === 'true') { if (el.title) this.say(el.title + '.'); return; }
     switch (what) {
       case 'level': this.level = arg as typeof this.level; this.sound.play('click'); this.draw(); break;
-      case 'new': this.start(newGame(this.seed(), this.level)); break;
-      case 'continue': this.sheet = null; this.scene.touring = false; this.changed(); this.setPlacing(null); this.draw(); break;
-      case 'asknew': this.confirmNew = true; this.draw(); break;
-      case 'title': this.sheet = 'title'; this.scene.touring = true; this.draw(); break;
+      case 'new': this.slot = 0; this.start(newGame(this.seed(), this.level)); break;
+      case 'continue': { const n = Number(arg), old = load(n); if (!old) { this.draw(); break; } this.play(n); this.start(old); const hub = old.buildings[0]; this.scene.flyTo(old.tiles[hub.q + ',' + hub.r], true); break; }
+      case 'copy': {
+        const n = freeSlot(), done = n > 0 && store(n, g);
+        if (done) this.sound.play('click'); this.draw(); this.say(done ? 'A copy is saved. Find it on the title screen' : 'This browser would not save a copy', !done); break;
+      }
+      case 'erase': this.dropping = Number(arg); this.sound.play('click'); this.draw(); break;
+      case 'erased': if (this.dropping) { remove(this.dropping); if (this.slot === this.dropping) this.slot = 0; } this.dropping = 0; this.sound.play('click'); this.draw(); break;
+      case 'title': this.quit(); break;
       case 'land': this.touchdown(); break;
       case 'offer': this.guiding = !this.guiding; this.sound.play('click'); this.draw(); break;
       case 'guide':
@@ -367,12 +384,15 @@ export class UI {
     if (this.pointed !== g.guide) { this.pointed = g.guide!; el.scrollIntoView({ block: 'nearest' }); }
   }
   private title() {
-    const saved = this.load();
+    const list = this.colonies(), full = !freeSlot();
+    const row = ({ n, g }: { n: number; g: Game }, i: number) => this.dropping === n
+      ? `<li class="ask"><span>Delete the colony of ${dateText(g.turn)}? It cannot be brought back.</span><button class="danger" data-do="erased">Delete</button><button class="plain" data-do="erase:0">Keep</button></li>`
+      : `<li><button class="${i ? 'plain' : 'go'}" data-do="continue:${n}">Continue <small>${dateText(g.turn)}, ${g.people} people, ${DIFFICULTY[g.difficulty].name}</small></button><button class="plain drop" data-do="erase:${n}" aria-label="Delete the colony of ${dateText(g.turn)}" title="Delete">${ICON.close}</button></li>`;
     return `<div class="title"><div class="name"><h1>Mars 1</h1><p>Four people. One lander. The next good launch window is ${monthsToWindow(0)} months away.</p></div>
-      <div class="start">${saved ? `<button class="go" data-do="continue">Continue <small>${dateText(saved.turn)}, ${saved.people} people</small></button>` : ''}
+      <div class="start">${list.length ? `<ul class="slots" data-scroll="slots">${list.map(row).join('')}</ul><h2>New colony</h2>` : ''}
       <div class="levels" role="group" aria-label="Difficulty">${(Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]).map(d => `<button data-do="level:${d}" aria-pressed="${this.level === d}"><b>${DIFFICULTY[d].name}</b><span>${DIFFICULTY[d].desc}</span></button>`).join('')}</div>
       <button class="check" data-do="offer" role="checkbox" aria-checked="${this.guiding}"><i></i><span>Guide me through the first months</span></button>
-      <button class="${saved ? 'plain' : 'go'}" data-do="new">${saved ? 'Start over with a new colony' : 'Choose a landing site'}</button></div></div>`;
+      <button class="${list.length ? 'plain' : 'go'}" data-do="new" ${full ? `aria-disabled="true" title="All ${SLOTS} places for colonies are in use. Delete one first"` : ''}>Choose a landing site</button></div></div>`;
   }
   private landing() {
     const t = this.selected, near = (k: string, d: number) => Object.values(this.g.tiles).filter(o => o.terrain === k && dist(o, t!) <= d).length;
@@ -380,7 +400,7 @@ export class UI {
     return `<section class="card brief"><h2>Choose a landing site</h2>
       ${t ? `<ul class="site">${row('tiles of ice within reach', near('ice', 4), 5, 'water, and air made from it')}${row('tiles of ore within reach', near('ore', 4), 5, 'metals for building')}${row('tiles of lava tube nearby', near('tube', 6), 2, 'safe homes later on')}</ul>${near('ice', 4) && near('ore', 4) ? '' : `<p class="warn">Without ${near('ice', 4) ? 'ore' : near('ore', 4) ? 'ice' : 'ice and ore'} this close, the first months are very hard. Try another tile.</p>`}
       <button class="go" data-do="land">Land here</button>` : '<p>You can build only close to what you already have, so land near <b class="ice">white ice</b> and <b class="ore">dark ore</b>. Select a highlighted tile to survey it.</p>'}
-      <button class="plain" data-do="map">Try another region</button></section><p id="tip" class="tip">${this.tip()}</p>`;
+      <button class="plain" data-do="map">Try another region</button><button class="plain" data-do="title">Back to the title screen</button></section><p id="tip" class="tip">${this.tip()}</p>`;
   }
   private tip(): string {
     const t = this.hovered, g = this.g;
@@ -527,7 +547,7 @@ export class UI {
       case 'log': return this.frame('Log', `${this.goals()}<h3>What happened</h3><ol class="log">${[...g.log].reverse().map(l => `<li class="${l.tone}"><time>${dateText(l.turn)}</time>${esc(l.text)}</li>`).join('')}</ol><h3>Milestones</h3><ul class="goals two">${MILESTONE_LIST.map(m => `<li class="${g.milestones.includes(m.id) ? 'done' : ''}">${m.text} <small>${m.funds} M</small></li>`).join('')}</ul>`);
       case 'menu': return this.frame('Menu', `<div class="set"><label for="music">Music</label><input type="range" id="music" min="0" max="100" value="${n0(this.prefs.music * 100)}"><label for="sfx">Sounds</label><input type="range" id="sfx" min="0" max="100" value="${n0(this.prefs.sfx * 100)}">
         <span>Day and night</span><button data-do="night" aria-pressed="${this.prefs.night}">${this.prefs.night ? 'On' : 'Off, always day'}</button><span>Repair breakdowns</span><button data-do="auto" aria-pressed="${g.autoRepair}">${g.autoRepair ? 'Automatically' : 'I decide'}</button></div>
-        <p>The game saves itself in this browser every month.</p><div class="acts"><button data-do="open:help">How to play</button>${stepOf(g) ? '' : '<button data-do="guide:start">Guide me</button>'}${this.confirmNew ? '<button class="danger" data-do="title">Leave this colony</button>' : '<button data-do="asknew">New colony</button>'}</div>`);
+        ${this.kept ? `<p>This colony saves itself in this browser after everything you do. A copy lets you come back to this moment later. ${SLOTS - saved().length} of ${SLOTS} places are free.</p>` : '<p class="warn">This browser does not let the game save. The colony is lost when you close the page.</p>'}<div class="acts"><button class="go" data-do="title">Save and quit</button><button data-do="copy" ${freeSlot() ? '' : `aria-disabled="true" title="All ${SLOTS} places are in use. Delete a colony on the title screen first"`}>Save a copy</button><button data-do="open:help">How to play</button>${stepOf(g) ? '' : '<button data-do="guide:start">Guide me</button>'}</div>`);
       case 'help': return this.frame('How to play', this.help());
     }
     return '';

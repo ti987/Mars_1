@@ -1,6 +1,6 @@
 {
   "name": "mars-1",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Turn-based Mars colony strategy game for the browser",
   "type": "module",
