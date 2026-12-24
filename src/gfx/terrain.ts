@@ -17,13 +17,11 @@
 
 // The ground: one smooth mesh whose hex centres are flat enough to build on.
 import * as THREE from 'three';
-import { Game, Tile, baseHeight, buildingAt, domeOver } from '../sim/state';
-import { DIRS, Hex, dist, key, roundHex } from '../sim/hex';
+import { Game, Tile, baseHeight, layout } from '../sim/state';
+import { DIRS, Hex, around, dist, key, roundHex } from '../sim/hex';
 import { fbm, hash2, noise2 } from '../sim/rng';
 
-/** How far out the plots of a dome are drawn, as a share of their tiles. */
-export const PLOT = 0.86;
-export const S = 2;                       // hex centre to corner
+export const S = 1;                       // hex centre to corner
 const R3 = Math.sqrt(3), HALF = 150, CELLS = 480;
 export const hexX = (h: Hex) => S * R3 * (h.q + h.r / 2);
 export const hexZ = (h: Hex) => S * 1.5 * h.r;
@@ -34,10 +32,12 @@ export const corner = (h: Hex, i: number, k = 1) => {
 };
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** A levelled place: a dome with its middle tile and size, or the doorstep of its airlock. */
-export interface Floor { x: number; z: number; r: number; y: number; dome?: Hex & { size: number } }
-/** Width of the slope around a levelled place. */
-const BANK = 2.4;
+/** A levelled place: round, like a dome or an airlock's doorstep, or the tiles of a building. */
+export interface Floor { x: number; z: number; r: number; y: number; dome?: boolean; cells?: Hex[] }
+/** Width of the slope around a levelled place, round or not. */
+const BANK = 2.4, EDGE = 0.95;
+/** From the middle of a hexagon with corners at distance 1: how far outside it a point is. */
+const outside = (x: number, z: number) => { x = Math.abs(x); z = Math.abs(z); return Math.max(x, x / 2 + z * 0.866) - 0.866; };
 export class Terrain {
   private ground: THREE.Mesh;
   group = new THREE.Group();
@@ -55,17 +55,32 @@ export class Terrain {
     if (y !== undefined) return y;
     const t = this.g.tiles[k];
     y = (baseHeight(this.g.seed, q, r) - 0.5) * 6;
-    if (t) { 
-      if (t.terrain === 'mountain') {          // ranges rise toward their middle
-        const n = DIRS.filter(d => this.g.tiles[key(q + d.q, r + d.r)]?.terrain === 'mountain').length;
-        y += 0.8 + n * 0.42 + hash2(q, r, 19) * 1.5;
-      }
+    if (t) {
+      if (t.terrain === 'mountain') y += 0.6 + 2.9 * this.peak(q, r) + noise2(q * 0.7 + 3, r * 0.7 + 8, 19) * 1.3;   // ranges rise toward their middle
     } else {
-      const out = dist({ q, r }, { q: 0, r: 0 }) - this.g.radius;
-      y += Math.pow(out, 1.15) * 0.75 * Math.max(0, fbm(q * 0.13 + 5, r * 0.13 + 5, this.g.seed + 31, 3) - 0.32) * 2;
+      const out = (dist({ q, r }, { q: 0, r: 0 }) - this.g.radius) / 2;
+      y += Math.pow(out, 1.15) * 0.75 * Math.max(0, fbm(q * 0.065 + 5, r * 0.065 + 5, this.g.seed + 31, 3) - 0.32) * 2;
     }
     this.ys.set(k, y);
     return y;
+  }
+  private peaks = new Map<string, number>();
+  /** How much of the land around a tile is mountain, 0 to 1. */
+  private peak(q: number, r: number): number {
+    const k = key(q, r);
+    let v = this.peaks.get(k);
+    if (v === undefined) { v = this.g.tiles[k]?.terrain === 'mountain' ? around({ q, r }, 2).filter(h => this.g.tiles[key(h.q, h.r)]?.terrain === 'mountain').length / 19 : 0; this.peaks.set(k, v); }
+    return v;
+  }
+  /** How much a point is on one kind of land, fading smoothly across tile edges. */
+  private on(x: number, z: number, h: Hex, kind: string): number {
+    const mine = this.g.tiles[key(h.q, h.r)]?.terrain === kind;
+    let sum = 0, all = 0;
+    for (const n of [{ q: 0, r: 0 }, ...DIRS]) {
+      const o = { q: h.q + n.q, r: h.r + n.r }, k = Math.exp(-2.6 * ((x - hexX(o)) ** 2 + (z - hexZ(o)) ** 2) / (S * S));
+      all += k; if (n.q || n.r ? this.g.tiles[key(o.q, o.r)]?.terrain === kind : mine) sum += k;
+    }
+    return sum / all;
   }
   heightAt(x: number, z: number): number {
     const h = hexOf(x, z), d0 = (x - hexX(h)) ** 2 + (z - hexZ(h)) ** 2;
@@ -76,13 +91,16 @@ export class Terrain {
       sum += k * this.tileY(o.q, o.r); w += k;
     }
     let y = sum / w + (fbm(x * 0.9, z * 0.9, 3, 2) - 0.5) * 0.12;
-    const t = this.g.tiles[key(h.q, h.r)], c = Math.sqrt(d0) / S;
+    const t = this.g.tiles[key(h.q, h.r)];
     if (t?.terrain === 'mountain') {                       // sharp ridges that run across tiles
       const ridge = (f: number, s: number) => 1 - Math.abs(2 * noise2(x * f + 50, z * f + 50, s) - 1);
-      y += smooth(1, 0.45, c) * (1.5 * ridge(0.42, 9) ** 2 + 0.7 * ridge(1.1, 4) ** 2 + 0.25 * ridge(2.7, 6) - 0.5);
+      y += smooth(0.55, 1, this.on(x, z, h, 'mountain')) * (1.5 * ridge(0.42, 9) ** 2 + 0.7 * ridge(1.1, 4) ** 2 + 0.25 * ridge(2.7, 6) - 0.5);
     }
-    if (t?.terrain === 'crater') y += c < 0.6 ? -0.95 * (1 - (c / 0.6) ** 2) + 0.25 * smooth(0.4, 0.6, c) : 0.38 * Math.exp(-(((c - 0.68) / 0.12) ** 2));
-    if (t?.terrain === 'tube') y -= 0.55 * smooth(0.36, 0.26, Math.hypot(x - hexX(h) - 0.75, z - hexZ(h) - 0.75) / S);
+    if (t?.mid) {
+      const mx = x - hexX(t.mid), mz = z - hexZ(t.mid), c = Math.hypot(mx, mz) / 2;
+      if (t.terrain === 'crater') y += c < 0.6 ? -0.95 * (1 - (c / 0.6) ** 2) + 0.25 * smooth(0.4, 0.6, c) : 0.38 * Math.exp(-(((c - 0.68) / 0.12) ** 2));
+      if (t.terrain === 'tube') y -= 0.55 * smooth(0.36, 0.26, c);
+    }
     return y;
   }
   private makeGround(): THREE.Mesh {
@@ -97,13 +115,13 @@ export class Terrain {
       const a = fbm(x * 0.12 + 3, z * 0.12 + 8, this.g.seed + 5, 4), b = fbm(x * 0.7, z * 0.7, this.g.seed + 11, 3);
       c.copy(rust).lerp(dust, smooth(0.32, 0.6, a)).lerp(basalt, 0.55 * smooth(0.56, 0.7, b)).lerp(pale, 0.45 * smooth(0.55, 0.75, a * 0.6 + b * 0.4));
       const h = hexOf(x, z), t = this.g.tiles[key(h.q, h.r)];
+      const wild = (b - 0.5) * 0.7, on = (k: string) => smooth(0.38, 0.72, this.on(x, z, h, k) + wild);
       if (t) {
-        const d = Math.hypot(x - hexX(h), z - hexZ(h)) / S + (b - 0.5) * 0.7;
-        if (t.terrain === 'ice') c.lerp(ice, 0.86 * smooth(0.95, 0.5, d));
-        if (t.terrain === 'ore') c.lerp(ore, 0.85 * smooth(0.95, 0.5, d));
-        if (t.terrain === 'rough') c.lerp(basalt, 0.5 * smooth(1, 0.5, d));
-        if (t.terrain === 'mountain') c.lerp(basalt, 0.55 * smooth(0.95, 0.3, d));
-        if (t.terrain === 'tube') { c.lerp(basalt, 0.6 * smooth(0.95, 0.5, d)); c.lerp(hole, smooth(0.36, 0.28, Math.hypot(x - hexX(h) - 0.75, z - hexZ(h) - 0.75) / S)); }
+        if (t.terrain === 'ice') c.lerp(ice, 0.86 * on('ice'));
+        if (t.terrain === 'ore') c.lerp(ore, 0.85 * on('ore'));
+        if (t.terrain === 'rough') c.lerp(basalt, 0.5 * on('rough'));
+        if (t.terrain === 'mountain') c.lerp(basalt, 0.55 * on('mountain'));
+        if (t.terrain === 'tube') { c.lerp(basalt, 0.6 * on('tube')); if (t.mid) c.lerp(hole, smooth(0.36, 0.28, Math.hypot(x - hexX(t.mid), z - hexZ(t.mid)) / 2)); }
       }
       col.set([c.r, c.g, c.b], p * 3);
     }
@@ -129,23 +147,23 @@ export class Terrain {
       const id = Math.round((a.x + b.x) * 10) + ',' + Math.round((a.z + b.z) * 10);
       if (seen.has(id)) continue;
       seen.add(id);
-      for (let k = 0; k < 5; k++) for (const f of [k / 5, (k + 1) / 5]) {
+      for (let k = 0; k < 3; k++) for (const f of [k / 3, (k + 1) / 3]) {
         const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
         pts.push(x, this.heightAt(x, z) + 0.05, z);
       }
     }
     const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.grid = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x2a0f08, transparent: true, opacity: 0.16, depthWrite: false }));
+    this.grid = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x2a0f08, transparent: true, opacity: 0.1, depthWrite: false }));
     this.group.add(this.grid);
   }
-  setGrid(strong: boolean) { (this.grid.material as THREE.LineBasicMaterial).opacity = strong ? 0.5 : 0.16; }
+  setGrid(strong: boolean) { (this.grid.material as THREE.LineBasicMaterial).opacity = strong ? 0.4 : 0.1; }
 
   private makeScatter() {
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, count: (t: Tile) => number, size: [number, number], seed: number) => {
       const mats: THREE.Matrix4[] = [], keys: string[] = [];
       const o = new THREE.Object3D();
       for (const t of Object.values(this.g.tiles)) {
-        const n = count(t);
+        const c = count(t), n = Math.floor(c + hash2(t.q, t.r, seed + 40));
         for (let i = 0; i < n; i++) {
           const f = (k: number) => hash2(t.q * 53 + i * 7 + k, t.r * 91 + k * 13, seed);
           const a = f(1) * 6.283, d = Math.sqrt(f(2)) * S * 0.86, x = hexX(t) + Math.cos(a) * d, z = hexZ(t) + Math.sin(a) * d;
@@ -161,47 +179,72 @@ export class Terrain {
     };
     const rock = lumpy(1), n = (t: Tile) => hash2(t.q, t.r, 77);
     add(rock, new THREE.MeshStandardMaterial({ color: 0x7a5442, roughness: 1, flatShading: true }),
-      t => t.terrain === 'rough' ? 32 : t.terrain === 'mountain' ? 9 : t.terrain === 'ice' ? 0 : t.terrain === 'crater' ? 8 : Math.floor(2 + n(t) * 5), [0.04, 0.4], 1);
+      t => t.terrain === 'rough' ? 8 : t.terrain === 'mountain' ? 2.2 : t.terrain === 'ice' ? 0 : t.terrain === 'crater' ? 1.2 : n(t) * 2, [0.04, 0.36], 1);
     add(new THREE.OctahedronGeometry(1), new THREE.MeshStandardMaterial({ color: 0xcfe8f5, roughness: 0.15, metalness: 0, emissive: 0x4d8fb0, emissiveIntensity: 0.25, flatShading: true }),
-      t => t.terrain === 'ice' ? 18 : 0, [0.07, 0.34], 2);
+      t => t.terrain === 'ice' ? 4 : 0, [0.07, 0.3], 2);
     add(new THREE.DodecahedronGeometry(1), new THREE.MeshStandardMaterial({ color: 0x8a7f86, roughness: 0.35, metalness: 0.8, flatShading: true }),
-      t => t.terrain === 'ore' ? 20 : 0, [0.08, 0.36], 3);
+      t => t.terrain === 'ore' ? 4.6 : 0, [0.08, 0.32], 3);
     this.clear();
   }
   /** Hide loose rocks on tiles that are built on. */
   clear() {
     const none = new THREE.Matrix4().makeScale(0, 0, 0), m = new THREE.Matrix4(), p = new THREE.Vector3();
     const settle = (a: THREE.Matrix4) => { p.setFromMatrixPosition(a); const y = this.heightAt(p.x, p.z); return m.copy(a).setPosition(p.x, p.y + this.groundAt(p.x, p.z, y) - y, p.z); };
+    const { at, roof } = layout(this.g), rounds = this.floors.filter(f => !f.cells);
+    const under = (a: THREE.Matrix4) => { p.setFromMatrixPosition(a); return rounds.some(f => Math.hypot(p.x - f.x, p.z - f.z) < f.r + 0.2); };
     for (const s of this.scatter) {
-      s.keys.forEach((k, i) => { const [q, r] = k.split(',').map(Number); s.mesh.setMatrixAt(i, buildingAt(this.g, q, r) || domeOver(this.g, q, r) ? none : this.floors.length ? settle(s.mats[i]) : s.mats[i]); });
+      s.keys.forEach((k, i) => { s.mesh.setMatrixAt(i, at.has(k) || roof.has(k) || under(s.mats[i]) ? none : this.floors.length ? settle(s.mats[i]) : s.mats[i]); });
       s.mesh.instanceMatrix.needsUpdate = true;
     }
   }
-  /** Level floors of the air domes. */
+  /** The level places, and those of buildings by tile. */
   floors: Floor[] = [];
-  /** The ground as it is now: level under a dome, sloping back to its old height around it. */
+  private round: Floor[] = [];
+  private flat = new Map<string, number>();
+  /** The ground as it is now: level under a building, sloping back to its old height around it. */
   groundAt(x: number, z: number, y = this.heightAt(x, z)): number {
-    for (const f of this.floors) if (Math.hypot(x - f.x, z - f.z) < f.r) return f.y;
-    for (const f of this.floors) { const d = Math.hypot(x - f.x, z - f.z) - f.r; if (d < BANK) y = f.y + (y - f.y) * smooth(0.15, BANK, d); }
+    for (const f of this.round) if (Math.hypot(x - f.x, z - f.z) < f.r) return f.y;
+    if (this.flat.size) {
+      const h = hexOf(x, z), own = this.flat.get(key(h.q, h.r));
+      if (own !== undefined) return own;
+      let sum = y, all = 1;
+      for (const d of DIRS) {
+        const o = { q: h.q + d.q, r: h.r + d.r }, v = this.flat.get(key(o.q, o.r));
+        if (v === undefined) continue;
+        const w = 1 - smooth(0, EDGE, outside(x - hexX(o), z - hexZ(o))), k = w / (1.0001 - w); sum += k * v; all += k;
+      }
+      y = sum / all;
+    }
+    for (const f of this.round) { const d = Math.hypot(x - f.x, z - f.z) - f.r; if (d < BANK) y = f.y + (y - f.y) * smooth(0.15, BANK, d); }
     return y;
   }
+  /** Where to level the ground for a building on these tiles. */
+  levelOf(cells: Hex[]): number { return cells.reduce((n, h) => n + this.heightAt(hexX(h), hexZ(h)), 0) / cells.length + 0.05; }
   /** Where to level the ground for a dome in the middle of this tile: at its average height. */
+  private floorYs = new Map<string, number>();
   floorAt(h: Hex, r: number): number {
-    const x = hexX(h), z = hexZ(h);
+    const x = hexX(h), z = hexZ(h), id = key(h.q, h.r) + ' ' + r, known = this.floorYs.get(id);
+    if (known !== undefined) return known;
     let y = 0;
     for (let k = 0; k < 5; k++) for (let i = 0; i < 24; i++) y += this.heightAt(x + Math.cos(i * Math.PI / 12) * r * Math.sqrt((k + 0.5) / 5), z + Math.sin(i * Math.PI / 12) * r * Math.sqrt((k + 0.5) / 5));
-    return y / 120 + 0.12;
+    y = y / 120 + 0.12; this.floorYs.set(id, y);
+    return y;
   }
   /** Dig and fill the ground for these domes. */
   setFloors(list: Floor[]) {
     if (JSON.stringify(list) === JSON.stringify(this.floors)) return;
-    const near = [...this.floors, ...list]; this.floors = list;
+    // Only the ground near what changed has to move.
+    const was = new Set(this.floors.map(f => JSON.stringify(f))), is = new Set(list.map(f => JSON.stringify(f)));
+    const near = [...this.floors.filter(f => !is.has(JSON.stringify(f))), ...list.filter(f => !was.has(JSON.stringify(f)))];
+    this.floors = list; this.round = list.filter(f => !f.cells); this.flat.clear();
+    for (const f of list) for (const h of f.cells || []) this.flat.set(key(h.q, h.r), f.y);
+    const domes = list.filter(f => f.dome);
     const fit = (geo: THREE.BufferGeometry, lift: number) => {
       const p = geo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), z = p.getZ(i);
         if (!near.some(f => Math.hypot(x - f.x, z - f.z) < f.r + BANK)) continue;
-        const under = list.some(f => f.dome && Math.hypot(x - f.x, z - f.z) < f.r - 0.4);
+        const under = domes.some(f => Math.hypot(x - f.x, z - f.z) < f.r - 0.4);
         p.setY(i, this.groundAt(x, z) + (under ? -0.2 : lift));
       }
       p.needsUpdate = true;
@@ -217,10 +260,7 @@ export class Terrain {
       if (p.y < this.groundAt(p.x, p.z)) {
         let a = last, b = d;
         for (let i = 0; i < 8; i++) { const m = (a + b) / 2; ray.at(m, p); if (p.y < this.groundAt(p.x, p.z)) b = m; else a = m; }
-        // The plots of a dome are drawn a little closer to its middle than their tiles.
-        const f = this.floors.find(f => f.dome && Math.hypot(p.x - f.x, p.z - f.z) < f.r);
-        let h = f ? hexOf(f.x + (p.x - f.x) / PLOT, f.z + (p.z - f.z) / PLOT) : hexOf(p.x, p.z);
-        if (f && dist(h, f.dome!) > f.dome!.size) h = f.dome!;
+        const h = hexOf(p.x, p.z);
         return this.g.tiles[key(h.q, h.r)] || null;
       }
       last = d;
@@ -229,14 +269,13 @@ export class Terrain {
   }
   /** Hexes laid over the ground, one mesh for many tiles. */
   overlay(tiles: Hex[], from: number, to: number): THREE.BufferGeometry {
-    const pts: number[] = [], idx: number[] = [], rings = 4, seg = 4;
+    const pts: number[] = [], idx: number[] = [], rings = 2, seg = 2, { roof: roofs } = layout(this.g);
     for (const t of tiles) {
-      const roof = this.floors.find(f => f.dome && dist(t, f.dome) <= f.dome.size), start = pts.length / 3, across = 6 * seg;
+      const roof = roofs.has(key(t.q, t.r)), start = pts.length / 3, across = 6 * seg;
       for (let k = 0; k <= rings; k++) for (let i = 0; i < across; i++) {
         const e = Math.floor(i / seg), f = (i % seg) / seg, m = from + (to - from) * k / rings, a = corner(t, e, m), b = corner(t, e + 1, m);
-        let x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
-        if (roof) { x = roof.x + (x - roof.x) * PLOT; z = roof.z + (z - roof.z) * PLOT; }
-        pts.push(x, this.groundAt(x, z) + (roof ? 0.22 : 0.08), z);
+        const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
+        pts.push(x, this.groundAt(x, z) + (roof ? 0.14 : 0.07), z);
         if (k < rings) { const p = start + k * across + i, q = start + k * across + (i + 1) % across; idx.push(p, q, p + across, q, q + across, p + across); }
       }
     }

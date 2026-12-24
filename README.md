@@ -8,7 +8,8 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
 - Real flights: choose when a ship leaves and how long it flies. The fuel, and so the
   cargo it can carry, is worked out from the orbits of Earth and Mars, and no two
   launch windows are alike
-- Air domes in three sizes, with homes, gardens, laboratories and open fields inside
+- Buildings that cover one to ten small tiles, from small and cheap to huge; enlarge them as you grow
+- Air domes in four sizes, with homes, gardens, laboratories and open fields inside
 - Five crops with different strengths, and a varied diet that keeps people happy
 - Mechanical and electrical parts, each with its own workshop
 - A guide through the first months, for new players
@@ -28,7 +29,8 @@ npm run build
 Then open `dist/index.html`. It is one file and needs no server.
 Over SSH, `npm run serve` serves it at http://localhost:8766/.
 
-The game saves itself in the browser every month.
+The game saves itself in the browser every month. While the game is this young, a new version may not
+open colonies saved by an older one.
 
 ## License
 

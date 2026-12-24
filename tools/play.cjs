@@ -52,7 +52,7 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await on('level:easy'); await on('new');
   await state(() => mars.scene.setDay(0.13));
   let at = null;
-  for (let i = 0; i < 6 && !at; i++) { at = await spot('(t, ui) => { const n = (k, d) => Object.values(ui.g.tiles).filter(o => o.terrain === k && Math.max(Math.abs(o.q-t.q),Math.abs(o.r-t.r),Math.abs(o.q+o.r-t.q-t.r)) <= d).length; return ui.sites().includes(t) && n("ice", 2) && n("ore", 2); }'); if (!at) await on('map'); }
+  for (let i = 0; i < 6 && !at; i++) { at = await spot('(t, ui) => { const n = (k, d) => Object.values(ui.g.tiles).filter(o => o.terrain === k && Math.max(Math.abs(o.q-t.q),Math.abs(o.r-t.r),Math.abs(o.q+o.r-t.q-t.r)) <= d).length; return ui.sites().includes(t) && n("ice", 4) > 3 && n("ore", 4) > 3; }'); if (!at) await on('map'); }
   await p.mouse.click(...at); await on('land');
   ok('version shown', (await p.textContent('#version')) === 'v' + require('../package.json').version);
   ok('landed', await state(() => mars.ui.g.phase === 'play' && mars.ui.g.buildings.length === 1));
@@ -64,9 +64,9 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
     if (!await p.$(`[data-do="pick:${type}"]`)) await on('palette');
     await on('pick:' + type);
     // Bring a good tile into view first, as a player would.
-    const good = await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, ui.placing, t.q, t.r)); if (t) scene.flyTo(t, true); return !!t; });
+    const good = await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, ui.placing, t.q, t.r, ui.size)); if (t) scene.flyTo(t, true); return !!t; });
     if (!good) { ok('a place for ' + type, false); continue; }
-    const xy = await spot('(t, ui) => !mars.canPlace(ui.g, ui.placing, t.q, t.r)');
+    const xy = await spot('(t, ui) => !mars.canPlace(ui.g, ui.placing, t.q, t.r, ui.size)');
     if (xy) await p.mouse.click(...xy);
     ok('built ' + type, await state(`mars.ui.g.buildings.some(b => b.type === '${type}')`), xy);
   }
@@ -75,20 +75,23 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await on('crop:salad'); ok('crop chosen from the pictures', tile && await state(() => mars.ui.g.buildings.find(x => x.type === 'green').crop === 'salad') && (await p.textContent('.crops summary')).includes('salad'));
   if (shots) await p.screenshot({ path: shots + '/crops.png' });
   await on('unselect');
-  ok('the home stands in the dome', await state(() => { const b = mars.ui.g.buildings, d = b.find(x => x.type === 'dome'), h = b.find(x => x.type === 'habitat'); return Math.max(Math.abs(d.q - h.q), Math.abs(d.r - h.r)) === 1; }));
+  ok('the home stands in the dome', await state(() => { const b = mars.ui.g.buildings, d = b.find(x => x.type === 'dome'), h = b.find(x => x.type === 'habitat'); const a = d.q - h.q, c = d.r - h.r; return a * a + a * c + c * c <= 4; }));
   ok('guide moves on to research', await step() === 7 && !!await p.$('.point[data-do="open:research"]'));
   await on('open:research'); ok('guide speaks inside the panel', !!await p.$('.hint') && !await p.$('.guide')); if (shots) await p.screenshot({ path: shots + '/research.png' });
   await on('tech:recycling'); await on('close');
   // Sizes of domes: on a copy of the game, which is put back
   await state(() => { const u = mars.ui; window.kept = JSON.stringify(u.g); Object.assign(u.g.stock, { metals: 300, mech: 50, elec: 50 }); u.changed(); u.draw(); });
   if (!await p.$('.palette')) await on('palette');
-  await on('pick:dome'); ok('three sizes to choose from', (await p.$$('.sizes button')).length === 3);
+  await on('pick:dome'); ok('four sizes to choose from', (await p.$$('.sizes button')).length === 4);
   const medium = await state(() => mars.ui.noSize(2));
   if (!medium) {
     await on('size:2'); await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, 'dome', t.q, t.r, 2)); scene.flyTo(t, true); });
     const xy = await spot("(t, ui) => !mars.canPlace(ui.g, 'dome', t.q, t.r, 2)"); if (xy) await p.mouse.click(...xy);
   }
   ok('placed a medium dome', !!medium || await state(() => mars.ui.g.buildings.some(b => b.type === 'dome' && b.level === 2)), medium);
+  if (!await p.$('.palette')) await on('palette');
+  await on('pick:solar'); await on('size:1'); const seen = await state(() => mars.ui.turn); await p.keyboard.press('t');
+  ok('T turns a building', seen === null && await state(() => mars.ui.turn >= 0)); await p.keyboard.press('Escape');
   if (shots) await p.screenshot({ path: shots + '/sizes.png' });
   await state(() => { const u = mars.ui; u.g = JSON.parse(window.kept); u.placing = null; u.scene.setGame(u.g); u.changed(); u.draw(); });
   ok('researching', await state(() => mars.ui.g.research === 'recycling'));

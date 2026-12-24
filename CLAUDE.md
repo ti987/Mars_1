@@ -71,17 +71,32 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   follows it literally on 36 starts (nobody dies, ends by month 8), so run it after any
   balance change. Offered on the title screen until finished or ended once
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
-- Saves: `version` 5 (`grow()` surveys land around the smaller map of older saves, RADIUS 8 -> 12). `migrate()` gives people to version 1 saves, splits `parts` in
-  version 1 and 2 saves, and gives a dome kit to anything older than 4; keep all working.
+- Saves: `version` 6. `migrate()` refuses anything older: the user said (0.8.0) that old colonies need
+  not be kept at this early stage. Raise the version when the state changes shape.
+- Small tiles (0.8.0, the user found it odd that all facilities were the same size): a tile is 1 unit
+  (`S`), RADIUS 24, 1801 tiles, on the same land as before.
+  - `b.level` is the size, 1 small to 4 huge; medium = the numbers in BUILDINGS. `TILES` says how many
+    tiles each size covers, `footprint()` which ones (lists nest, so growing keeps the old tiles),
+    `b.turn` 0 to 5 turns them. hub and pad have one size, which counts as medium.
+  - Ask `buildingAt`, `domeOver`, `tilesOf`, `layout(g)` who stands where. `layout` is cached: call
+    `touch(g)` after changing a building's place, size or number.
+  - `fit(g, type, q, r, size, turn?)` is the one place that decides if something can stand. Without a
+    turn it picks the best one, for mines the best yield.
+  - Growing: `b.next` is where the bigger one will stand; its tiles are taken from the start.
+  - Ice and ore mines need ONE tile with ice or ore (the user's rule); output x the `share` of tiles.
+  - Small ones cost about .55, make .5, need a whole crew, and break half as often. Without that
+    last rule their repairs ate the electrical parts and the bot lost more Harsh games.
+  - The guide asks for medium ones (`STEP_SIZE`), as ten people need them.
+  - Balance then: Calm 12 of 12 won (median 108), Standard 12 of 12 (108), Harsh 31 of 36.
 - Air domes (0.6.0, the user wanted homes and some facilities inside domes, not each
   standing alone, and approved the look from pictures):
-  - A `dome` building sits on the middle tile and covers its six neighbours (`domeOver`,
+  - A `dome` building sits on the middle tile and covers a round patch (`within`, `domeOver`,
     `indoors` in `state.ts`). `indoor: true` types stand only inside; `green` either way (an
-    open field inside, x FIELD); everything else outside. Homes from older saves stay alone.
-  - Sizes (0.7.0): a dome's `level` is its size, 1 to 3 = 6, 18, 36 plots (`DOMES`), so
+    open field inside, x FIELD); everything else outside.
+  - Sizes (0.7.0): a dome's `level` is its size, 1 to 4 = 18, 54, 108, 186 free tiles (`DOMES`), so
     "Enlarge" is an upgrade (`upgradeCost`). `domeSize()` includes growth under way, and the
     ground it will take is kept free. `domeWall(size)` is the wall's radius in tile steps.
-  - `domeGround`: no mountain; craters and lava tubes get filled in. A landing site needs 3
+  - `domeGround`: no mountain; craters and lava tubes get filled in. A landing site needs 10
     places for a small dome within reach.
   - Airlocks and passages are for show: `plan()` in `scene.ts` places them from the buildings
     and hands the terrain its level places. A passage needs a clear strip between two domes.

@@ -15,15 +15,21 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CropId, BuildingId, CargoId, DIFFICULTY, SKILLS, SKILL_ORDER, SkillId, Stock, TechId, Terrain } from './data';
-import { Person, add, makePerson, mixedSkills, namesOf } from './people';
+import { BUILDINGS, BuildingId, CargoId, CropId, DIFFICULTY, DOMES, SIZE, SkillId, Stock, TILES, TechId, Terrain, domeWall, sizesOf } from './data';
+import { Person, add, makePerson, namesOf } from './people';
 import type { Path } from './transfer';
-import { DIRS, Hex, around, dist, key, neighbours } from './hex';
+import { Hex, apart, around, dist, footprint, key, neighbours, within } from './hex';
 import { chance, fbm, pick, rand, randInt } from './rng';
 
-export interface Tile extends Hex { terrain: Terrain; height: number; rich: number }
+export interface Tile extends Hex { terrain: Terrain; height: number; rich: number;
+  /** Craters and lava tubes: the middle of the whole thing. */
+  mid?: Hex }
 export interface Building extends Hex {
-  id: number; type: BuildingId; level: number;
+  id: number; type: BuildingId;
+  /** Its size: 1 small to 4 huge. The tiles it covers follow from that, and from how it is turned. */
+  level: number; turn: number;
+  /** While it grows: where the bigger one will stand. */
+  next?: Hex & { turn: number };
   /** Work still to do; 0 when finished. While upgrading, the old level keeps running. */
   /** Greenhouses: what grows, months until the first harvest, and what grew before a change this month. */
   /** Set up from a kit. */
@@ -51,7 +57,7 @@ export interface Choice { event: string; building?: number; person?: number;
   /** For trouble on the way: the ship, and how far off its speed was (km/s). */
   ship?: number; slip?: number }
 export interface Game extends Record<string, unknown> {
-  version: 5; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
+  version: 6; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
   phase: 'landing' | 'play' | 'won' | 'lost'; endless: boolean;
   turn: number; nextId: number;
   radius: number; tiles: Record<string, Tile>;
@@ -70,60 +76,108 @@ export interface Game extends Record<string, unknown> {
   history: { people: number[]; water: number[]; oxygen: number[]; food: number[] };
 }
 
-export const RADIUS = 12;
+export const RADIUS = 24;
+/** How far from the colony you can build. */
+export const REACH = 4;
 
 /** Smooth ground height 0..1 at any tile, also beyond the map edge. */
-export const baseHeight = (seed: number, q: number, r: number) => fbm((q + r / 2) * 0.16 + 40, r * 0.866 * 0.16 + 40, seed, 3);
+export const baseHeight = (seed: number, q: number, r: number) => fbm((q + r / 2) * 0.08 + 40, r * 0.866 * 0.08 + 40, seed, 3);
 
-/** The land. Tiles there already stay as they are, so an old map can grow outward. */
-function makeTiles(g: { rng: number }, seed: number, tiles: Record<string, Tile> = {}): Record<string, Tile> {
-  const all: Tile[] = [];                       // only the new ones
+function makeTiles(g: { rng: number }, seed: number): Record<string, Tile> {
+  const tiles: Record<string, Tile> = {}, all: Tile[] = [], home = { q: 0, r: 0 };
   for (let q = -RADIUS; q <= RADIUS; q++)
     for (let r = Math.max(-RADIUS, -q - RADIUS); r <= Math.min(RADIUS, -q + RADIUS); r++) {
-      if (tiles[key(q, r)]) continue;
-      const x = q + r / 2, y = r * 0.866;
-      const h = baseHeight(seed, q, r);
-      const rough = fbm(x * 0.4 + 9, y * 0.4 + 9, seed + 7, 2);
+      const x = q + r / 2, y = r * 0.866, h = baseHeight(seed, q, r), rough = fbm(x * 0.2 + 9, y * 0.2 + 9, seed + 7, 2);
       all.push(tiles[key(q, r)] = { q, r, height: h, rich: 1, terrain: h > 0.66 ? 'mountain' : rough > 0.6 ? 'rough' : 'plain' });
     }
-  const fresh = new Set(all), share = all.length / 217;
-  const nearSame = (t: Tile, terrain: Terrain) => Object.values(tiles).some(o => o.terrain === terrain && dist(o, t) < 4);
-  const cluster = (terrain: Terrain, count: number, min: number, max: number) => {
-    for (let n = 0; n < Math.round(count * share); n++) {
-      let at = pick(g, all);
-      for (let tries = 0; tries < 60 && (at.terrain === 'mountain' || nearSame(at, terrain) || dist(at, { q: 0, r: 0 }) > RADIUS - 1); tries++) at = pick(g, all);
-      for (let size = randInt(g, min, max); size > 0; size--) {
-        at.terrain = terrain;
-        at.rich = Math.round((0.8 + rand(g) * 0.5) * 20) / 20;
-        const next = tiles[key(at.q + pick(g, DIRS).q, at.r + pick(g, DIRS).r)];
-        const free = neighbours(at).map(h => tiles[key(h.q, h.r)]).filter(t => t && fresh.has(t) && (t.terrain === 'plain' || t.terrain === 'rough'));
-        if (!free.length) break;
-        at = next && free.includes(next) ? next : pick(g, free);
+  const open = (t?: Tile) => !!t && (t.terrain === 'plain' || t.terrain === 'rough');
+  const at = (h: Hex) => tiles[key(h.q, h.r)];
+  const find = (terrain: Terrain, round: boolean) => {
+    let t = pick(g, all);
+    const fine = () => open(t) && dist(t, home) < RADIUS - 2 && !around(t, 6).some(h => at(h)?.terrain === terrain) && (!round || around(t, 1).every(h => open(at(h))));
+    for (let tries = 0; tries < 200 && !fine(); tries++) t = pick(g, all);
+    return fine() ? t : null;
+  };
+  // A patch grows from one tile, a random tile at its edge at a time.
+  const patch = (terrain: Terrain, count: number, min: number, max: number) => {
+    for (let n = 0; n < count; n++) {
+      const first = find(terrain, false), done: Tile[] = [];
+      if (!first) continue;
+      let t: Tile | undefined = first;
+      for (let size = randInt(g, min, max); size > 0 && t; size--) {
+        t.terrain = terrain; t.rich = Math.round((0.8 + rand(g) * 0.5) * 20) / 20; done.push(t);
+        const edge = done.reduce<Tile[]>((l, d) => l.concat(neighbours(d).map(at).filter(open)), []);
+        t = edge.length ? pick(g, edge) : undefined;
       }
+      if (terrain === 'tube') for (const d of done) d.mid = { q: first.q, r: first.r };
     }
   };
-  cluster('ice', 7, 2, 4); cluster('ore', 6, 2, 3); cluster('tube', 4, 2, 3); cluster('crater', 5, 1, 1);
+  patch('ice', 15, 7, 15); patch('ore', 13, 7, 12); patch('tube', 8, 7, 11);
+  for (let n = 0; n < 10; n++) { const c = find('crater', true); if (c) for (const h of around(c, 1)) { const t = at(h); t.terrain = 'crater'; t.mid = { q: c.q, r: c.r }; } }
   return tiles;
 }
 
-/** Is the ground good for a dome of this size? All its tiles must be there, without cliffs. Craters and caves get filled in. */
-export const domeGround = (g: Game, t: Hex, size = 1) => around(t, size).every(h => { const o = g.tiles[key(h.q, h.r)]; return !!o && o.terrain !== 'mountain'; });
-/** Straight-line distance between tiles, in steps. */
-export const apart = (a: Hex, b: Hex) => Math.sqrt((a.q - b.q) ** 2 + (a.q - b.q) * (a.r - b.r) + (a.r - b.r) ** 2);
+/** What a building of this kind and size would cover. */
+export const cover = (type: BuildingId, at: Hex, size: number, turn = 0) => (type === 'dome' ? within(at, DOMES[size]!.reach) : footprint(at, TILES[type][size], turn));
+export const tilesOf = (b: Building) => cover(b.type, b, b.level, b.turn);
+/** Tiles just outside a dome that its wall runs over. */
+export const wallTiles = (at: Hex, size: number) => within(at, domeWall(size) + 0.42).filter(h => apart(h, at) > DOMES[size]!.reach + 1e-9);
+
+/** Who stands where. */
+interface Layout { count: number; at: Map<string, Building>; roof: Map<string, Building>; wall: Set<string>; reach: Set<string> }
+const layouts = new WeakMap<Game, Layout>();
+/** Call this after moving, adding, growing or removing a building. */
+export const touch = (g: Game) => { layouts.delete(g); };
+export function layout(g: Game): Layout {
+  const old = layouts.get(g);
+  if (old && old.count === g.buildings.length) return old;
+  const l: Layout = { count: g.buildings.length, at: new Map(), roof: new Map(), wall: new Set(), reach: new Set() };
+  for (const b of g.buildings) {
+    if (b.type === 'dome') {
+      l.at.set(key(b.q, b.r), b);
+      for (const h of tilesOf(b)) l.roof.set(key(h.q, h.r), b);
+      // The ground a growing dome will take is taken already.
+      if (b.upgrading) for (const h of cover('dome', b, b.level + 1)) if (!l.roof.has(key(h.q, h.r))) l.wall.add(key(h.q, h.r));
+      for (const h of wallTiles(b, domeSize(b))) l.wall.add(key(h.q, h.r));
+    } else for (const h of tilesOf(b).concat(b.next ? cover(b.type, b.next, b.level + 1, b.next.turn) : [])) l.at.set(key(h.q, h.r), b);
+  }
+  let edge: Hex[] = [];
+  const add = (k: string, h: Hex) => { if (g.tiles[k] && !l.reach.has(k)) { l.reach.add(k); edge.push(h); } };
+  for (const m of [l.at, l.roof]) for (const k of m.keys()) { const [q, r] = k.split(',').map(Number); add(k, { q, r }); }
+  for (let i = 0; i < REACH; i++) { const now = edge; edge = []; for (const h of now) for (const n of neighbours(h)) add(key(n.q, n.r), n); }
+  layouts.set(g, l);
+  return l;
+}
+export const buildingAt = (g: Game, q: number, r: number) => layout(g).at.get(key(q, r));
 /** How far a dome will reach, once it has finished growing. */
 export const domeSize = (b: Building) => b.level + (b.upgrading ? 1 : 0);
 /** The air dome over a tile, finished or not. */
-export const domeOver = (g: Game, q: number, r: number) => g.buildings.find(b => b.type === 'dome' && dist(b, { q, r }) <= b.level);
+export const domeOver = (g: Game, q: number, r: number) => layout(g).roof.get(key(q, r));
 /** Under a dome's roof, finished or not. */
 export const indoors = (g: Game, b: Building) => b.type !== 'dome' && !!domeOver(g, b.q, b.r);
+/** Is the ground good for a dome of this size, wall and all? Only cliffs are not: craters and caves get filled in. */
+export const domeGround = (g: Game, t: Hex, size = 1) => within(t, domeWall(size) + 0.42).every(h => { const o = g.tiles[key(h.q, h.r)]; return !!o && o.terrain !== 'mountain'; });
+/** How much of the ground under these tiles is of a kind, 0 to 1 and a little above where it is rich. */
+export const share = (g: Game, tiles: Hex[], kind: Terrain) => tiles.reduce((n, h) => { const t = g.tiles[key(h.q, h.r)]; return n + (t?.terrain === kind ? t.rich : 0); }, 0) / tiles.length;
+
+const scores = new WeakMap<Game['tiles'], Map<string, number>>();
 /** How good a landing site is; higher is better, below 0 is not allowed. */
 export function siteScore(g: Game, t: Tile): number {
-  if (t.terrain !== 'plain') return -1;
-  const near = (terrain: Terrain, d: number) => Object.values(g.tiles).filter(o => o.terrain === terrain && dist(o, t) <= d).length;
-  const room = neighbours(t).filter(h => { const o = g.tiles[key(h.q, h.r)]; return o && (o.terrain === 'plain' || o.terrain === 'rough'); }).length;
-  if (room < 3) return -1;
-  if (Object.values(g.tiles).filter(o => dist(o, t) >= 2 && dist(o, t) <= 3 && domeGround(g, o)).length < 3) return -1;
-  return Math.min(3, near('ice', 2)) * 2 + Math.min(3, near('ore', 2)) * 1.5 + Math.min(3, near('tube', 3)) + room * 0.3;
+  let known = scores.get(g.tiles);
+  if (!known) scores.set(g.tiles, known = new Map());
+  const k = key(t.q, t.r);
+  if (!known.has(k)) known.set(k, rate(g, t));
+  return known.get(k)!;
+}
+function rate(g: Game, t: Tile): number {
+  const near = (n: number) => around(t, n).map(h => g.tiles[key(h.q, h.r)]).filter(Boolean);
+  if (t.terrain !== 'plain' || !cover('hub', t, 2).every(h => { const o = g.tiles[key(h.q, h.r)]; return o && (o.terrain === 'plain' || o.terrain === 'rough'); })) return -1;
+  const four = near(4), count = (list: Tile[], kind: Terrain) => list.filter(o => o.terrain === kind).length / 4;
+  const room = four.filter(o => o.terrain === 'plain' || o.terrain === 'rough').length;
+  if (room < 25) return -1;
+  // Room for a small dome in reach, in more than one place.
+  if (near(7).filter(o => dist(o, t) >= 5 && domeGround(g, o)).length < 10) return -1;
+  return Math.min(3, count(four, 'ice')) * 2 + Math.min(3, count(four, 'ore')) * 1.5 + Math.min(3, count(near(6), 'tube')) + room * 0.03;
 }
 
 export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'normal'): Game {
@@ -132,7 +186,7 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
     const h = { rng: seed };
     const tiles = makeTiles(h, seed);
     const g: Game = {
-      version: 5, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
+      version: 6, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
       radius: RADIUS, tiles, buildings: [], ships: [],
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
@@ -149,7 +203,7 @@ export function land(g: Game, q: number, r: number): boolean {
   const t = g.tiles[key(q, r)];
   if (g.phase !== 'landing' || !t || siteScore(g, t) < 0) return false;
   g.phase = 'play';
-  g.buildings.push({ id: g.nextId++, type: 'hub', q, r, level: 1, todo: 0, total: 0, upgrading: false, on: true, broken: false });
+  g.buildings.push({ id: g.nextId++, type: 'hub', q, r, level: 2, turn: 0, todo: 0, total: 0, upgrading: false, on: true, broken: false });
   add(g, (['geologist', 'botanist', 'engineer', 'scientist'] as SkillId[]).map(s => makePerson(g, s, 2)));
   const aboard = (['builder', 'doctor', 'geologist', 'botanist', 'engineer', 'scientist'] as SkillId[]).map(s => makePerson(g, s));
   g.ships.push({ id: g.nextId++, name: 'Ares 2', left: -5, months: 11, due: 6, paid: 0, aboard, cargo: { crew: 6, mech: 8, elec: 7, metals: 40, food: 30 } });
@@ -162,45 +216,14 @@ export function say(g: Game, text: string, tone: LogEntry['tone'] = 'info') {
   if (g.log.length > 200) g.log.shift();
 }
 export const has = (g: Game, t: TechId) => g.techs.includes(t);
-export const buildingAt = (g: Game, q: number, r: number) => g.buildings.find(b => b.q === q && b.r === r);
 export const running = (b: Building) => b.todo === 0 || b.upgrading;
 export const roll = (g: Game, p: number) => chance(g, p);
 
-/** Bring a saved game from an older version up to date, or return null if it is not one. */
+/** A saved game, if this version can still read it. Older ones cannot be opened: their land had bigger tiles. */
 export function migrate(data: unknown): Game | null {
   const g = data as Game;
-  if (!g || typeof g !== 'object' || !g.tiles || !g.buildings) return null;
-  const from = (data as { version: number }).version;
-  if (from === 5) return g;
-  if (from === 4) return grow(g);
-  if (from === 1) nameAll(g); else if (from !== 2 && from !== 3) return null;
-  // Before version 3 there was only one kind of part.
-  const halve = (o: Record<string, number>) => { if (o.parts !== undefined) { o.mech = Math.ceil(o.parts / 2); o.elec = o.parts - o.mech; delete o.parts; } };
-  halve(g.stock); for (const s of g.ships) halve(s.cargo as Record<string, number>);
-  // Before version 4 every home stood alone. Those stay as they are; a kit lets the colony start its first dome.
-  g.kits = 1;
-  // The guide got a step for it. Early on, start over: whatever is done is passed at once.
-  if (g.guide !== undefined) g.guide = g.guide < 10 ? 0 : g.guide + 1;
-  return grow(g);
+  return g && typeof g === 'object' && g.tiles && g.buildings && g.version === 6 ? g : null;
 }
-/** Before version 5 the map was smaller. Survey the land around it; what was there stays. */
-function grow(g: Game) {
-  makeTiles({ rng: g.seed ^ 0x5bd1e995 }, g.seed, g.tiles);
-  g.radius = RADIUS; g.version = 5;
-  return g;
-}
-function nameAll(g: Game) {
-  // Version 1 only counted people. Give them names, and skills that suit their jobs.
-  const n = g.people, kids = Math.min(g.births, n);
-  g.crew = []; g.lost = [];
-  const jobs: SkillId[] = [];
-  for (const b of g.buildings) for (const s of SKILL_ORDER) if (SKILLS[s].at.includes(b.type)) for (let i = 0; i < b.level; i++) jobs.push(s);
-  const spare = Object.entries(mixedSkills(n)).reduce<SkillId[]>((l, [s, k]) => l.concat(Array(k).fill(s)), []);
-  const all = jobs.concat(spare).slice(0, n - kids).map(s => makePerson(g, s, g.turn > 24 ? 2 : 1));
-  for (let i = 0; i < kids; i++) all.push({ ...makePerson(g, null), born: true, home: 'Mars' });
-  const now = g.turn; add(g, all); g.crew.forEach(p => { p.since = Math.max(0, now - 12); });
-  for (const s of g.ships) {
-    s.months = s.due - s.left; s.paid = 0; s.aboard = [];
-    for (const [k, c] of Object.entries(mixedSkills(s.cargo.crew || 0))) for (let i = 0; i < c!; i++) s.aboard.push(makePerson(g, k as SkillId));
-  }
-}
+/** What to call a building, with its size where there is a choice. */
+export const nameOf = (b: Building) => sizedName(b.type, b.level);
+export const sizedName = (t: BuildingId, size: number) => { const n = BUILDINGS[t].name; return sizesOf(t).length > 1 ? SIZE[size] + ' ' + n[0].toLowerCase() + n.slice(1) : n; };

@@ -16,9 +16,10 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // A plain rule-following player, used to test that the game can be won.
-import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SKILL_ORDER, TECH_ORDER } from './data';
-import { domeOver, Building, Game, land, siteScore } from './state';
-import { plots, setCrop, build, canBuildType, canPlace, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
+import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TECH_ORDER, sizesOf } from './data';
+import { key } from './hex';
+import { domeOver, Building, Game, land, share, siteScore } from './state';
+import { anyPlace, fit, places, plots, setCrop, build, canBuildType, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
 import { economy, needs } from './economy';
 import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -33,7 +34,7 @@ export function botTurn(g: Game) {
   if (g.choice) choose(g, current(g)!.options.findIndex(o => o.can));
   if (!g.research) { const t = TECH_ORDER.find(x => !canResearch(g, x)); if (t) setResearch(g, t); }
   const full = (type: BuildingId) => g.buildings.filter(b => b.type === type);
-  const units = (type: BuildingId) => full(type).reduce((n, b) => n + b.level + (b.upgrading ? 1 : 0), 0);
+  const units = (type: BuildingId) => full(type).reduce((n, b) => n + SIZE_OUT[b.level + (b.upgrading ? 1 : 0)], 0);
   const coming = g.ships.filter(s => s.due - g.turn <= 8).reduce((n, s) => n + (s.cargo.crew || 0), 0);
   const people = g.people + coming, per = people / Math.max(1, g.people), need = needs(g);
   const e = economy(g), grown = (c: CropId) => full('green').filter(b => b.crop === c || !b.crop && c === 'potato').length;
@@ -43,16 +44,24 @@ export function botTurn(g: Game) {
   const dark = g.stock.metals < 12 && full('mine').some(b => e.run[b.id].why === 'No power');
   for (const b of g.buildings) if (['lab', 'med', 'park', 'fab', 'shop'].includes(b.type)) { if (dark) b.on = false; else if (g.stock.metals > 30) b.on = true; }
   const add = (type: BuildingId): boolean => {
-    let size = 1;
-    const room = (n: number) => Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r, n));
-    let spots = room(1);
-    // Bigger domes as the colony grows, where there is room for one.
-    if (type === 'dome') for (let n = g.people < 20 ? 1 : g.people < 45 ? 2 : 3; n > 1; n--) { const s = room(n); if (s.length) { spots = s; size = n; break; } }
-    const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough' || BUILDINGS[type].indoor || type === 'dome');
-    flat.sort((a, b) => (type === 'green' ? Number(!!domeOver(g, a.q, a.r)) - Number(!!domeOver(g, b.q, b.r)) : 0) || b.rich - a.rich || (a.terrain === 'rough' ? 1 : 0) - (b.terrain === 'rough' ? 1 : 0));
-    const ups = full(type).filter((b: Building) => !canUpgrade(g, b));
-    if (ups.length && type !== 'dome' && (!flat.length || full(type).length >= 3)) return upgrade(g, ups[0]);
-    if (flat.length && !canBuildType(g, type, size)) return !!build(g, type, flat[0].q, flat[0].r, size);
+    // Bigger ones as the colony grows, or the biggest there is room and money for.
+    const most = type === 'dome' ? (g.people < 20 ? 1 : g.people < 45 ? 2 : 3) : g.people < 45 ? 2 : g.people < 70 ? 3 : 4;
+    const sizes = sizesOf(type).filter(n => n <= most).reverse();
+    if (type !== 'dome' && full(type).length >= 3) { const b = full(type).find((b: Building) => b.level < most && !canUpgrade(g, b)); if (b) return upgrade(g, b); }
+    for (const size of sizes) {
+      if (size === 1 && type !== 'dome' && units(type) >= 1 && canBuildType(g, type, 2)) break;       // save up for a real one
+      if (canBuildType(g, type, size)) { if (size === 2 && g.people > 12) break; continue; }
+      const kind = BUILDINGS[type].terrain, spots = places(g, type, size).map(t => {
+        const f = fit(g, type, t.q, t.r, size), ground = f.tiles.map(h => g.tiles[key(h.q, h.r)].terrain);
+        const waste = ground.filter(x => x !== 'plain' && x !== 'rough' && x !== kind).length;      // keep ice and ore free
+        return { t, score: (kind ? share(g, f.tiles, kind) * 10 : 0) - (type === 'dome' ? 0 : waste * 2) - ground.filter(x => x === 'rough').length * 0.1 - (type === 'green' && domeOver(g, t.q, t.r) ? 5 : 0) };
+      }).filter(x => !kind || kind === 'tube' || x.score >= 5);
+      if (!spots.length) continue;
+      const best = spots.reduce((a, b) => (b.score > a.score ? b : a)).t;
+      return !!build(g, type, best.q, best.r, size);
+    }
+    const b = full(type).find((b: Building) => !canUpgrade(g, b));
+    if (b && type !== 'dome') return upgrade(g, b);
     return false;
   };
   const busy = g.buildings.filter(b => b.todo > 0);
@@ -65,8 +74,8 @@ export function botTurn(g: Game) {
   const list: [boolean, BuildingId][] = [
     [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && Math.min(g.stock.mech, g.stock.elec) > 10 ? 'reactor' : units('solar') > 3 * units('wind') + 3 ? 'wind' : 'solar'],
     [units('ice') < wantWater, 'ice'], [units('electro') < wantAir, 'electro'], [units('mine') < 1, 'mine'], [greens < wantFood, 'green'],
-    [!pending('dome') && plots(g) < 1 + Math.min(2, Math.floor(g.people / 20)), 'dome'],
-    [e.housing < people && !pending('habitat') && !pending('tube'), g.techs.includes('tubes') && Object.values(g.tiles).some(t => !canPlace(g, 'tube', t.q, t.r)) ? 'tube' : 'habitat'],
+    [!pending('dome') && plots(g) < 3 + 3 * Math.min(2, Math.floor(g.people / 20)), 'dome'],
+    [e.housing < people && !pending('habitat') && !pending('tube'), g.techs.includes('tubes') && anyPlace(g, 'tube', 2) ? 'tube' : 'habitat'],
     [units('lab') < 1 + Math.floor(g.people / 14), 'lab'],
     [units('mine') < 1 + Math.floor(g.people / 9), 'mine'],
     [units('shop') < Math.ceil(g.people / 35), 'shop'], [units('fab') < Math.ceil(g.people / 35), 'fab'],
@@ -77,7 +86,7 @@ export function botTurn(g: Game) {
     [e.housing < people + 14 && monthsToWindow(g.turn) < 12, 'habitat'],
   ];
   for (const [want, type] of list) if (want && !add(type)) {
-    const c = canBuildType(g, type, 1) || (type === 'dome' && g.people >= 20 && plots(g) < 1 ? 'Needs' : '');
+    const c = canBuildType(g, type, Math.min(2, Math.max(...sizesOf(type)))) || (type === 'dome' && g.people >= 20 && plots(g) < 3 ? 'Needs' : '');
     if (c.startsWith('Needs')) break;             // save up for it
   }
   if (windowOpen(g.turn)) for (let n = 0; n < 6; n++) {

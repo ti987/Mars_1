@@ -17,11 +17,10 @@
 
 // One month of the colony, worked out without changing anything. The screen
 // uses it as the forecast and endTurn() applies it, so the two always agree.
-import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEAK, LEVEL_CREW, LEVEL_OUT, LEVEL_POWER, RANK_BUILD, RANK_WORK, SKILLS, STOCKS, Stock } from './data';
-import { Building, Game, has, indoors, running } from './state';
+import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEAK, RANK_BUILD, RANK_WORK, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
+import { Building, Game, has, indoors, running, share, tilesOf } from './state';
 import { Person, canWork } from './people';
 import { sunlight } from './orbits';
-import { key } from './hex';
 
 /** `boost`: how much the crew's spirits and skills change the output. */
 export interface RunState { rate: number; why: string; boost: number }
@@ -43,18 +42,17 @@ export function needs(g: Game) {
   return { water: g.people * (has(g, 'recycling') ? 0.7 : 1), oxygen: g.people * (has(g, 'closedair') ? 0.7 : 1), food: g.people };
 }
 export const cropOf = (b: Building): CropId => b.crop || 'potato';
-/** What a building uses and makes at level 1; for a greenhouse that depends on the crop. */
+/** What a building uses and makes at medium size; for a greenhouse that depends on the crop. */
 export const recipe = (b: Building): { power?: number; uses?: Amounts; makes?: Amounts; health?: number; morale?: number } => (b.type === 'green' ? CROPS[cropOf(b)] : BUILDINGS[b.type]);
 /** The strongest winds come with the dust. */
 export const windFactor = (g: Game) => (g.storm ? 1.6 + g.storm.strength : 1);
 export function crewOf(b: Building): number {
-  return Math.ceil((BUILDINGS[b.type].workers || 0) * LEVEL_CREW[b.level]);
+  return Math.ceil((BUILDINGS[b.type].workers || 0) * SIZE_CREW[b.level]);
 }
-/** Output multiplier from level, ground and technology. */
+/** Output multiplier from size, ground and technology. */
 export function outputFactor(g: Game, b: Building): number {
-  let f = LEVEL_OUT[b.level];
-  const t = g.tiles[key(b.q, b.r)];
-  if (b.type === 'ice' || b.type === 'mine') f *= t.rich * (has(g, 'drilling') ? 1.4 : 1);
+  let f = SIZE_OUT[b.level];
+  if (b.type === 'ice' || b.type === 'mine') f *= share(g, tilesOf(b), BUILDINGS[b.type].terrain!) * (has(g, 'drilling') ? 1.4 : 1);
   if (b.type === 'green' && indoors(g, b)) f *= FIELD;
   return f;
 }
@@ -65,8 +63,8 @@ export function solarFactor(g: Game): number {
 }
 export function powerOf(g: Game, b: Building): number {
   const p = recipe(b).power || 0;
-  if (p <= 0) return p * LEVEL_POWER[b.level];
-  return p * LEVEL_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : BUILDINGS[b.type].wind ? windFactor(g) : 1);
+  if (p <= 0) return p * SIZE_POWER[b.level];
+  return p * SIZE_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : BUILDINGS[b.type].wind ? windFactor(g) : 1);
 }
 
 export const fits = (p: Person, b: Building) => !!p.skill && SKILLS[p.skill].at.includes(b.type);
@@ -88,7 +86,7 @@ export function economy(g: Game): Economy {
   let made = 0, chargeMax = 0, housing = 0, storage = 0, care = 0, morale = 0, science = 1;
   for (const b of g.buildings) {
     if (!running(b)) { run[b.id] = { rate: 0, why: 'Under construction', boost: 1 }; continue; }
-    const d = BUILDINGS[b.type], f = LEVEL_OUT[b.level];
+    const d = BUILDINGS[b.type], f = SIZE_OUT[b.level];
     if (d.housing) housing += Math.round(d.housing * f);
     if (d.storage) storage += d.storage * f;
     if (b.broken) { run[b.id] = { rate: 0, why: 'Broken down', boost: 1 }; continue; }

@@ -17,25 +17,25 @@
 
 // Rule checks: npm test
 import { advice } from '../src/sim/advice';
-import { newGame, land, siteScore, Game, Ship } from '../src/sim/state';
-import { plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
+import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship } from '../src/sim/state';
+import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
 import { dietMorale, endTurn } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
-import { BuildingId, CropId, STOCKS, TECHS, TechId } from '../src/sim/data';
+import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, STOCKS, TECHS, TechId } from '../src/sim/data';
 import { EVENTS, choose, current } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
 import { position, MARS, daysAt } from '../src/sim/orbits';
 import { TROUBLES, corrections, shipAt } from '../src/sim/trouble';
-import { cannotYet, follow, readStep, stepOf } from '../src/sim/guide';
-import { dist } from '../src/sim/hex';
+import { STEP_SIZE, cannotYet, follow, readStep, stepOf } from '../src/sim/guide';
+import { apart, dist, footprint, key, neighbours } from '../src/sim/hex';
 import { fits } from '../src/sim/economy';
 import { migrate } from '../src/sim/state';
 declare const process: { exitCode: number };
 let bad = 0, n = 0;
 const ok = (name: string, pass: boolean, got?: unknown) => { n++; if (!pass) { bad++; console.log('FAIL', name, got ?? ''); } };
-const spot = (g: Game, t: Parameters<typeof canPlace>[1]) => Object.values(g.tiles).find(x => !canPlace(g, t, x.q, x.r));
+const spot = (g: Game, t: BuildingId, size?: number) => { const kind = BUILDINGS[t].terrain, all = places(g, t, size), rich = (x: { q: number; r: number }) => share(g, fit(g, t, x.q, x.r, size).tiles, kind!); return kind ? all.sort((a, b) => rich(b) - rich(a))[0] : all[0]; };
 const started = (seed = 4242) => { const g = newGame(seed); botLand(g); return g; };
 
 // Orbits: windows about 26 months apart, sunlight swinging about 0.83 to 1.21
@@ -51,18 +51,18 @@ const steep = Object.values(g.tiles).find(t => siteScore(g, t) < 0)!;
 ok('no landing on bad ground', !land(g, steep.q, steep.r) && g.phase === 'landing');
 g = started();
 const m0 = g.stock.metals, t = spot(g, 'solar')!, b = build(g, 'solar', t.q, t.r)!;
-ok('building costs metals', g.stock.metals === m0 - 10);
+ok('a small one costs about half', g.stock.metals === m0 - 6 && b.level === 1);
 ok('one building per tile', !build(g, 'solar', t.q, t.r));
 ok('cancel refunds all', demolish(g, b) && g.stock.metals === m0);
 ok('locked until researched', !build(g, 'reactor', t.q, t.r));
-ok('ice mine needs ice', Object.values(g.tiles).every(x => canPlace(g, 'ice', x.q, x.r) !== '' || x.terrain === 'ice'));
+ok('ice mine needs ice', Object.values(g.tiles).every(x => { const f = fit(g, 'ice', x.q, x.r, 2); return f.why !== '' || f.tiles.some(h => g.tiles[key(h.q, h.r)].terrain === 'ice'); }));
 const s = build(g, 'solar', t.q, t.r)!;
 for (let i = 0; i < 3 && s.todo; i++) endTurn(g);
 ok('construction finishes', s.todo === 0);
 g.stock.metals = g.stock.mech = g.stock.elec = 90;
-ok('upgrade to 2, not 3', upgrade(g, s) && s.upgrading);
+ok('grow to medium', upgrade(g, s) && s.upgrading);
 for (let i = 0; i < 4 && s.todo; i++) endTurn(g);
-ok('level 2', s.level === 2 && canUpgrade(g, s).includes('Modular'));
+ok('medium', s.level === 2 && !s.upgrading);
 
 // Forecast equals result, and no store leaves its limits, over whole games with random play
 for (let seed = 1; seed <= 12; seed++) {
@@ -117,12 +117,7 @@ const green = v.buildings.find(x => x.type === 'green' && jobs[x.id])!, geo = v.
 geo.away = 0; const was = economy(v).run[green.id].boost;
 sendTo(v, geo.id, green.id);
 ok('sent by hand', economy(v).jobs[green.id].includes(geo) && !fits(geo, green) && economy(v).run[green.id].boost < was + 1e-9);
-// A save from version 1 had only numbers
-const old = JSON.parse(JSON.stringify(v)); old.version = 1; old.births = 2; delete old.crew; delete old.lost; for (const s of old.ships) { delete s.aboard; delete s.months; s.route = 'slow'; }
-const up = migrate(old)!;
-ok('old saves get people', up.crew.length === v.people && up.people === v.people && up.crew.filter(p => p.born).length === 2 && up.ships.every(s => s.aboard.length === (s.cargo.crew || 0)));
-for (let i = 0; i < 20; i++) { botTurn(up); endTurn(up); }
-ok('and play on', up.turn === v.turn + 20 || up.phase !== 'play', up.turn);
+ok('saves from before the small tiles are not opened', [1, 2, 3, 4, 5].every(version => migrate({ ...v, version }) === null) && migrate(JSON.parse(JSON.stringify(v))) !== null);
 ok('techs reachable', (Object.keys(TECHS) as TechId[]).every(x => (TECHS[x].needs || []).every(y => y in TECHS)));
 // Trouble on the way
 const y = started(11); y.funds = 900; y.turn = opens[0];
@@ -154,13 +149,13 @@ for (const id of Object.keys(TROUBLES)) for (const spare of [0, 9]) for (const c
 // The guide: someone who does just what it says, on ordinary sites with ice and ore near
 let calm = 0; const trips: string[] = [];
 for (const d of ['easy', 'normal', 'hard'] as const) for (let i = 0; i < 12; i++) {
-  const z = newGame(9000 + i * 7, d), near = (t: { q: number; r: number }, k: string) => Object.values(z.tiles).some(o => o.terrain === k && dist(o, t) <= 2);
+  const z = newGame(9000 + i * 7, d), near = (t: { q: number; r: number }, k: string) => Object.values(z.tiles).some(o => o.terrain === k && dist(o, t) <= 4);
   const spot = Object.values(z.tiles).filter(t => siteScore(z, t) >= 0 && near(t, 'ice') && near(t, 'ore')).sort((a, b) => siteScore(z, a) - siteScore(z, b))[0];
   land(z, spot.q, spot.r); z.guide = 0;
   for (let n = 0; n < 100 && stepOf(z) && z.phase === 'play'; n++) {
     const s = stepOf(z)!, said = s.text(z) + (s.inside?.(z) || '');
     if (!said || /undefined|NaN/.test(said)) trips.push(s.id + ': ' + said);
-    if (s.build && !cannotYet(z, s)) { const free = Object.values(z.tiles).filter(t => !canPlace(z, s.build!, t.q, t.r)); build(z, s.build, free[n % free.length].q, free[n % free.length].r); follow(z); }
+    if (s.build && !cannotYet(z, s)) { const size = STEP_SIZE[s.build], kind = BUILDINGS[s.build].terrain, free = places(z, s.build, size).filter(t => !kind || share(z, fit(z, s.build!, t.q, t.r, size).tiles, kind) > 0).sort((a, b) => (kind ? share(z, fit(z, s.build!, b.q, b.r, size).tiles, kind) - share(z, fit(z, s.build!, a.q, a.r, size).tiles, kind) : 0)); const t = free[n % (kind ? Math.min(3, free.length) : free.length)]; if (!t || !build(z, s.build, t.q, t.r, size)) { trips.push(`${d} ${i}: no place for ${s.build}`); break; } follow(z); }
     else if (s.id === 'research') { setResearch(z, 'recycling'); follow(z); }
     else if (!s.done) readStep(z);
     else { endTurn(z); if (z.choice) choose(z, current(z)!.options.findIndex(o => o.can)); follow(z); }
@@ -191,53 +186,66 @@ ok('electrical faults need electrical parts', !repair(c, sun)); c.stock.elec = 1
 ok('no electrical parts, no solar array', canBuildType(c, 'solar').includes('electrical'));
 c.stock.elec = 20; const mast = spot(c, 'wind')!, w1 = build(c, 'wind', mast.q, mast.r)!; w1.todo = 0; c.storm = null; const still = powerOf(c, w1); c.storm = { left: 2, strength: 0.8 };
 ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun) < 5);
-// A save from version 2 had one kind of part
-const v2 = JSON.parse(JSON.stringify(started(5))); v2.version = 2; v2.stock.parts = 31; delete v2.stock.mech; delete v2.stock.elec; v2.ships[0].cargo = { crew: 6, parts: 15 };
-const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 5 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
 }
 // Air domes
 {
 const d = started(3); d.guide = undefined; Object.assign(d.stock, { metals: 200, mech: 90, elec: 90, water: 80, oxygen: 80, food: 80 });
-const put = (type: BuildingId) => { const at = spot(d, type)!; return build(d, type, at.q, at.r)!; };
+const put = (type: BuildingId, size?: number) => { const at = spot(d, type, size)!; return build(d, type, at.q, at.r, size)!; };
 ok('homes need a dome', !spot(d, 'habitat') && !spot(d, 'lab') && !spot(d, 'park'));
 const kits = d.kits, metals = d.stock.metals, dome = put('dome');
-ok('the first dome is free', kits === 1 && d.kits === 0 && d.stock.metals === metals && plots(d) === 6);
-ok('taking back the kit', demolish(d, dome) && d.kits === 1); const top = put('dome');
+ok('the first dome is free', kits === 1 && d.kits === 0 && d.stock.metals === metals && plots(d) === 18, plots(d));
+ok('taking back the kit', demolish(d, dome) && d.kits === 1); const shed = put('solar', 2); ok('a dome does not cover what stands outside', places(d, 'dome').length > 0 && places(d, 'dome').every(t => [d.buildings[0], shed].every(x => tilesOf(x).every(h => apart(h, t) > 3)))); demolish(d, shed); const top = put('dome');
 const all = Object.values(d.tiles);
-ok('outdoor buildings stay outside', all.filter(t => !canPlace(d, 'solar', t.q, t.r)).every(t => dist(t, top) > 1));
-ok('homes go only inside', all.filter(t => !canPlace(d, 'habitat', t.q, t.r)).length === 6 && all.filter(t => !canPlace(d, 'habitat', t.q, t.r)).every(t => dist(t, top) === 1));
-ok('domes keep their distance', all.every(t => canPlace(d, 'dome', t.q, t.r) !== '' || dist(t, top) >= 3));
-const home = put('habitat'), left = home.todo; ok('a dome in use cannot go', !demolish(d, top));
+ok('outdoor buildings stay outside, clear of the wall', places(d, 'solar', 2).every(t => fit(d, 'solar', t.q, t.r, 2).tiles.every(h => apart(h, top) > 3)));
+ok('homes go only inside', places(d, 'habitat').length > 8 && places(d, 'habitat').every(t => fit(d, 'habitat', t.q, t.r).tiles.every(h => domeOver(d, h.q, h.r) === top)));
+ok('domes keep their distance', places(d, 'dome').every(t => apart(t, top) > 5.9));
+const home = put('habitat', 2), left = home.todo; ok('a dome in use cannot go', !demolish(d, top));
 endTurn(d); d.choice = null; ok('the dome goes up before what is in it', home.todo === left || top.todo === 0);
 for (let i = 0; i < 8; i++) { endTurn(d); d.choice = null; } ok('then the home is built', !home.todo && economy(d).housing === 14);
 top.broken = false; Object.assign(d.stock, { water: 80, oxygen: 60, food: 80 }); const fine = economy(d).delta.oxygen; top.broken = true; const bad = economy(d);
 ok('a broken dome leaks', Math.abs(fine - bad.delta.oxygen - 6) < 1e-6 && bad.short.oxygen === 0 && advice(d, bad).some(a => a.text.includes('escaping'))); top.broken = false;
-const inside = all.find(t => dist(t, top) === 1 && !canPlace(d, 'green', t.q, t.r))!, field = build(d, 'green', inside.q, inside.r)!; field.todo = 0;
+const inside = all.find(t => domeOver(d, t.q, t.r) && !canPlace(d, 'green', t.q, t.r, 2))!, field = build(d, 'green', inside.q, inside.r, 2)!; field.todo = 0;
 ok('fields in a dome yield more', Math.abs(outputFactor(d, field) - 1.15) < 1e-9);
+}
 // Sizes
 {
-const e = [3, 4, 5, 6, 7, 8, 9].map(started).find(g => { Object.assign(g.stock, { metals: 900, mech: 90, elec: 90 }); return Object.values(g.tiles).some(t => [2, 3].every(s => !canPlace(g, 'dome', t.q, t.r, s))); })!; e.guide = undefined; Object.assign(e.stock, { metals: 900, mech: 90, elec: 90 });
-const T = Object.values(e.tiles), at = T.find(t => [2, 3].every(s => !canPlace(e, 'dome', t.q, t.r, s)))!, m = e.stock.metals;
-ok('there is room for every size', !!at && !!spot(e, 'dome') && T.length === 469);
-const b = build(e, 'dome', at.q, at.r, 2)!; b.todo = 0;
-ok('a medium dome is paid for and has 18 plots', b.level === 2 && e.kits === 1 && e.stock.metals === m - 58 && plots(e) === 18 && powerOf(e, b) < -3);
-ok('it can grow', !canUpgrade(e, b) && upgrade(e, b) && e.stock.metals === m - 95 && plots(e) === 18);
-ok('nothing gets in the way of growth', T.filter(t => dist(t, b) === 3).every(t => canPlace(e, 'solar', t.q, t.r) !== '' && canPlace(e, 'habitat', t.q, t.r) !== ''));
-b.todo = 0.5; endTurn(e); ok('grown', b.level === 3 && !b.upgrading && plots(e) === 36 && canUpgrade(e, b) !== '');
-ok('large domes stay clear of each other', T.every(t => canPlace(e, 'dome', t.q, t.r) !== '' || dist(t, b) >= 5));
+const e = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(x => started(x)).find(g => { Object.assign(g.stock, { metals: 900, mech: 90, elec: 90 }); return places(g, 'dome', 3).some(t => !canPlace(g, 'dome', t.q, t.r, 2)); })!; e.guide = undefined;
+const at = places(e, 'dome', 3).find(t => !canPlace(e, 'dome', t.q, t.r, 2))!, m = e.stock.metals;
+ok('the land has small tiles', Object.keys(e.tiles).length === 1801);
+const b = build(e, 'dome', at.q, at.r, 2)!; finish(e, b);
+ok('a medium dome is paid for and has 54 plots', b.level === 2 && e.kits === 1 && e.stock.metals === m - 58 && plots(e) === 54 && powerOf(e, b) === -4, plots(e));
+ok('it can grow', !canUpgrade(e, b) && upgrade(e, b) && e.stock.metals === m - 95 && plots(e) === 54);
+ok('nothing gets in the way of growth', places(e, 'solar').every(t => fit(e, 'solar', t.q, t.r).tiles.every(h => apart(h, b) > DOMES[3]!.reach + 0.6)));
+b.todo = 0.5; endTurn(e); e.choice = null; ok('grown', b.level === 3 && !b.upgrading && plots(e) === 108 && canUpgrade(e, b).includes('Modular'), plots(e));
 b.broken = true; e.stock.oxygen = 80; const l = economy(e).delta.oxygen; b.broken = false; ok('a large dome leaks more', Math.abs(economy(e).delta.oxygen - l - 18) < 1e-6);
-const f = started(3), h = f.buildings[0], s = build(f, 'dome', spot(f, 'dome')!.q, spot(f, 'dome')!.r)!; s.todo = 0; Object.assign(f.stock, { metals: 500, mech: 50, elec: 50 });
-const edge = Object.values(f.tiles).find(t => dist(t, s) === 2 && !canPlace(f, 'solar', t.q, t.r))!; build(f, 'solar', edge.q, edge.r);
-ok('a solar array stops it growing', !!h && canUpgrade(f, s).startsWith('Something in the way') || canUpgrade(f, s).startsWith('Needs 19'));
-// A version 4 save had the small map
-const o = JSON.parse(JSON.stringify(started(8))) as Game; (o as { version: number }).version = 4; o.radius = 8; for (const [k, t] of Object.entries(o.tiles)) if (dist(t, { q: 0, r: 0 }) > 8) delete o.tiles[k];
-const before = JSON.stringify(o.tiles), g5 = migrate(o)!;
-ok('an old map grows and keeps its land', Object.keys(g5.tiles).length === 469 && Object.entries(JSON.parse(before)).every(([k, t]) => JSON.stringify(g5.tiles[k]) === JSON.stringify(t)) && Object.values(g5.tiles).some(t => dist(t, { q: 0, r: 0 }) > 8 && t.terrain === 'ice'));
+// Every kind in every size: right number of tiles, none shared, and turned as asked
+e.techs = Object.keys(TECHS) as TechId[];
+for (const type of Object.keys(BUILDINGS) as BuildingId[]) if (type !== 'hub' && type !== 'dome') for (const size of sizesOf(type)) {
+  Object.assign(e.stock, { metals: 900, mech: 90, elec: 90 });
+  const p = spot(e, type, size); if (!p) { if (!['tube', 'ice', 'mine'].includes(type)) ok('room for ' + type + size, false); continue; }
+  const x = build(e, type, p.q, p.r, size)!, own = tilesOf(x); finish(e, x);
+  ok(type + size + ' stands on its own tiles', own.length === TILES[type][size] && own.every(h => buildingAt(e, h.q, h.r) === x) && canPlace(e, 'depot', own[own.length - 1].q, own[own.length - 1].r) !== '');
 }
-// A version 3 save with a home standing alone
-const v3 = JSON.parse(JSON.stringify(started(5))); v3.version = 3; delete v3.kits; const lone = Object.values(v3.tiles as Game['tiles']).find(t => t.terrain === 'plain' && dist(t, v3.buildings[0]) === 2)!;
-v3.buildings.push({ ...v3.buildings[0], id: 99, type: 'habitat', q: lone.q, r: lone.r });
-const v4 = migrate(v3)!; ok('old homes stand as they were, with a dome to start', v4.version === 5 && v4.kits === 1 && economy(v4).housing === 14);
+const total = e.buildings.filter(x => x.type !== 'dome').reduce((n, x) => n + tilesOf(x).length, 0), distinct = new Set(e.buildings.filter(x => x.type !== 'dome').flatMap(x => tilesOf(x).map(h => key(h.q, h.r)))).size;
+ok('no tile has two buildings', total === distinct, [total, distinct]);
+ok('shapes hang together at every turn', [2, 3, 4, 5, 7, 10].every(n => [0, 1, 2, 3, 4, 5].every(a => { const f = footprint({ q: 4, r: -2 }, n, a); return new Set(f.map(h => key(h.q, h.r))).size === n && f.every(h => f.some(o => dist(o, h) === 1)); })));
+// Growing keeps the old tiles, and the new ones are taken from the start
+const f = started(4); Object.assign(f.stock, { metals: 900, mech: 90, elec: 90 }); f.techs = ['modular'];
+const p = places(f, 'solar').find(t => { const c: Game = JSON.parse(JSON.stringify(f)); const x = build(c, 'solar', t.q, t.r)!; for (let i = 0; i < 3; i++) { finish(c, x); if (!upgrade(c, x)) return false; } return true; })!;
+const x = build(f, 'solar', p.q, p.r)!; finish(f, x);
+for (const size of [2, 3, 4]) {
+  const was = tilesOf(x); upgrade(f, x); const plan = [...Object.values(f.tiles)].filter(h => buildingAt(f, h.q, h.r) === x).length;
+  finish(f, x); ok('grown to size ' + size, x.level === size && plan === TILES.solar[size] && was.every(h => buildingAt(f, h.q, h.r) === x) && !x.next);
+}
+ok('growing costs the difference', f.stock.metals === 900 - buildCost('solar', 4).metals, f.stock.metals);
+// Boxed in, it cannot grow
+const h = started(4); Object.assign(h.stock, { metals: 900, mech: 90, elec: 90 }); const w1 = spot(h, 'wind')!, w = build(h, 'wind', w1.q, w1.r)!; finish(h, w);
+for (const o of neighbours(w)) build(h, 'wind', o.q, o.r, 1); ok('boxed in, it cannot grow', neighbours(w).every(o => canPlace(h, 'wind', o.q, o.r) !== '') && canUpgrade(h, w).startsWith('No room beside it'), canUpgrade(h, w));
+// Mines: one tile with ice is enough, but yields less
+const poor = [4, 5, 6, 7].map(x => started(x)).flatMap(z => places(z, 'ice', 2).map(t => { const c = fit(z, 'ice', t.q, t.r, 2).tiles; return { z, t, n: c.filter(o => z.tiles[key(o.q, o.r)].terrain === 'ice').length }; }));
+ok('a mine needs only one tile of ice', [1, 2, 3].every(n => poor.some(o => o.n === n)));
+const rate = (n: number) => { const o = poor.find(x => x.n === n)!; Object.assign(o.z.stock, { metals: 90, mech: 9, elec: 9 }); const y = build(o.z, 'ice', o.t.q, o.t.r, 2)!; finish(o.z, y); const v = outputFactor(o.z, y); demolish(o.z, y); return v; };
+ok('and makes less then', rate(1) < 0.45 && rate(1) < rate(2) && rate(2) < rate(3) && rate(3) >= 0.8, [rate(1), rate(2), rate(3)]);
 }
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');

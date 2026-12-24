@@ -26,12 +26,30 @@ export function dist(a: Hex, b: Hex): number {
   return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
 }
 export const neighbours = (h: Hex): Hex[] => DIRS.map(d => ({ q: h.q + d.q, r: h.r + d.r }));
+const discs: Hex[][] = [];
 /** Every tile up to n steps away, this one first. */
 export function around(h: Hex, n: number): Hex[] {
-  const out: Hex[] = [];
-  for (let q = -n; q <= n; q++) for (let r = Math.max(-n, -q - n); r <= Math.min(n, -q + n); r++) out.push({ q: h.q + q, r: h.r + r });
-  return out.sort((a, b) => dist(a, h) - dist(b, h));
+  if (!discs[n]) {
+    const out: Hex[] = [], o = { q: 0, r: 0 };
+    for (let q = -n; q <= n; q++) for (let r = Math.max(-n, -q - n); r <= Math.min(n, -q + n); r++) out.push({ q, r });
+    discs[n] = out.sort((a, b) => dist(a, o) - dist(b, o));
+  }
+  return discs[n].map(d => ({ q: h.q + d.q, r: h.r + d.r }));
 }
+/** Straight-line distance between tiles, in steps. */
+export const apart = (a: Hex, b: Hex) => Math.sqrt((a.q - b.q) ** 2 + (a.q - b.q) * (a.r - b.r) + (a.r - b.r) ** 2);
+/** Every tile whose middle is within n steps in a straight line: a round patch. */
+export const within = (h: Hex, n: number): Hex[] => around(h, Math.ceil(n * 1.16)).filter(o => apart(o, h) <= n + 1e-9);
+
+/** Buildings take their tiles from this list, in order, so a bigger one always covers a smaller one. */
+const SHAPE: Hex[] = [[0, 0], [1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1], [2, -1], [2, 0], [1, 1]].map(([q, r]) => ({ q, r }));
+/** The tiles of a building of n tiles, turned by sixths of a circle. */
+export const footprint = (at: Hex, n: number, turn = 0): Hex[] => SHAPE.slice(0, n).map(({ q, r }) => {
+  for (let i = turn % 6; i > 0; i--) [q, r] = [-r, q + r];
+  return { q: at.q + q, r: at.r + r };
+});
+/** The middle of some tiles; it can lie between tiles. */
+export const middle = (list: Hex[]): Hex => ({ q: list.reduce((n, h) => n + h.q, 0) / list.length, r: list.reduce((n, h) => n + h.r, 0) / list.length });
 export function roundHex(qf: number, rf: number): Hex {
   const sf = -qf - rf;
   let q = Math.round(qf), r = Math.round(rf);

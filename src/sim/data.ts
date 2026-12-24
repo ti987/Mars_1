@@ -27,9 +27,9 @@ export const TERRAIN_NAME: Record<Terrain, string> = {
 export const TERRAIN_NOTE: Record<Terrain, string> = {
   plain: 'Flat and easy to build on.',
   rough: 'Buildable, but clearing it takes half as much work again.',
-  ice: 'The only place an ice mine works.',
-  ore: 'The only place an ore mine works.',
-  tube: 'A cave roof keeps out radiation and dust. Lava tube habitats go here.',
+  ice: 'An ice mine needs at least one of these under it. More is better.',
+  ore: 'An ore mine needs at least one of these under it. More is better.',
+  tube: 'A cave roof keeps out radiation and dust. A lava tube habitat needs at least one of these.',
   crater: 'Too steep to build on.', mountain: 'Too steep to build on.',
 };
 
@@ -56,7 +56,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 0, mech: 0, elec: 0, work: 0, power: 16, housing: 6, battery: 15, storage: 100, priority: 0 },
   electro: { name: 'Oxygen plant', desc: 'Splits water into oxygen. Slows down when the tanks are full.', group: 'Life support',
     metals: 12, mech: 2, elec: 2, work: 8, power: -5, uses: { water: 6 }, makes: { oxygen: 11 }, priority: 1 },
-  ice: { name: 'Ice mine', desc: 'Melts buried ice into water.', group: 'Life support',
+  ice: { name: 'Ice mine', desc: 'Melts buried ice into water. The more of its tiles have ice, the more it makes.', group: 'Life support',
     metals: 12, mech: 2, elec: 1, work: 8, power: -4, workers: 1, makes: { water: 12 }, terrain: 'ice', priority: 2 },
   green: { name: 'Greenhouse', desc: 'Grows a crop of your choice from water and light.', group: 'Life support',
     metals: 14, mech: 1, elec: 1, work: 10, power: -5, workers: 1, uses: { water: 3 }, makes: { food: 7, oxygen: 2 }, priority: 3 },
@@ -68,7 +68,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 10, mech: 0, elec: 3, work: 5, battery: 50, priority: 0 },
   reactor: { name: 'Fission reactor', desc: 'Steady power in any weather.', group: 'Power',
     metals: 30, mech: 8, elec: 8, work: 18, power: 42, tech: 'fission', priority: 0 },
-  mine: { name: 'Ore mine', desc: 'Digs and smelts metals for building.', group: 'Industry',
+  mine: { name: 'Ore mine', desc: 'Digs and smelts metals for building. The more of its tiles have ore, the more it makes.', group: 'Industry',
     metals: 10, mech: 2, elec: 1, work: 8, power: -4, workers: 1, makes: { metals: 6 }, terrain: 'ore', priority: 6 },
   shop: { name: 'Machine shop', desc: 'Makes mechanical parts from metals: pumps, bearings, seals.', group: 'Industry',
     metals: 24, mech: 6, elec: 2, work: 16, power: -5, workers: 2, uses: { metals: 5 }, makes: { mech: 2.5 }, tech: 'machining', priority: 7 },
@@ -79,10 +79,10 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   pad: { name: 'Landing pad', desc: 'Ships land safely, and unload a fifth more cargo.', group: 'Industry',
     metals: 22, mech: 0, elec: 1, work: 12, pad: 1, priority: 9 },
   dome: { name: 'Air dome', desc: 'A great bubble of air with a square in the middle and plots around it. Homes, clinics, laboratories and gardens stand inside.', group: 'People',
-    metals: 26, mech: 3, elec: 2, work: 16, power: -2, morale: 3, priority: 1 },
-  habitat: { name: 'Habitat', desc: 'Homes for 8 people.', group: 'People', indoor: true,
+    metals: 26, mech: 3, elec: 2, work: 16, power: -4, morale: 6, priority: 1 },
+  habitat: { name: 'Habitat', desc: 'Homes. The taller the house, the more people for its ground.', group: 'People', indoor: true,
     metals: 14, mech: 1, elec: 1, work: 8, power: -1, housing: 8, priority: 4 },
-  tube: { name: 'Lava tube habitat', desc: 'Homes for 14 people, safe from solar flares and storms.', group: 'People',
+  tube: { name: 'Lava tube habitat', desc: 'Homes safe from solar flares and storms.', group: 'People',
     metals: 16, mech: 2, elec: 1, work: 14, power: -2, housing: 14, morale: 2, terrain: 'tube', tech: 'tubes', sheltered: true, priority: 4 },
   lab: { name: 'Laboratory', desc: 'Its scientists unlock new technology.', group: 'People', indoor: true,
     metals: 12, mech: 1, elec: 4, work: 10, power: -3, workers: 1, science: 3, priority: 8 },
@@ -94,7 +94,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
 export const BUILD_ORDER: BuildingId[] = ['dome', 'ice', 'electro', 'green', 'solar', 'wind', 'battery', 'reactor',
   'mine', 'shop', 'fab', 'depot', 'pad', 'habitat', 'tube', 'lab', 'med', 'park'];
 
-/** What a greenhouse can grow, each month at level 1. */
+/** What a greenhouse can grow, each month at medium size. */
 export type CropId = 'potato' | 'wheat' | 'soy' | 'salad' | 'mushroom';
 export interface CropDef { name: string; note: string; power: number; uses: Amounts; makes: Amounts; health?: number; morale?: number }
 export const CROPS: Record<CropId, CropDef> = {
@@ -110,20 +110,32 @@ export const SOW = 2;
 /** Morale by the number of different crops on the table. */
 export const VARIETY = [0, -5, 0, 4, 6, 8];
 
-/** What goes wrong when a dome is broken or has no power: oxygen lost each month. */
+/** Oxygen a dome loses each month when it is broken or has no power, times its size. */
 export const LEAK = 6;
-/** Air domes by size, which is also their level: how many steps they reach from the middle. */
-export const DOMES = [null, { name: 'Small', plots: 6, metals: 26, mech: 3, elec: 2, work: 16 },
-  { name: 'Medium', plots: 18, metals: 58, mech: 6, elec: 5, work: 32 }, { name: 'Large', plots: 36, metals: 95, mech: 11, elec: 9, work: 52 }] as const;
+/** Sizes of buildings: this is a building's `level`. A few facilities come in one size only, which counts as medium. */
+export const SIZE = ['', 'Small', 'Medium', 'Large', 'Huge'];
+export const MAX_SIZE = 4;
+/** How many tiles each size covers; 0 where there is no such size. Domes are in DOMES. */
+export const TILES: Record<BuildingId, number[]> = {
+  hub: [0, 0, 7], pad: [0, 0, 7], dome: [0, 1, 1, 1, 1],
+  ice: [0, 2, 3, 7, 10], mine: [0, 2, 3, 7, 10], electro: [0, 1, 2, 4, 7], green: [0, 2, 4, 7, 10],
+  solar: [0, 2, 4, 7, 10], wind: [0, 1, 2, 3], battery: [0, 1, 2, 3], reactor: [0, 3, 5, 7, 10],
+  shop: [0, 2, 4, 7], fab: [0, 2, 4, 7], depot: [0, 2, 3, 5, 7],
+  habitat: [0, 2, 3, 5, 7], tube: [0, 2, 4, 7], lab: [0, 2, 3, 5, 7], med: [0, 2, 3, 5], park: [0, 1, 2, 4, 7],
+};
+export const sizesOf = (t: BuildingId) => [1, 2, 3, 4].filter(n => TILES[t][n]);
+/** Air domes by size: round, reaching this many steps in a straight line. One tile in the middle is the square. */
+export const DOMES = [null, { reach: 2, metals: 26, mech: 3, elec: 2, work: 16 }, { reach: 3.61, metals: 58, mech: 6, elec: 5, work: 32 },
+  { reach: 5.3, metals: 95, mech: 11, elec: 9, work: 52 }, { reach: 7, metals: 150, mech: 17, elec: 14, work: 80 }] as const;
 /** Radius of a dome's wall, in steps between tiles. */
-export const domeWall = (size: number) => 0.468 + 0.86 * size;
+export const domeWall = (size: number) => DOMES[size]!.reach + 0.66;
 /** Crops in the open air of a dome do better than under their own glass. */
 export const FIELD = 1.15;
-export const MAX_LEVEL = 3;
-export const LEVEL_OUT = [0, 1, 2.1, 3.3];
-export const LEVEL_POWER = [0, 1, 1.9, 2.8];
-export const LEVEL_CREW = [0, 1, 2, 3];
-export const LEVEL_COST = [0, 1, 1.1, 1.4];
+// By size. Small ones are cheap, but need a whole crew for half the work.
+export const SIZE_OUT = [0, 0.5, 1, 2.1, 3.6];
+export const SIZE_POWER = [0, 0.5, 1, 1.9, 3];
+export const SIZE_CREW = [0, 0.5, 1, 2, 3];
+export const SIZE_COST = [0, 0.55, 1, 1.9, 3];
 
 export type TechId = 'recycling' | 'crops' | 'machining' | 'electronics' | 'dustoff' | 'tubes' | 'robots' | 'fission'
   | 'modular' | 'closedair' | 'drilling' | 'upkeep' | 'medicine' | 'fuel';
@@ -137,7 +149,7 @@ export const TECHS: Record<TechId, TechDef> = {
   tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50 },
   robots: { name: 'Builder robots', desc: 'Adds 5 construction work a month.', cost: 55, needs: ['machining'] },
   fission: { name: 'Compact fission', desc: 'Unlocks the fission reactor.', cost: 80, needs: ['dustoff'] },
-  modular: { name: 'Modular expansion', desc: 'Buildings can be upgraded to level 3.', cost: 90, needs: ['robots'] },
+  modular: { name: 'Modular expansion', desc: 'Unlocks the largest size of every building.', cost: 90, needs: ['robots'] },
   closedair: { name: 'Closed-loop air', desc: 'People use 30% less oxygen.', cost: 75, needs: ['recycling'] },
   drilling: { name: 'Deep drilling', desc: 'Ice and ore mines produce 40% more.', cost: 85, needs: ['machining'] },
   upkeep: { name: 'Predictive upkeep', desc: 'Half as many breakdowns.', cost: 70, needs: ['machining'] },

@@ -18,7 +18,7 @@
 // The guide for the first months: one step at a time, each done by really doing it.
 import { BUILDINGS, BuildingId } from './data';
 import { Game } from './state';
-import { canBuildType, canPlace } from './actions';
+import { anyPlace, canBuildType } from './actions';
 import { dateText } from './orbits';
 import { monthsToWindow } from './transfer';
 
@@ -34,7 +34,9 @@ export interface Step {
   /** Done when this holds. Without it, the player says so, or closes the panel. */
   done?: (g: Game) => boolean;
 }
-const placed = (t: BuildingId) => (g: Game) => g.buildings.some(b => b.type === t) || !Object.values(g.tiles).some(x => !canPlace(g, t, x.q, x.r));
+/** Sizes the guide suggests: medium ones where a small one would not do for ten people. */
+export const STEP_SIZE: Partial<Record<BuildingId, number>> = { solar: 2, ice: 2, mine: 2, electro: 2, dome: 1, habitat: 1, green: 2 };
+const placed = (t: BuildingId) => (g: Game) => g.buildings.some(b => b.type === t) || !anyPlace(g, t, STEP_SIZE[t]);
 const ready = (g: Game, t: BuildingId) => g.buildings.some(b => b.type === t && b.todo <= 0) || !g.buildings.some(b => b.type === t);
 const build = (t: BuildingId, title: string, text: (g: Game) => string): Step => ({ id: t, title, text, build: t, point: 'pick:' + t, done: placed(t) });
 const FIRST: BuildingId[] = ['solar', 'ice', 'mine', 'electro', 'dome', 'habitat', 'green'];
@@ -43,12 +45,12 @@ const waiting = (g: Game) => g.ships.find(s => s.name === 'Ares 2');
 // The order matters: the stores at the start pay for it, even on Harsh, and the homes come
 // before food because Ares 2 lands within months, while the food on board lasts longer.
 export const STEPS: Step[] = [
-  build('solar', 'Power comes first', () => 'Everything here runs on electricity. In the Build list, select the Solar array, then click a lit tile.'),
-  build('ice', 'Water from the ground', () => 'Ice mines go on white ice. Every person drinks 1 water a month, and your air and food are made from it too.'),
-  build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on dark ore, keeps you building.'),
+  build('solar', 'Power comes first', () => 'Everything here runs on electricity. In the Build list, select the Solar array, then click a lit tile. Above the buttons you can choose a size: small ones save materials.'),
+  build('ice', 'Water from the ground', () => 'An ice mine needs white ice under at least one of its tiles, and makes more the more it covers. Every person drinks 1 water a month, and your air and food are made from it too.'),
+  build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on as much dark ore as it can cover, keeps you building.'),
   build('electro', 'Air to breathe', () => 'An oxygen plant splits water into air. It can stand on any open ground.'),
   build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. People can walk about inside without a suit. Larger ones can come later. Select Air dome, then a lit tile for its middle.'),
-  build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a habitat inside your dome.`; }),
+  build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a small habitat inside your dome. It has beds for four.`; }),
   build('green', 'Food', () => 'A greenhouse turns water into food. It starts with potatoes. Later, click it on the map to grow something else.'),
   { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,
     text: () => 'Your scientist needs a project. Open Research.', inside: () => 'Pick one. Better water recycling helps every colony early on. You can change your mind at any time.' },
@@ -70,7 +72,7 @@ export const stepOf = (g: Game): Step | null => (g.guide === undefined || g.phas
 /** The first steps, when other advice would only distract. */
 export const early = (g: Game) => g.guide !== undefined && !!stepOf(g) && g.guide < STEPS.findIndex(s => s.id === 'ares');
 /** What keeps the player from building the thing this step asks for, if anything. */
-export const cannotYet = (g: Game, s: Step) => (s.build ? canBuildType(g, s.build) : '');
+export const cannotYet = (g: Game, s: Step) => (s.build ? canBuildType(g, s.build, STEP_SIZE[s.build]) : '');
 /** Move past every step that is done. */
 export function follow(g: Game) { for (let s = stepOf(g); s; s = stepOf(g)) { if (!s.done || !s.done(g)) return; g.guide!++; } }
 /** The player has read a step, or closed its panel. */

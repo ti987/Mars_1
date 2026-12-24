@@ -15,8 +15,8 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { DOMES, CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
-import { domeOver, indoors, Building, Game, Ship, has, running, say } from './state';
+import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
+import { domeOver, indoors, Building, Game, Ship, has, nameOf, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { stormSeason } from './orbits';
@@ -24,7 +24,7 @@ import { landingHealth, windowOpen } from './transfer';
 import { add, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
 import { maybeTrouble } from './trouble';
-import { repair, repairCost } from './actions';
+import { finish, repair, repairCost } from './actions';
 
 /** What happened in a month, for sounds, animations and the skip button. */
 export interface Report {
@@ -116,10 +116,9 @@ export function endTurn(g: Game): Report {
     const put = Math.min(work, b.todo, 10);
     b.todo -= put; work -= put;
     if (b.todo < 0.01) {
-      b.todo = 0;
-      if (b.upgrading) { b.upgrading = false; b.level++; }
+      finish(g, b);
       rep.built.push(b);
-      say(g, b.type === 'dome' ? `${DOMES[b.level]!.name} air dome finished.` : BUILDINGS[b.type].name + (b.level > 1 ? ' upgraded to level ' + b.level : ' finished') + '.', 'good');
+      say(g, nameOf(b) + ' finished.', 'good');
     }
   }
 
@@ -149,8 +148,9 @@ export function endTurn(g: Game): Report {
   // Breakdowns and repairs
   const hands = g.crew.reduce((n, p) => n + (p.skill === 'engineer' ? p.rank : 0), 0), watch = 1 - 0.4 * Math.min(1, hands / Math.max(4, g.buildings.length * 0.4));
   for (const b of g.buildings) {
+    const wear = b.level === 1 && b.type !== 'dome' ? 0.5 : 1;       // half the machinery
     if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot') continue;
-    if (chance(g, 0.016 * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
+    if (chance(g, 0.016 * wear * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
       const d = BUILDINGS[b.type];
       b.broken = true; b.fault = rand(g) * (d.mech + d.elec) < d.mech ? 'mech' : 'elec';
       const need = repairCost(b), kind = CARGO[b.fault].name.toLowerCase();

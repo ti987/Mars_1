@@ -19,7 +19,7 @@
 import { BUILDINGS, CARGO, CROPS, TECH_ORDER } from './data';
 import { Game, running } from './state';
 import { Economy, fits } from './economy';
-import { canResearch, plots } from './actions';
+import { buildCost, canResearch, plots } from './actions';
 import { stormSeason } from './orbits';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
 
@@ -36,7 +36,7 @@ export function advice(g: Game, e: Economy): Advice[] {
   }
   const run = g.buildings.map(b => ({ b, why: e.run[b.id]?.why || '' }));
   const broken = run.filter(x => x.b.broken), dark = run.filter(x => x.why === 'No power'), empty = run.filter(x => x.why.startsWith('Needs'));
-  const stuck = g.stock.metals < BUILDINGS.solar.metals && e.delta.metals <= 0 && dark.some(x => x.b.type === 'mine');
+  const stuck = g.stock.metals < buildCost('solar').metals && e.delta.metals <= 0 && dark.some(x => x.b.type === 'mine');
   if (stuck) out.push({ tone: 'bad', text: 'No metals for a solar array, and the ore mines have no power. Switch off a laboratory, clinic or garden until they run again.', tile: dark.find(x => x.b.type === 'mine')!.b });
   else if (dark.length) out.push({ tone: 'bad', text: plural(dark.length, 'building') + ' without power. Add solar arrays or switch something off.', tile: dark[0].b });
   if (broken.length) out.push({ tone: 'warn', text: BUILDINGS[broken[0].b.type].name + (broken.length > 1 ? ' and ' + (broken.length - 1) + ' more need' : ' needs') + ' repair.', tile: broken[0].b });

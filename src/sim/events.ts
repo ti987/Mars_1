@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Events that ask the player to choose.
-import { BUILDINGS, CROPS, RANK_MONTHS, SOW } from './data';
+import { BUILDINGS, CROPS, RANK_MONTHS, SIZE_OUT, SOW } from './data';
 import { Building, Game, running, say } from './state';
 import { chance, pick } from './rng';
 import { Person, canWork, firstName } from './people';
@@ -45,7 +45,7 @@ export const EVENTS: Record<string, EventDef> = {
       { label: 'Shelter everyone', note: 'Lose 10 water and some morale', go: g => { g.stock.water = Math.max(0, g.stock.water - 10); bump(g, -4); say(g, 'Everyone sat out the flare behind the water tanks.'); } },
       { label: 'Keep working', note: 'Health falls, less so in lava tubes. Burns out up to 4 electrical parts', go: g => {
         const total = Math.max(1, economy(g).housing);
-        const safe = g.buildings.filter(b => b.type === 'tube' && running(b)).reduce((n, b) => n + 14 * b.level, 0) / total;
+        const safe = g.buildings.filter(b => b.type === 'tube' && running(b)).reduce((n, b) => n + BUILDINGS.tube.housing! * SIZE_OUT[b.level], 0) / total;
         bump(g, 0, -Math.round(16 * (1 - Math.min(1, safe)))); g.stock.elec = Math.max(0, g.stock.elec - 4); say(g, 'The crew worked through a solar flare. Some electronics burned out.', 'bad');
       } },
     ],

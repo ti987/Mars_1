@@ -17,12 +17,12 @@
 
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
-import { BUILDINGS, CROP_ORDER, CropId, BUILD_ORDER, BuildingId } from '../sim/data';
-import { Building, Game, Tile, buildingAt, domeOver, indoors, running } from '../sim/state';
+import { BUILDINGS, CROP_ORDER, CropId, BUILD_ORDER, BuildingId, TILES } from '../sim/data';
+import { Building, Game, Tile, buildingAt, cover, domeOver, indoors, layout, running, tilesOf } from '../sim/state';
 import { cropOf, Economy, economy } from '../sim/economy';
-import { around, DIRS, Hex } from '../sim/hex';
-import { ROOF, airlockModel, domeR, passageModel, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
-import { PLOT, Floor, S, Terrain, corner, hexX, hexZ } from './terrain';
+import { Hex, around, key, middle, neighbours } from '../sim/hex';
+import { topOf, airlockModel, domeR, passageModel, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
+import { Floor, S, Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; why: string }
 interface Landing { mesh: THREE.Group; flame: THREE.Mesh; light: THREE.PointLight; x: number; y: number; z: number; t: number }
@@ -118,7 +118,7 @@ export class Scene {
     r.setPixelRatio(1); r.setSize(n, n, false); r.setClearColor(0, 0);
     const copy = document.createElement('canvas'); copy.width = copy.height = n;
     for (const id of ['hub', ...BUILD_ORDER, ...CROP_ORDER.map(c => 'green:' + c)]) {
-      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, 1, crop, !!BUILDINGS[type].indoor);
+      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, 0, crop, !!BUILDINGS[type].indoor);
       if (type === 'wind') { cam.position.set(5.6, 5.6, 8.2); cam.lookAt(0, 1.55, 0); } else if (type === 'dome') { cam.position.set(9.5, 9.5, 14); cam.lookAt(0, 1, 0); } else { cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0); }
       if (crop) { cam.position.set(1.6, 2.6, 3.4); cam.lookAt(0, 0.2, 0.35); } s.add(m); r.render(s, cam); s.remove(m);
       const x = copy.getContext('2d')!; x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');
@@ -150,17 +150,15 @@ export class Scene {
     this.terrain.setFloors(this.plan());
     for (const b of g.buildings) {
       live.add(b.id);
-      const sig = b.type + b.level + (b.type === 'green' ? cropOf(b) : '') + (indoors(g, b) ? 'in' : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
+      const sig = b.type + b.level + '/' + b.turn + '/' + b.q + ',' + b.r + (b.type === 'green' ? cropOf(b) : '') + (indoors(g, b) ? 'in' : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
       let s = this.shown.get(b.id);
       if (!s || s.sig !== sig) {
         if (s) this.world.remove(s.group);
         const group = new THREE.Group(), model = buildingModel(b.type, b.level, cropOf(b), indoors(g, b)), at = this.spot(b);
         model.name = 'model'; group.add(model);
-        if (b.todo > 0) group.add(craneModel());
-        group.position.set(at.x, at.y + 0.05, at.z);
+        if (b.todo > 0) { const c = craneModel(); c.scale.setScalar(b.type === 'dome' ? 1 : 0.32 + 0.14 * Math.sqrt(TILES[b.type][b.level]) * 1.6); group.add(c); }
+        group.position.set(at.x, at.y + 0.05, at.z); group.rotation.y = -b.turn * Math.PI / 3;
         model.traverse(o => { if (o.name === 'rotor') (group.userData.rotors ||= []).push(o); });
-        if (indoors(g, b)) { const d = domeOver(g, b.q, b.r)!; model.scale.setScalar(0.92); group.rotation.y = Math.atan2(hexX(d) - at.x, hexZ(d) - at.z); }
-        else group.rotation.y = b.type === 'dome' || b.type === 'solar' || b.type === 'wind' ? 0 : (b.id % 6) * Math.PI / 3;
         this.world.add(group);
         s = { group, sig, why: '' }; this.shown.set(b.id, s); changed = true;
       }
@@ -174,29 +172,29 @@ export class Scene {
         s.badge = undefined; s.why = kind;
         if (kind) {
           s.badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.badge(kind), depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
-          s.badge.scale.setScalar(0.042); s.badge.position.y = b.type === 'dome' ? domeR(b.level) * ROOF[b.level] + 1.2 : 2.7; s.badge.renderOrder = 5; s.group.add(s.badge);
+          s.badge.scale.setScalar(0.042); s.badge.position.y = topOf(b.type, b.level); s.badge.renderOrder = 5; s.group.add(s.badge);
         }
       }
     }
     this.shown.forEach((s, id) => { if (!live.has(id)) { this.world.remove(s.group); this.shown.delete(id); changed = true; } });
     if (changed) { this.terrain.clear(); this.makeLinks(); }
     const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
-    while (this.rovers.length < want) { const mesh = roverModel(); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
+    while (this.rovers.length < want) { const mesh = roverModel(); mesh.scale.setScalar(0.8); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
   }
-  /** Where a building stands. Inside a dome, a little closer to its middle than its tile. */
-  private spot(b: Hex & { type?: BuildingId; level?: number }): THREE.Vector3 {
-    const d = b.type === 'dome' ? undefined : domeOver(this.g, b.q, b.r);
-    if (b.type === 'dome') return new THREE.Vector3(hexX(b), this.terrain.floorAt(b, domeR(b.level || 1)), hexZ(b));
-    const x = d ? mix(hexX(d), hexX(b), PLOT) : hexX(b), z = d ? mix(hexZ(d), hexZ(b), PLOT) : hexZ(b);
-    return new THREE.Vector3(x, this.terrain.groundAt(x, z), z);
+  /** Where a building stands: in the middle of its tiles, on level ground. */
+  private spot(b: Hex & { type: BuildingId; level: number; turn: number }): THREE.Vector3 {
+    const cells = b.type === 'dome' ? [b] : cover(b.type, b, b.level, b.turn), m = middle(cells), x = hexX(m), z = hexZ(m), roof = domeOver(this.g, b.q, b.r);
+    if (b.type === 'dome' || roof) { const d = roof || b; return new THREE.Vector3(x, this.terrain.floorAt(d, domeR(d.level)), z); }
+    return new THREE.Vector3(x, this.terrain.levelOf(cells), z);
   }
   private walks: { a: Building; b: Building; from: THREE.Vector3; to: THREE.Vector3 }[] = [];
   private doors = new Map<number, number>();   // where each dome's airlock faces
   /** Work out the passages between domes and where the airlocks go, and the level ground all that needs. */
   private plan(): Floor[] {
-    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), up = domes.filter(running), out = g.buildings.filter(b => b.type !== 'dome' && !domeOver(g, b.q, b.r));
-    const at = (h: Hex) => new THREE.Vector3(hexX(h), 0, hexZ(h)), floors: Floor[] = domes.map(b => ({ x: hexX(b), z: hexZ(b), r: domeR(b.level), y: this.terrain.floorAt(b, domeR(b.level)), dome: { q: b.q, r: b.r, size: b.level } }));
+    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), up = domes.filter(running), outer = g.buildings.filter(b => b.type !== 'dome' && !indoors(g, b)), out = outer.flatMap(tilesOf);
+    const at = (h: Hex) => new THREE.Vector3(hexX(h), 0, hexZ(h)), floors: Floor[] = domes.map(b => ({ x: hexX(b), z: hexZ(b), r: domeR(b.level), y: this.terrain.floorAt(b, domeR(b.level)), dome: true }));
+    for (const b of outer) { const cells = tilesOf(b), m = middle(cells); floors.push({ x: hexX(m), z: hexZ(m), r: 1 + Math.max(...cells.map(h => at(h).distanceTo(at(m)))), y: this.terrain.levelOf(cells), cells }); }
     const yOf = (b: Building) => floors[domes.indexOf(b)].y;
     // The shortest passages that join as many domes as can be joined, where nothing stands in the way.
     const pairs = up.flatMap((a, i) => up.slice(i + 1).map(b => ({ a, b, gap: at(a).distanceTo(at(b)) - domeR(a.level) - domeR(b.level) }))).filter(p => p.gap < 12).sort((p, q) => p.gap - q.gap);
@@ -210,7 +208,7 @@ export class Scene {
       // Not always from middle to middle: it may leave the walls at a slant to get past what is outside.
       for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
         const n = turned(i, 1), m = turned(j, -1), p = A.clone().addScaledVector(n, domeR(a.level)), q = B.clone().addScaledVector(m, domeR(b.level)), l = p.distanceTo(q), way = q.clone().sub(p).normalize();
-        if (l >= best || way.dot(n) < 0.55 || -way.dot(m) < 0.55 || near.some(x => far(x, p, q) < 2.05) || other.some(x => far(at(x), p, q) < domeR(x.level) + 0.8)) continue;
+        if (l >= best || way.dot(n) < 0.55 || -way.dot(m) < 0.55 || near.some(x => far(x, p, q) < 1.65) || other.some(x => far(at(x), p, q) < domeR(x.level) + 0.8)) continue;
         best = l; from = p; to = q;
       }
       if (!from) continue;
@@ -221,8 +219,8 @@ export class Scene {
     for (const b of up) {
       const c = at(b), hub = at(g.buildings[0]), home = Math.atan2(hub.z - c.z, hub.x - c.x), R = domeR(b.level);
       const room = (a: number) => {
-        const p = c.clone().add(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(R + 1.2));
-        return Math.min(...out.map(x => p.distanceTo(at(x)) - 2.7), ...domes.filter(x => x !== b).map(x => p.distanceTo(at(x)) - domeR(x.level) - 1.5), ...this.walks.map(w => far(p, w.from, w.to) - 1.5), 9);
+        const p = c.clone().add(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(R + 1));
+        return Math.min(...out.map(x => p.distanceTo(at(x)) - 2.1), ...domes.filter(x => x !== b).map(x => p.distanceTo(at(x)) - domeR(x.level) - 1.5), ...this.walks.map(w => far(p, w.from, w.to) - 1.5), 9);
       };
       let turn = this.doors.get(b.id);
       if (turn === undefined || room(turn) < 0) {
@@ -230,13 +228,13 @@ export class Scene {
         turn = all.find(a => room(a) >= 0) ?? all.sort((p, q) => room(q) - room(p))[0];
         this.doors.set(b.id, turn);
       }
-      floors.push({ x: c.x + Math.cos(turn) * (R + 1.3), z: c.z + Math.sin(turn) * (R + 1.3), r: 1.5, y: yOf(b) });
+      floors.push({ x: c.x + Math.cos(turn) * (R + 1), z: c.z + Math.sin(turn) * (R + 1), r: 1.2, y: yOf(b) });
     }
     return floors;
   }
   private makeLinks() {
     this.links.clear();
-    const done = this.g.buildings.filter(running), seen = new Set<string>();
+    const done = this.g.buildings.filter(running);
     for (const w of this.walks) {
       const m = passageModel(w.from.distanceTo(w.to));
       m.position.copy(w.from).add(w.to).multiplyScalar(0.5); m.position.y += 0.08;
@@ -245,20 +243,26 @@ export class Scene {
     }
     for (const b of done) if (b.type === 'dome') {
       const m = airlockModel(), a = this.doors.get(b.id) || 0, R = domeR(b.level), p = this.spot(b);
-      m.position.set(p.x + Math.cos(a) * R, p.y + 0.05, p.z + Math.sin(a) * R); m.rotation.y = -a; this.links.add(m);
+      m.position.set(p.x + Math.cos(a) * R, p.y + 0.05, p.z + Math.sin(a) * R); m.rotation.y = -a; m.scale.setScalar(0.8); this.links.add(m);
     }
-    const geo = new THREE.CylinderGeometry(0.11, 0.11, 1, 10);
-    for (const a of done) for (const d of DIRS.slice(0, 3)) {
-      const b = buildingAt(this.g, a.q + d.q, a.r + d.r);
-      if (!b || !running(b)) continue;
-      const da = domeOver(this.g, a.q, a.r), db = domeOver(this.g, b.q, b.r);
-      if (da && db) continue;
-      // A tube to something under a dome ends at the dome's wall.
-      const A = da || a, B = db || b, pair = Math.min(A.id, B.id) + '-' + Math.max(A.id, B.id);
-      if (seen.has(pair)) continue; seen.add(pair);
-      const p = new THREE.Vector3(hexX(A), 0, hexZ(A)), q = new THREE.Vector3(hexX(B), 0, hexZ(B)), u = q.clone().sub(p).normalize();
-      p.addScaledVector(u, da ? domeR(da.level) : 1.15); q.addScaledVector(u, db ? -domeR(db.level) : -1.15);
-      p.y = this.terrain.groundAt(p.x, p.z) + 0.14; q.y = this.terrain.groundAt(q.x, q.z) + 0.14;
+    // Tubes join neighbours, across the pair of tiles nearest to both middles.
+    const geo = new THREE.CylinderGeometry(0.09, 0.09, 1, 10), at = (h: Hex) => new THREE.Vector3(hexX(h), 0, hexZ(h)), { wall } = layout(this.g);
+    const best = new Map<string, { p: Hex; q: Hex; d: number }>();
+    for (const a of done) if (a.type !== 'dome' && a.type !== 'solar' && !indoors(this.g, a)) for (const t of tilesOf(a)) for (const n of neighbours(t)) {
+      const b = buildingAt(this.g, n.q, n.r);
+      if (!b || b === a || !running(b) || b.type === 'solar') continue;
+      const id = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id), d = at(t).distanceTo(this.spot(a).setY(0)) + at(n).distanceTo(this.spot(b).setY(0));
+      if (!best.has(id) || best.get(id)!.d > d + 0.01) best.set(id, { p: t, q: n, d });
+    }
+    // One to the dome for whatever stands along its wall.
+    for (const a of done) if (a.type !== 'dome' && a.type !== 'solar' && !indoors(this.g, a)) for (const dome of done) if (dome.type === 'dome') {
+      const near = tilesOf(a).filter(t => neighbours(t).some(n => wall.has(key(n.q, n.r)))).map(t => ({ t, d: at(t).distanceTo(at(dome)) })).filter(x => x.d < domeR(dome.level) + 2.4).sort((x, y) => x.d - y.d)[0];
+      if (near) best.set(a.id + '-' + dome.id, { p: near.t, q: dome, d: -domeR(dome.level) });
+    }
+    for (const { p: a, q: b, d } of best.values()) {
+      const p = at(a), q = at(b), u = q.clone().sub(p).normalize();
+      p.addScaledVector(u, 0.45); if (d < 0) q.addScaledVector(u, d); else q.addScaledVector(u, -0.45);
+      p.y = this.terrain.groundAt(p.x, p.z) + 0.16; q.y = this.terrain.groundAt(q.x, q.z) + 0.16;
       const m = new THREE.Mesh(geo, MAT.hull);
       m.position.copy(p).add(q).multiplyScalar(0.5); m.scale.y = p.distanceTo(q);
       m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.sub(p).normalize());
@@ -289,17 +293,19 @@ export class Scene {
     m.visible = !!tiles?.length;
     if (tiles?.length) { m.geometry.dispose(); m.geometry = this.terrain.overlay(tiles, a, b); }
   }
-  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true, size = 1) {
-    const kind = ghost && ghost + size;
-    this.over(this.hoverMesh, t && (ghost === 'dome' ? around(t, size) : [t]), 0.88, 0.97);
+  /** Show where the mouse is; with a building in hand, what it would cover and how it would look. */
+  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true, size = 2, turn = 0) {
+    const inside = !!t && !!domeOver(this.g, t.q, t.r), kind = ghost && ghost + size + inside;
+    this.over(this.hoverMesh, t && (ghost ? cover(ghost, t, size, turn).filter(h => this.g.tiles[key(h.q, h.r)]) : [t]), 0.8, 0.96);
     (this.hoverMesh.material as THREE.MeshBasicMaterial).color.set(ghost && !ok ? 0xff5a40 : 0xffffff);
     if (this.ghost && (!t || !ghost || this.ghostType !== kind || !ok)) { this.scene.remove(this.ghost); this.ghost = null; }
     if (t && ghost && ok) {
-      if (!this.ghost) { this.ghost = buildingModel(ghost, size, 'potato', !!domeOver(this.g, t.q, t.r)); this.ghostType = kind || ''; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
-      this.ghost.position.copy(this.spot({ q: t.q, r: t.r, type: ghost, level: size })); this.ghost.position.y += 0.05;
+      if (!this.ghost) { this.ghost = buildingModel(ghost, size, 'potato', inside); this.ghostType = kind || ''; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
+      this.ghost.position.copy(this.spot({ q: t.q, r: t.r, type: ghost, level: size, turn })); this.ghost.position.y += 0.05; this.ghost.rotation.y = -turn * Math.PI / 3;
     }
   }
-  select(t: Hex | null) { this.over(this.selectMesh, t && [t], 0.9, 1); }
+  /** Mark a tile, or all of the building on it. */
+  select(t: Hex | null) { const b = t && buildingAt(this.g, t.q, t.r); this.over(this.selectMesh, t && (b && b.type !== 'dome' ? tilesOf(b) : [t]), 0.84, 1); }
   zone(tiles: Hex[] | null) {
     this.over(this.zoneMesh, tiles, 0.04, 0.9);
     // Pale green is lost on the lawn of a dome.
@@ -311,29 +317,36 @@ export class Scene {
   /** Play a ship coming down on the pad, or on open ground by the lander. */
   land() {
     const g = this.g, pads = g.buildings.filter(b => b.type === 'pad' && !b.todo), hub = g.buildings[0];
-    let at: Hex | null = pads.length ? pads[this.landings.length % pads.length] : null;
+    let at: Hex | null = pads.length ? middle(tilesOf(pads[this.landings.length % pads.length])) : null;
     if (!at) {
-      const free = Object.values(g.tiles).filter(t => t.terrain === 'plain' && !buildingAt(g, t.q, t.r));
+      const free = Object.values(g.tiles).filter(t => t.terrain === 'plain' && around(t, 1).every(h => !buildingAt(g, h.q, h.r) && !domeOver(g, h.q, h.r) && !layout(g).wall.has(key(h.q, h.r))));
       free.sort((a, b) => Math.hypot(hexX(a) - hexX(hub), hexZ(a) - hexZ(hub)) - Math.hypot(hexX(b) - hexX(hub), hexZ(b) - hexZ(hub)));
-      at = free[Math.min(free.length - 1, 6 + this.landings.length * 3)] || hub;
+      at = free[Math.min(free.length - 1, 6 + this.landings.length * 12)] || hub;
     }
     const mesh = shipModel(); mesh.scale.setScalar(0.85);
     const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.6, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc27a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     flame.rotation.x = Math.PI; flame.position.y = -1.1; mesh.add(flame);
     const light = new THREE.PointLight(0xffa050, 0, 26); mesh.add(light);
     this.scene.add(mesh);
-    const l = { mesh, flame, light, x: hexX(at), y: this.terrain.tileY(at.q, at.r) + (pads.length ? 0.2 : 0), z: hexZ(at), t: -this.landings.length * 1.6 };
+    const l = { mesh, flame, light, x: hexX(at), y: this.terrain.groundAt(hexX(at), hexZ(at)) + (pads.length ? 0.2 : 0), z: hexZ(at), t: -this.landings.length * 1.6 };
     mesh.position.set(l.x, 90, l.z);
     this.landings.push(l);
     if (this.landings.length === 1) { this.flyTo(at); this.onLand('start'); }
   }
   private drop(l: Landing) { this.scene.remove(l.mesh); l.flame.geometry.dispose(); }
   private roadPoint(near?: THREE.Vector3): THREE.Vector3 {
-    // Rovers drive along tile edges, so they never pass through a building.
-    const b: Building[] = this.g.buildings, spots: { x: number; z: number }[] = [];
-    const open = (c: { x: number; z: number }) => this.terrain.floors.every(f => Math.hypot(c.x - f.x, c.z - f.z) > f.r + 0.2);
-    if (near) { for (const t of b) for (let i = 0; i < 6; i++) { const c = corner(t, i), d = Math.hypot(c.x - near.x, c.z - near.z); if (open(c) && d > 0.1 && !this.walks.some(w => cross(near, c, w.from, w.to)) && d < S * 1.05) spots.push(c); } }
-    const p = spots.length ? spots[Math.floor(Math.random() * spots.length)] : corner(b[0], Math.floor(Math.random() * 6));
+    // Rovers drive along the edges of tiles, never through a building or a dome, and stay near the colony.
+    const { at, reach } = layout(this.g), rounds = this.terrain.floors.filter(f => !f.cells);
+    const open = (c: { x: number; z: number }) => rounds.every(f => Math.hypot(c.x - f.x, c.z - f.z) > f.r + 0.2);
+    const way = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+      const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, nx = (b.z - a.z) * 0.3, nz = (a.x - b.x) * 0.3, p = hexOf(x + nx, z + nz), q = hexOf(x - nx, z - nz), one = at.get(key(p.q, p.r));
+      return reach.has(key(p.q, p.r)) && reach.has(key(q.q, q.r)) && !(one && one === at.get(key(q.q, q.r)));
+    };
+    if (near) {
+      const h = hexOf(near.x, near.z), spots = around(h, 1).flatMap(t => [0, 1, 2, 3, 4, 5].map(i => corner(t, i))).filter(c => { const d = Math.hypot(c.x - near.x, c.z - near.z); return d > 0.1 && d < S * 1.05 && open(c) && way(near, c) && !this.walks.some(w => cross(near, c, w.from, w.to)); });
+      if (spots.length) { const p = spots[Math.floor(Math.random() * spots.length)]; return new THREE.Vector3(p.x, 0, p.z); }
+    }
+    const some = tilesOf(this.g.buildings[0]), p = corner(some[1 + Math.floor(Math.random() * 6)], Math.floor(Math.random() * 6));
     return new THREE.Vector3(p.x, 0, p.z);
   }
   private moveRovers(dt: number) {
@@ -343,7 +356,7 @@ export class Scene {
     });
     for (const r of this.rovers) {
       if (r.wait > 0) { r.wait -= dt; if (r.mesh.position.lengthSq() > 0) continue; }
-      r.f += dt * 0.42;
+      r.f += dt * 0.8;
       if (r.f >= 1) { r.from = r.to; r.to = this.roadPoint(r.from); r.f = 0; if (Math.random() < 0.12) r.wait = 1 + Math.random() * 4; if (r.from.distanceTo(r.to) > S * 1.1) r.from = r.to.clone(); }
       const x = mix(r.from.x, r.to.x, r.f), z = mix(r.from.z, r.to.z, r.f);
       r.mesh.position.set(x, this.terrain.groundAt(x, z) + 0.02, z);
@@ -371,7 +384,7 @@ export class Scene {
     this.storm += ((this.g.storm ? this.g.storm.strength : 0) - this.storm) * Math.min(1, dt * 0.8);
     if (this.focus) { const d = this.focus.clone().sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3)); this.controls.target.add(d); this.camera.position.add(d); if (d.length() < 0.004) this.focus = null; }
     if (this.touring) { const o = this.camera.position.clone().sub(this.controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.035); this.camera.position.copy(this.controls.target).add(o); }
-    const t = this.controls.target, far = this.g.radius * 3.75; t.x = clamp(t.x, -far, far); t.z = clamp(t.z, -far, far);
+    const t = this.controls.target, far = this.g.radius * 1.9; t.x = clamp(t.x, -far, far); t.z = clamp(t.z, -far, far);
     this.controls.update();
     const floor = this.terrain.heightAt(this.camera.position.x, this.camera.position.z) + 1.2;
     if (this.camera.position.y < floor) this.camera.position.y = floor;

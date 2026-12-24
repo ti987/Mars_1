@@ -18,16 +18,17 @@
 // Every building, ship and rover, made from simple shapes merged by material.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { domeWall, BuildingId, CropId } from '../sim/data';
-import { around as hexes } from '../sim/hex';
-import { PLOT, S, corner, hexX, hexZ } from './terrain';
+import { BuildingId, CropId, TILES, domeWall } from '../sim/data';
+import { cover } from '../sim/state';
+import { DIRS, footprint, key, middle } from '../sim/hex';
+import { S, corner, hexX, hexZ } from './terrain';
 
 const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
 /** An air dome's radius on the ground by size. */
 export const domeR = (size: number) => domeWall(size) * S * Math.sqrt(3);
 /** Height of its roof, as a share of the radius: big domes are flatter. */
-export const ROOF = [0, 0.74, 0.62, 0.55];
+export const ROOF = [0, 0.74, 0.62, 0.55, 0.48];
 export const MAT = {
   hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
   solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
@@ -76,29 +77,23 @@ const around = (n: number, f: (a: number, i: number) => void, off = 0) => { for 
 
 /** A whole air dome: lawn, paths, square with a fountain, trees, lamps, and the glass over it. */
 function dome(k: Kit, size: number) {
-  const R = domeR(size), H = ROOF[size], edge = R - 0.6;
+  const R = domeR(size), H = ROOF[size];
   k.cyl('grey', R + 0.1, R + 0.25, 4, [0, -4, 0], undefined, 64).cyl('grass', R, R, 0.05, [0, 0, 0], undefined, 64);
   k.add('hull', new THREE.CylinderGeometry(R + 0.06, R + 0.1, 0.42, 64, 1, true), [0, 0.21, 0]).add('trim', new THREE.TorusGeometry(R + 0.05, 0.05, 8, 64), [0, 0.42, 0], [Math.PI / 2, 0, 0]);
-  k.cyl('path', 1.35, 1.35, 0.03, [0, 0.05, 0], undefined, 40);
-  if (size === 1) around(6, a => k.box('path', 0.5, 0.03, 3.1, [Math.cos(a) * 2.75, 0.048, Math.sin(a) * 2.75], [0, Math.PI / 2 - a, 0]), Math.PI / 6);
-  else {
-    // Paths run between the plots.
-    const seen = new Set<string>(), spots = new Map<string, { x: number; z: number; n: number }>();
-    for (const h of hexes({ q: 0, r: 0 }, size)) for (let i = 0; i < 6; i++) {
-      const p = corner(h, i), q = corner(h, i + 1), x = (p.x + q.x) / 2 * PLOT, z = (p.z + q.z) / 2 * PLOT, id = Math.round(x * 20) + ',' + Math.round(z * 20);
-      const c = Math.round(p.x * 20) + ',' + Math.round(p.z * 20), at = spots.get(c) || { x: p.x * PLOT, z: p.z * PLOT, n: 0 }; at.n++; spots.set(c, at);
-      if (seen.has(id)) continue; seen.add(id);
-      k.box('path', S * PLOT + 0.2, 0.03, 0.4, [x, 0.046, z], [0, -Math.atan2(q.z - p.z, q.x - p.x), 0]);
-    }
-    let i = 0;
-    for (const p of spots.values()) if (p.n === 3 && Math.hypot(p.x, p.z) > 2.2) { if (i++ % 2) lamp(k, p.x, p.z); else k.cyl('hull', 0.2, 0.24, 0.12, [p.x, 0.05, p.z], undefined, 12), tree(k, p.x, p.z, 0.55); }
+  // Paths run along the edges of the tiles, and a fountain stands in the middle.
+  const o = { q: 0, r: 0 }, tiles = cover('dome', o, size), seenEdge = new Set<string>();
+  for (const h of tiles) for (let i = 0; i < 6; i++) {
+    const a = corner(h, i), b = corner(h, i + 1), x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, id = Math.round(x * 20) + ',' + Math.round(z * 20);
+    if (seenEdge.has(id)) continue; seenEdge.add(id);
+    k.box('path', S + 0.1, 0.02, 0.17, [x, 0.045, z], [0, -Math.atan2(b.z - a.z, b.x - a.x), 0]);
   }
-  k.cyl('hull', 0.5, 0.55, 0.16, [0, 0.07, 0], undefined, 28).cyl('cool', 0.43, 0.43, 0.03, [0, 0.21, 0], undefined, 28).cyl('hull', 0.05, 0.09, 0.5, [0, 0.2, 0]);
-  around(6, a => tree(k, Math.cos(a) * 1.02, Math.sin(a) * 1.02, 0.75 + (a * 7 % 1) * 0.3));
-  // Greenery along the wall, clear of the plots.
-  const clear = (x: number, z: number) => size === 1 || hexes({ q: 0, r: 0 }, size).every(h => Math.hypot(x - hexX(h) * PLOT, z - hexZ(h) * PLOT) > 1.5);
-  around(size * 12, a => { const x = Math.cos(a) * (edge - 0.05), z = Math.sin(a) * (edge - 0.05); if (clear(x, z)) lamp(k, x, z); }, 0.26);
-  around(size * 18, (a, i) => { const x = Math.cos(a) * (edge + 0.05), z = Math.sin(a) * (edge + 0.05); if (i % 3 && clear(x, z)) tree(k, x, z, (0.5 + (i * 5 % 4) * 0.09) * (1 + size * 0.1)); });
+  k.cyl('path', 0.97, 0.97, 0.02, [0, 0.05, 0], undefined, 6);
+  k.cyl('hull', 0.4, 0.44, 0.13, [0, 0.06, 0], undefined, 28).cyl('cool', 0.34, 0.34, 0.03, [0, 0.17, 0], undefined, 28).cyl('hull', 0.04, 0.07, 0.4, [0, 0.16, 0]);
+  around(6, a => tree(k, Math.cos(a) * 0.72, Math.sin(a) * 0.72, 0.42 + (a * 7 % 1) * 0.12), Math.PI / 6);
+  // Greenery and lamps along the wall, clear of the plots.
+  const clear = (x: number, z: number) => tiles.every(h => Math.hypot(x - hexX(h), z - hexZ(h)) > 1.02);
+  around(size * 12, a => { const x = Math.cos(a) * (R - 0.25), z = Math.sin(a) * (R - 0.25); if (clear(x, z)) lamp(k, x, z); }, 0.26);
+  around(size * 26, (a, i) => { const x = Math.cos(a) * (R - 0.4), z = Math.sin(a) * (R - 0.4); if (i % 3 && clear(x, z)) tree(k, x, z, 0.4 + (i * 5 % 4) * 0.09); });
   // Geodesic frame: the edges of a finely split icosahedron, cut off at the wall.
   const p = new THREE.IcosahedronGeometry(1, 2 + size).attributes.position, seen = new Set<string>(), v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i), rod = 0.022 + 0.005 * size;
   for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
@@ -266,9 +261,35 @@ const PLANT: Record<CropId, (k: Kit, x: number, z: number, i: number) => void> =
   salad: (k, x, z, i) => (i % 4 < 2 ? k.ball('leaf2', 0.095, [x, 0.2, z], [1, 0.7, 1]) : k.ball('leaf', 0.06, [x, 0.27, z], [1, 2.1, 1]).ball('fruit', 0.042, [x + 0.05, 0.3, z + 0.05]).ball('fruit', 0.035, [x - 0.04, 0.22, z + 0.06])),
   mushroom: (k, x, z, i) => k.cyl('hull', 0.018, 0.022, 0.1, [x, 0.17, z], undefined, 6).add('cap', new THREE.SphereGeometry(0.055 + (i * 3 % 4) * 0.008, 10, 5, 0, 6.2832, 0, Math.PI / 2), [x, 0.26, z]),
 };
-const LAYOUT: Record<number, [number, number, number, number][]> = {
-  1: [[0, 0, 1, 0]], 2: [[-0.66, 0.36, 0.66, 0], [0.66, -0.36, 0.66, 0.6]], 3: [[-0.74, 0.42, 0.6, 0], [0.74, 0.42, 0.6, 0.5], [0, -0.82, 0.6, 0]],
+/** Where the parts of a building stand, by the number of its tiles: x, z, scale, turn. Most are one thing that grows. */
+type Spot = [number, number, number, number];
+const ONE: Record<number, Spot[]> = {
+  1: [[0, 0, 0.56, 0]], 2: [[0, 0, 0.7, 0]], 3: [[0, 0, 0.8, 0]], 4: [[0, 0, 0.95, 0]], 5: [[-1.15, 0.05, 0.8, 0], [1.15, 0.05, 0.8, 0]],
+  7: [[0, 0, 1.4, 0]], 10: [[-1.72, 0, 1.12, 0], [1.72, 0, 1.12, 0]],
 };
+/** These are many of the same instead. */
+const MANY: Partial<Record<BuildingId, Record<number, Spot[]>>> = {
+  green: { 7: [[-1.02, -0.62, 0.78, 0], [1.02, -0.62, 0.78, 0], [0, 1.15, 0.78, 0]], 10: [[-1.7, -0.95, 0.8, 0], [0.75, -1.0, 0.8, 0], [-0.75, 1.0, 0.8, 0], [1.7, 0.95, 0.8, 0]] },
+  depot: { 7: [[-1.02, -0.62, 0.78, 0], [1.02, -0.62, 0.78, 0], [0, 1.15, 0.78, 0]] },
+  shop: { 7: [[-0.95, 0, 0.95, Math.PI / 2], [0.95, 0, 0.95, Math.PI / 2]] },
+};
+const EACH: BuildingId[] = ['solar', 'battery', 'wind'];         // one on every tile
+const spots = (type: BuildingId, n: number): Spot[] => {
+  if (type === 'hub') return [[0, 0, 1.15, 0]];
+  if (EACH.includes(type) && n > 1) { const f = footprint({ q: 0, r: 0 }, n), m = middle(f); return f.map(h => [hexX(h) - hexX(m), hexZ(h) - hexZ(m), 0.58, 0]); }
+  return MANY[type]?.[n] || ONE[n];
+};
+/** The ground a building stands on, in the shape of its tiles. */
+function base(k: Kit, n: number, mat: Mat, y: number, h: number) {
+  const f = footprint({ q: 0, r: 0 }, n), m = middle(f), own = new Set(f.map(t => key(t.q, t.r)));
+  for (const t of f) {
+    const x = hexX(t) - hexX(m), z = hexZ(t) - hexZ(m);
+    k.cyl(mat, 0.9, 0.93, h, [x, y, z], undefined, 6);
+    for (const d of DIRS.slice(0, 3)) if (own.has(key(t.q + d.q, t.r + d.r))) k.box(mat, 0.4, h - 0.004, 0.86, [x + hexX(d) / 2, y, z + hexZ(d) / 2], [0, -Math.atan2(hexZ(d), hexX(d)), 0]);
+  }
+}
+/** How high its warning sign floats. */
+export const topOf = (type: BuildingId, size: number) => (type === 'dome' ? domeR(size) * ROOF[size] + 1.2 : 0.6 + 2 * Math.max(...spots(type, TILES[type][size]).map(s => s[2])));
 /** Inside a dome nothing needs its own hull: houses, open fields, trees. */
 const INSIDE: Partial<Record<BuildingId, (k: Kit, crop: CropId) => void>> = {
   habitat(k) {
@@ -323,15 +344,20 @@ function rotor(): THREE.Group {
   }
   return blades.clone();
 }
-export function buildingModel(type: BuildingId, level: number, crop: CropId = 'potato', inside = false): THREE.Group {
-  const id = (inside ? 'in ' : '') + type + level + (type === 'green' ? crop : '');
+/** A building of this size around the middle of its tiles, not turned. Size 0: a sample for the menus. */
+export function buildingModel(type: BuildingId, size: number, crop: CropId = 'potato', inside = false): THREE.Group {
+  const id = (inside ? 'in ' : '') + type + size + (type === 'green' ? crop : '');
   if (!cache.has(id)) {
-    const k = new Kit();
-    if (type !== 'pad' && type !== 'dome' && !inside) k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], [0, Math.PI / 6, 0], 6);
-    if (type === 'dome') dome(k, level);
-    else for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); (inside && INSIDE[type] || UNIT[type])(k, crop); }
+    const k = new Kit(), list: Spot[] = size ? (type === 'dome' ? [] : spots(type, TILES[type][size])) : [[0, 0, 1, 0]];
+    if (type === 'dome') dome(k, size || 1);
+    else {
+      if (!size) { if (!inside && type !== 'pad') k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], undefined, 6); }
+      else if (inside) base(k, TILES[type][size], type === 'park' || type === 'green' ? 'grass' : 'path', 0.02, 0.05);
+      else if (type !== 'pad') base(k, TILES[type][size], 'slab', -0.06, 0.1);
+      for (const [x, z, s, a] of list) { k.place(x, 0.04, z, s, a); (inside && INSIDE[type] || UNIT[type])(k, crop); }
+    }
     const model = k.done();
-    if (type === 'wind') for (const [x, z, s, a] of LAYOUT[level]) {
+    if (type === 'wind') for (const [x, z, s, a] of list) {
       const r = rotor(); r.scale.setScalar(s); r.rotation.y = a; r.position.set(x + Math.sin(a) * 0.29 * s, 0.04 + 2.42 * s, z + Math.cos(a) * 0.29 * s); model.add(r);
     }
     cache.set(id, model);
