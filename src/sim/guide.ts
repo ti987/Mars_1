@@ -55,7 +55,7 @@ export const STEPS: Step[] = [
   { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,
     text: () => 'Your scientist needs a project. Open Research.', inside: () => 'Pick one. Better water recycling helps every colony early on. You can change your mind at any time.' },
   { id: 'month', title: 'Let a month pass', point: 'month', done: g => g.buildings.some(b => b.type !== 'hub' && b.todo <= 0),
-    text: () => 'Robots, and people without a job, do the building. Click Next month until the first building is finished.' },
+    text: () => 'Your four robots do the building, and someone without another job supervises them. Click Next month until the first building is finished.' },
   { id: 'numbers', title: 'Read the numbers', text: () => 'At the top are your stores. The small number beside each is how much it will change next month. If water, oxygen or food turns red, you have under three months left: act at once.' },
   { id: 'life', title: 'Finish the essentials', point: 'month', done: g => FIRST.every(t => ready(g, t)),
     text: g => 'Still to finish: ' + FIRST.filter(t => !ready(g, t)).map(t => BUILDINGS[t].name.toLowerCase()).join(', ') + '. Click a building on the map to see how it is doing.' },

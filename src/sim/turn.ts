@@ -15,7 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS, TechId } from './data';
+import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, ROBOT_WORK, STOCKS, Stock, roomFor, TECHS, TechId } from './data';
 import { domeOver, indoors, Building, Game, Ship, has, nameOf, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
@@ -101,19 +101,19 @@ export function endTurn(g: Game): Report {
     }
   }
 
-  // Experience: working in your own field teaches; builders learn while there is something to build.
-  const site = g.buildings.some(b => b.todo > 0);
+  // Experience: working in your own field teaches; builders learn while they supervise.
   for (const b of g.buildings) for (const p of e.jobs[b.id] || []) if (fits(p, b) && e.run[b.id].rate > 0) learn(g, p);
-  if (site) for (const p of e.free) if (p.skill === 'builder') learn(g, p);
+  for (const p of new Set(Object.values(e.bosses).flat())) if (p.skill === 'builder') learn(g, p);
 
   for (const b of g.buildings) if (b.grow && e.run[b.id]?.why === 'New crop growing' && !--b.grow) say(g, `The ${CROPS[cropOf(b)].name.toLowerCase()} are ready to harvest.`, 'good');
 
   // Construction: finish things in the order they were started.
   let work = e.work;
+  const each = ROBOT_WORK * e.productivity;
   for (const b of g.buildings) {
     if (b.todo <= 0 || work <= 0) continue;
     if (indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0) continue;      // the dome comes first
-    const put = Math.min(work, b.todo, 10);
+    const put = Math.min(work, b.todo, roomFor(b.type, b.level) * each);
     b.todo -= put; work -= put;
     if (b.todo < 0.01) {
       finish(g, b);
@@ -121,6 +121,9 @@ export function endTurn(g: Game): Report {
       say(g, nameOf(b) + ' finished.', 'good');
     }
   }
+
+  g.making += e.robots;
+  while (g.making >= 1) { g.making--; g.robots++; say(g, 'The factory has finished a new robot. You have ' + g.robots + '.', 'good'); }
 
   // Research
   g.science += e.science;
@@ -183,7 +186,8 @@ export function endTurn(g: Game): Report {
         const h = Math.max(20, landingHealth(s.due - s.left) - (s.worn || 0));
         g.health = (g.health * g.people + h * n) / (g.people + n);
         add(g, s.aboard);
-      } else g.stock[c as Stock] += n;
+      } else if (c === 'robot') g.robots += n;
+      else g.stock[c as Stock] += n;
       list.push(n + ' ' + CARGO[c].name.toLowerCase());
     }
     if (spare) list.push(spare * 2 + ' oxygen from the spare fuel');

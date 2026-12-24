@@ -160,3 +160,4 @@ h1{font-size:clamp(64px,min(15vw,20vh),190px);line-height:.85;font-weight:600;le
 .crops button[aria-pressed=true]{border-color:var(--blue);background:#24505f}
 @media(min-width:761px) and (max-width:1150px){.cell{padding:7px 5px;column-gap:4px}.cell div{gap:4px}.cell b{font-size:16px}.cell small{font-size:12px}.when{min-width:96px;padding:7px 8px}}
 @media(max-width:760px){.bar{grid-template-columns:repeat(6,1fr)}.cell{padding:3px 2px;column-gap:3px}.cell svg{width:14px;height:14px}.cell b{font-size:15px}.cell small{font-size:11px}}
+.bots{display:flex;gap:8px;align-items:center;margin:6px 0}.bots svg{width:20px;height:20px;flex:none;color:var(--warn)}#ui .link{display:inline;padding:0;min-height:0;background:none;border:0;text-decoration:underline;font:inherit;color:inherit}
