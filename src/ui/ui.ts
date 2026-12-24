@@ -25,6 +25,7 @@ import { dateText } from '../sim/orbits';
 import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFlight, landingHealth, monthsToWindow, windowOpen, windowsAhead } from '../sim/transfer';
 import { Person, canWork, countSkill } from '../sim/people';
 import { advice } from '../sim/advice';
+import { STEPS, cannotYet, early, follow, readStep, stepOf } from '../sim/guide';
 import { dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
@@ -52,14 +53,16 @@ export class UI {
   private buildOpen = window.innerWidth > 900;
   private skipping = 0;
   private level: keyof typeof DIFFICULTY = 'normal';
-  private prefs = { music: 0.6, sfx: 0.7, night: true };
+  private prefs = { music: 0.6, sfx: 0.7, night: true, guided: false };
+  private guiding = true;            // offer the guide with a new colony
+  private pointed = -1;              // step whose button was last brought into view
   private thumbs: Record<string, string>;
   private toast = ''; private toastTimer = 0;
   private confirmNew = false;
 
   constructor(private root: HTMLElement, private canvas: HTMLCanvasElement, private scene: Scene, private sound: Sound) {
     try { Object.assign(this.prefs, JSON.parse(localStorage.getItem(PREF) || '{}')); } catch { /* private window */ }
-    this.sound.volumes(this.prefs.music, this.prefs.sfx); this.scene.daylight = this.prefs.night;
+    this.sound.volumes(this.prefs.music, this.prefs.sfx); this.scene.daylight = this.prefs.night; this.guiding = !this.prefs.guided;
     this.thumbs = scene.thumbnails();
     this.g = this.load() || newGame(this.seed()); this.e = economy(this.g);
     scene.setGame(this.g);
@@ -113,7 +116,14 @@ export class UI {
     else if (this.selected) { this.selected = null; this.scene.select(null); }
     this.draw();
   }
-  private open(s: Sheet) { if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; this.sheet = s; this.confirmNew = false; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw(); }
+  private open(s: Sheet) {
+    if (s !== this.sheet) this.leaving();
+    if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; this.sheet = s; this.confirmNew = false; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw();
+  }
+  /** Closing a panel the guide asked to look at finishes that step. */
+  private leaving() { const step = stepOf(this.g); if (step?.sheet && step.sheet === this.sheet && !step.done) this.nextStep(); }
+  private nextStep() { readStep(this.g); if (this.g.guide === undefined) this.endGuide(); this.save(); }
+  private endGuide() { delete this.g.guide; this.guiding = false; this.prefs.guided = true; this.savePrefs(); this.save(); }
   private setPlacing(b: BuildingId | null) {
     this.placing = b;
     this.scene.zone(b ? Object.values(this.g.tiles).filter(t => !canPlace(this.g, b, t.q, t.r)) : this.g.phase === 'landing' ? this.sites() : null);
@@ -146,6 +156,7 @@ export class UI {
   }
   private touchdown() {
     const t = this.selected; if (!t || !land(this.g, t.q, t.r)) return;
+    if (this.guiding) this.g.guide = 0;
     this.selected = null; this.scene.select(null); this.scene.touring = false; this.sound.play('thud');
     this.changed(); this.setPlacing(null); this.scene.flyTo(t, true); this.buildOpen = window.innerWidth > 900; this.draw();
   }
@@ -155,7 +166,7 @@ export class UI {
   }
   private drawToast() { const t = this.root.querySelector('#toast'); if (t) { t.textContent = this.toast; t.classList.toggle('on', !!this.toast); } }
   private changed() {
-    this.e = economy(this.g); this.scene.sync(this.e); this.save();
+    follow(this.g); this.e = economy(this.g); this.scene.sync(this.e); this.save();
     const bad = this.g.storm || this.e.short.oxygen + this.e.short.water + this.e.short.food > 0.01 || this.g.health < 45;
     this.sound.mood(bad ? 'tense' : this.g.people >= 25 && this.g.morale > 55 ? 'hope' : 'calm');
   }
@@ -210,6 +221,10 @@ export class UI {
       case 'asknew': this.confirmNew = true; this.draw(); break;
       case 'title': this.sheet = 'title'; this.scene.touring = true; this.draw(); break;
       case 'land': this.touchdown(); break;
+      case 'offer': this.guiding = !this.guiding; this.sound.play('click'); this.draw(); break;
+      case 'guide':
+        if (arg === 'start') { g.guide = 0; this.pointed = -1; this.sheet = null; follow(g); this.save(); } else if (arg === 'end') this.endGuide(); else this.nextStep();
+        this.sound.play('click'); this.draw(); break;
       case 'map': this.start(newGame(this.seed(), g.difficulty)); break;
       case 'open': this.open(arg as Sheet); break;
       case 'close': this.open(null); break;
@@ -229,7 +244,7 @@ export class UI {
       case 'upgrade': if (b && upgrade(g, b)) { this.sound.play('place'); this.changed(); this.draw(); } break;
       case 'repair': if (b && repair(g, b)) { this.sound.play('done'); this.changed(); this.draw(); } break;
       case 'demolish': if (b && demolish(g, b)) { this.sound.play('thud'); this.changed(); this.draw(); } break;
-      case 'goto': { this.sheet = null; const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
+      case 'goto': { this.leaving(); this.sheet = null; const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
       case 'tech': if (setResearch(g, arg as TechId)) { this.sound.play('click'); this.changed(); this.draw(); } break;
       case 'flight': { const [d, m] = arg.split('_').map(Number); this.choosePlan(d, m); break; }
       case 'when': this.choosePlan(this.plan.depart + Number(arg), this.plan.months); break;
@@ -300,24 +315,46 @@ export class UI {
     let html = '';
     if (this.sheet === 'title') html = this.title();
     else if (g.phase === 'landing') html = this.landing();
-    else html = this.top() + this.palette() + this.side() + this.dock() + this.overlay();
+    else html = this.top() + this.palette() + this.side() + this.guide() + this.dock() + this.overlay();
     this.root.innerHTML = html + `<div id="toast" role="status" class="${this.toast ? 'on' : ''}">${esc(this.toast)}</div>`;
     document.body.classList.toggle('placing', !!this.placing);
+    document.body.classList.toggle('guided', early(g));
     keep.forEach(([id, y]) => { const x = this.root.querySelector(`[data-scroll="${id}"]`); if (x) x.scrollTop = y; });
+    this.pointAt();
     if (focus) this.root.querySelector<HTMLElement>(`[data-do="${focus}"]`)?.focus({ preventScroll: true });
+  }
+  // ---- the guide ----
+  private guide(): string {
+    const g = this.g, s = stepOf(g);
+    if (!s || this.sheet || g.choice || this.placing && this.placing !== s.build) return '';
+    const no = cannotYet(g, s), months = no.startsWith('Needs');
+    const text = s.build && this.placing === s.build ? (s.build === 'ice' || s.build === 'mine' ? 'Now click a lit tile. Tiles differ: the line at the bottom shows the yield.' : 'Now click a lit tile, near the lander if you can.')
+      : s.text(g) + (months ? ` It ${no.replace('Needs', 'needs')}, so let a month pass first.` : '');
+    return `<section class="card guide" aria-live="polite"><h2>${s.title}</h2><p>${esc(text)}</p><div>${s.point ? '' : `<button class="go" data-do="guide:next">${s.id === 'end' ? 'Start growing' : 'Got it'}</button>`}<button class="plain" data-do="guide:end">End the guide</button><small>${g.guide! + 1} of ${STEPS.length}</small></div></section>`;
+  }
+  /** Mark the button the guide talks about, and bring it into view once. */
+  private pointAt() {
+    const g = this.g, s = stepOf(g);
+    if (!s || !s.point || g.choice || this.sheet || this.placing) return;
+    const go = cannotYet(g, s).startsWith('Needs') ? 'month' : s.build && !this.buildOpen ? 'palette' : s.point;
+    const el = this.root.querySelector(`.dock [data-do="${go}"], .palette [data-do^="pick"][data-do="${go}"]`);
+    if (!el) return;
+    el.classList.add('point');
+    if (this.pointed !== g.guide) { this.pointed = g.guide!; el.scrollIntoView({ block: 'nearest' }); }
   }
   private title() {
     const saved = this.load();
     return `<div class="title"><div class="name"><h1>Mars 1</h1><p>Four people. One lander. The next good launch window is ${monthsToWindow(0)} months away.</p></div>
       <div class="start">${saved ? `<button class="go" data-do="continue">Continue <small>${dateText(saved.turn)}, ${saved.people} people</small></button>` : ''}
       <div class="levels" role="group" aria-label="Difficulty">${(Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]).map(d => `<button data-do="level:${d}" aria-pressed="${this.level === d}"><b>${DIFFICULTY[d].name}</b><span>${DIFFICULTY[d].desc}</span></button>`).join('')}</div>
+      <button class="check" data-do="offer" role="checkbox" aria-checked="${this.guiding}"><i></i><span>Guide me through the first months</span></button>
       <button class="${saved ? 'plain' : 'go'}" data-do="new">${saved ? 'Start over with a new colony' : 'Choose a landing site'}</button></div></div>`;
   }
   private landing() {
     const t = this.selected, near = (k: string, d: number) => Object.values(this.g.tiles).filter(o => o.terrain === k && dist(o, t!) <= d).length;
     const row = (label: string, n: number, good: number, note: string) => `<li class="${n >= good ? 'good' : n ? 'warn' : 'bad'}"><b>${n}</b><span>${label}</span><small>${note}</small></li>`;
     return `<section class="card brief"><h2>Choose a landing site</h2>
-      ${t ? `<ul class="site">${row('ice within 2 tiles', near('ice', 2), 2, 'water, and air made from it')}${row('ore within 2 tiles', near('ore', 2), 2, 'metals for building')}${row('lava tubes within 3 tiles', near('tube', 3), 1, 'safe homes later on')}</ul>
+      ${t ? `<ul class="site">${row('ice within 2 tiles', near('ice', 2), 2, 'water, and air made from it')}${row('ore within 2 tiles', near('ore', 2), 2, 'metals for building')}${row('lava tubes within 3 tiles', near('tube', 3), 1, 'safe homes later on')}</ul>${near('ice', 2) && near('ore', 2) ? '' : `<p class="warn">Without ${near('ice', 2) ? 'ore' : near('ore', 2) ? 'ice' : 'ice and ore'} this close, the first months are very hard. Try another tile.</p>`}
       <button class="go" data-do="land">Land here</button>` : '<p>You can build only close to what you already have, so land near <b class="ice">white ice</b> and <b class="ore">dark ore</b>. Select a highlighted tile to survey it.</p>'}
       <button class="plain" data-do="map">Try another region</button></section><p id="tip" class="tip">${this.tip()}</p>`;
   }
@@ -373,7 +410,7 @@ export class UI {
   private side() {
     const g = this.g, t = this.selected;
     if (t) return this.tileCard(t);
-    const list = advice(g, this.e);
+    const list = advice(g, this.e).filter(a => !early(g) || a.tone !== 'info');
     return `<aside class="card side"><h2>Needs attention</h2>${list.length ? `<ul class="advice">${list.slice(0, 5).map(a => { const to = a.tile ? `goto:${a.tile.q}_${a.tile.r}` : a.open === 'build' ? (this.buildOpen ? '' : 'palette') : a.open ? 'open:' + a.open : ''; return `<li class="${a.tone}">${to ? `<button data-do="${to}">${esc(a.text)}</button>` : esc(a.text)}</li>`; }).join('')}</ul>` : '<p>All is well. Time to grow.</p>'}
       <div class="goalbox">${this.goals()}</div></aside>`;
   }
@@ -420,7 +457,8 @@ export class UI {
       <div class="turn"><button class="skip" data-do="skip" title="Run until something happens (F)">${ICON.skip}<span>${this.skipping ? 'Stop' : 'Skip ahead'}</span></button><button class="go" data-do="month" title="Space">${ICON.next}<span>Next month</span></button></div></div></footer>`;
   }
   private frame(title: string, body: string, wide = false) {
-    return `<div class="veil"><section class="sheet ${wide ? 'wide' : ''}" role="dialog" aria-label="${title}"><header><h2>${title}</h2><button class="x" data-do="close" aria-label="Close">${ICON.close}</button></header><div class="scroll" data-scroll="sheet">${body}</div></section></div>`;
+    const step = stepOf(this.g);
+    return `<div class="veil"><section class="sheet ${wide ? 'wide' : ''}" role="dialog" aria-label="${title}"><header><h2>${title}</h2><button class="x" data-do="close" aria-label="Close">${ICON.close}</button></header><div class="scroll" data-scroll="sheet">${step?.sheet === this.sheet && step.inside ? `<p class="hint">${esc(step.inside(this.g))}</p>` : ''}${body}</div></section></div>`;
   }
   private overlay(): string {
     const g = this.g;
@@ -441,7 +479,7 @@ export class UI {
       case 'log': return this.frame('Log', `${this.goals()}<h3>What happened</h3><ol class="log">${[...g.log].reverse().map(l => `<li class="${l.tone}"><time>${dateText(l.turn)}</time>${esc(l.text)}</li>`).join('')}</ol><h3>Milestones</h3><ul class="goals two">${MILESTONE_LIST.map(m => `<li class="${g.milestones.includes(m.id) ? 'done' : ''}">${m.text} <small>${m.funds} M</small></li>`).join('')}</ul>`);
       case 'menu': return this.frame('Menu', `<div class="set"><label for="music">Music</label><input type="range" id="music" min="0" max="100" value="${n0(this.prefs.music * 100)}"><label for="sfx">Sounds</label><input type="range" id="sfx" min="0" max="100" value="${n0(this.prefs.sfx * 100)}">
         <span>Day and night</span><button data-do="night" aria-pressed="${this.prefs.night}">${this.prefs.night ? 'On' : 'Off, always day'}</button><span>Repair breakdowns</span><button data-do="auto" aria-pressed="${g.autoRepair}">${g.autoRepair ? 'Automatically' : 'I decide'}</button></div>
-        <p>The game saves itself in this browser every month.</p><div class="acts"><button data-do="open:help">How to play</button>${this.confirmNew ? '<button class="danger" data-do="title">Leave this colony</button>' : '<button data-do="asknew">New colony</button>'}</div>`);
+        <p>The game saves itself in this browser every month.</p><div class="acts"><button data-do="open:help">How to play</button>${stepOf(g) ? '' : '<button data-do="guide:start">Guide me</button>'}${this.confirmNew ? '<button class="danger" data-do="title">Leave this colony</button>' : '<button data-do="asknew">New colony</button>'}</div>`);
       case 'help': return this.frame('How to play', this.help());
     }
     return '';

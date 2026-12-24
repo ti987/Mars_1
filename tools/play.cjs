@@ -46,7 +46,7 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   const spot = (pick) => p.evaluate(src => {
     const { ui, scene } = window.mars, ok = eval(src), w = innerWidth, h = innerHeight;
     scene.controls.update(); scene.camera.updateMatrixWorld();
-    for (let y = 90; y < h - 150; y += 14) for (let x = 400; x < w - 325; x += 14) { const t = scene.pick(x, y); if (t && ok(t, ui)) return [x, y]; }
+    for (let y = 90; y < h - 150; y += 14) for (let x = 400; x < w - 325; x += 14) { if (document.elementFromPoint(x, y)?.id !== 'view') continue; const t = scene.pick(x, y); if (t && ok(t, ui)) return [x, y]; }
     return null;
   }, pick);
   await on('level:easy'); await on('new');
@@ -57,7 +57,10 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('version shown', (await p.textContent('#version')) === 'v' + require('../package.json').version);
   ok('landed', await state(() => mars.ui.g.phase === 'play' && mars.ui.g.buildings.length === 1));
   await p.waitForTimeout(2500);
-  for (const type of ['solar', 'ice', 'electro', 'green']) {
+  const step = () => state(() => mars.ui.g.guide), shown = () => p.textContent('.guide h2');
+  ok('guide starts with power', await step() === 0 && (await shown()) === 'Power comes first' && !!await p.$('.palette .point[data-do="pick:solar"]'));
+  if (shots) await p.screenshot({ path: shots + '/guide1.png' });
+  for (const type of ['solar', 'ice', 'mine', 'electro', 'green']) {
     if (!await p.$(`[data-do="pick:${type}"]`)) await on('palette');
     await on('pick:' + type);
     // Bring a good tile into view first, as a player would.
@@ -68,9 +71,11 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
     ok('built ' + type, await state(`mars.ui.g.buildings.some(b => b.type === '${type}')`), xy);
   }
   if (shots) await p.screenshot({ path: shots + '/play1.png' });
-  await on('open:research'); if (shots) await p.screenshot({ path: shots + '/research.png' });
+  ok('guide moves on to research', await step() === 5 && !!await p.$('.point[data-do="open:research"]'));
+  await on('open:research'); ok('guide speaks inside the panel', !!await p.$('.hint') && !await p.$('.guide')); if (shots) await p.screenshot({ path: shots + '/research.png' });
   await on('tech:recycling'); await on('close');
   ok('researching', await state(() => mars.ui.g.research === 'recycling'));
+  ok('guide asks for a month', await step() === 6 && !!await p.$('.point[data-do="month"]'));
   for (let i = 0; i < 7; i++) { if (await p.$('[data-do="choose:1"]')) await on('choose:1'); await p.keyboard.press(' '); }
   ok('months pass, Ares 2 lands', await state(() => mars.ui.g.turn >= 6 && mars.ui.g.people === 10), await state(() => [mars.ui.g.turn, mars.ui.g.people]));
   await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 18; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });
@@ -85,12 +90,17 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   if (shots) await p.screenshot({ path: shots + '/course.png' });
   await on('choose:0'); ok('course corrected with spare fuel', await state(() => !mars.ui.g.choice && mars.ui.g.ships[0].spare < 9 && mars.ui.g.ships[0].legs.length === 2));
   await state(() => { mars.ui.g.turn = window.keep[0]; mars.ui.changed(); mars.ui.draw(); });
-  await on('close'); await on('open:people');
+  await on('close'); await state(() => { mars.ui.g.guide = 11; mars.ui.draw(); }); await on('open:people');
   const who = await state(() => mars.ui.g.crew.find(c => c.skill === 'geologist').id); await on('person:' + who);
   const place = await state(() => mars.ui.g.buildings.find(b => b.type === 'green').id); await p.selectOption('#job', String(place));
   ok('sent someone to the greenhouse', await state(`mars.ui.e.jobs[${place}].some(x => x.id === ${who})`));
   if (shots) await p.screenshot({ path: shots + '/people.png' });
-  await on('close'); await on('open:menu'); await on('open:help'); await p.keyboard.press('Escape');
+  await on('close'); ok('closing the panel finishes the step', await step() === 12);
+  if (shots) await p.screenshot({ path: shots + '/guide2.png' });
+  await on('open:earth'); await on('close'); await on('guide:next');
+  ok('guide ends and is not offered again', await state(() => mars.ui.g.guide === undefined && JSON.parse(localStorage['mars1.prefs']).guided) && !await p.$('.guide'));
+  await on('open:menu'); await on('guide:start'); ok('guide can be started again', await step() >= 7 && !!await p.$('.guide')); await on('guide:end');
+  await on('open:menu'); await on('open:help'); await p.keyboard.press('Escape');
   const before = await state(() => mars.ui.g.turn);
   await on('skip'); await p.waitForTimeout(2500);
   ok('skip ahead moves on', await state(() => mars.ui.g.turn) > before);

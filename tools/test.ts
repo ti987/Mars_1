@@ -17,7 +17,7 @@
 
 // Rule checks: npm test
 import { newGame, land, siteScore, Game, Ship } from '../src/sim/state';
-import { build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, upgrade } from '../src/sim/actions';
+import { build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
 import { endTurn } from '../src/sim/turn';
 import { economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
@@ -27,6 +27,8 @@ import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
 import { position, MARS, daysAt } from '../src/sim/orbits';
 import { TROUBLES, corrections, shipAt } from '../src/sim/trouble';
+import { cannotYet, follow, readStep, stepOf } from '../src/sim/guide';
+import { dist } from '../src/sim/hex';
 import { fits } from '../src/sim/economy';
 import { migrate } from '../src/sim/state';
 declare const process: { exitCode: number };
@@ -148,6 +150,23 @@ for (const id of Object.keys(TROUBLES)) for (const spare of [0, 9]) for (const c
   const c = current(z)!;
   ok('trouble ' + id + ' always has a way out', c.options.some(o => o.can) && !/undefined|NaN/.test(c.text + c.options.map(o => o.label + o.note).join()) && choose(z, c.options.findIndex(o => o.can)) && !z.choice);
 }
+// The guide: someone who does just what it says, on ordinary sites with ice and ore near
+let calm = 0; const trips: string[] = [];
+for (const d of ['easy', 'normal', 'hard'] as const) for (let i = 0; i < 12; i++) {
+  const z = newGame(9000 + i * 7, d), near = (t: { q: number; r: number }, k: string) => Object.values(z.tiles).some(o => o.terrain === k && dist(o, t) <= 2);
+  const spot = Object.values(z.tiles).filter(t => siteScore(z, t) >= 0 && near(t, 'ice') && near(t, 'ore')).sort((a, b) => siteScore(z, a) - siteScore(z, b))[0];
+  land(z, spot.q, spot.r); z.guide = 0;
+  for (let n = 0; n < 100 && stepOf(z) && z.phase === 'play'; n++) {
+    const s = stepOf(z)!, said = s.text(z) + (s.inside?.(z) || '');
+    if (!said || /undefined|NaN/.test(said)) trips.push(s.id + ': ' + said);
+    if (s.build && !cannotYet(z, s)) { const free = Object.values(z.tiles).filter(t => !canPlace(z, s.build!, t.q, t.r)); build(z, s.build, free[n % free.length].q, free[n % free.length].r); follow(z); }
+    else if (s.id === 'research') { setResearch(z, 'recycling'); follow(z); }
+    else if (!s.done) readStep(z);
+    else { endTurn(z); if (z.choice) choose(z, current(z)!.options.findIndex(o => o.can)); follow(z); }
+  }
+  if (z.guide === undefined && z.turn <= 8 && z.people === 10 && !z.deaths && Math.min(z.stock.water, z.stock.oxygen, z.stock.food) > 5) calm++; else trips.push(`${d} ${i}: step ${stepOf(z)?.id}, month ${z.turn}`);
+}
+ok('following the guide always works out', calm === 36 && !trips.length, trips);
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

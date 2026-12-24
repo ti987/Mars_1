@@ -65,6 +65,12 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   and 1 t each) also prevents a hard landing without a pad, and becomes 2 oxygen per tonne.
   A corrected ship keeps its real path in `ship.legs`; `g.choice.ship` marks these choices,
   and `current(g)` in `events.ts` gives any open choice ready to show.
+- Guide (0.4.0, `src/sim/guide.ts`): `g.guide` = index into STEPS, absent when off. Steps are
+  done by really doing them (`done(g)`), by closing the panel they ask to open, or by "Got
+  it". The step order is what the starting stores can pay for on every difficulty; a test
+  follows it literally on 36 starts (nobody dies, ends by month 8), so run it after any
+  balance change. Offered on the title screen until finished or ended once
+  (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
 - Saves: `version` 2 (the ship fields above are optional). `migrate()` gives people to version 1 saves; keep it working.
 - Parts come only from Earth until Machining: that is the dependence to escape.
 - Ares 2 (6 people) always lands in month 6, to give the opening a deadline.
@@ -77,5 +83,5 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 
 ## Ideas not done yet
 
-A 3D view of a flight, tutorial, more events,
+A 3D view of a flight, more events,
 a second colony, touch camera hints.

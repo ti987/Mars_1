@@ -1,0 +1,75 @@
+//  This file is part of Mars 1 - a Mars colony strategy game
+//
+//    Mars 1 is free software: you can redistribute it and/or modify
+//    it under the terms of the GNU General Public License as published by
+//    the Free Software Foundation, either version 3 of the License, or
+//    (at your option) any later version.
+//
+//    Mars 1 is distributed in the hope that it will be useful,
+//    but WITHOUT ANY WARRANTY; without even the implied warranty of
+//    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//    GNU General Public License for more details.
+//
+//    You should have received a copy of the GNU General Public License
+//    along with Mars 1.  If not, see <https://www.gnu.org/licenses/>.
+//
+//  Copyright (C) 2026 Toshi Isogai
+
+// The guide for the first months: one step at a time, each done by really doing it.
+import { BUILDINGS, BuildingId } from './data';
+import { Game } from './state';
+import { canBuildType, canPlace } from './actions';
+import { dateText } from './orbits';
+import { monthsToWindow } from './transfer';
+
+export type GuideSheet = 'research' | 'people' | 'earth';
+export interface Step {
+  id: string; title: string;
+  text: (g: Game) => string;
+  /** The button to point at. */
+  point?: string;
+  build?: BuildingId;
+  /** A panel to look into, and what to say in there. */
+  sheet?: GuideSheet; inside?: (g: Game) => string;
+  /** Done when this holds. Without it, the player says so, or closes the panel. */
+  done?: (g: Game) => boolean;
+}
+const placed = (t: BuildingId) => (g: Game) => g.buildings.some(b => b.type === t) || !Object.values(g.tiles).some(x => !canPlace(g, t, x.q, x.r));
+const ready = (g: Game, t: BuildingId) => g.buildings.some(b => b.type === t && b.todo <= 0) || !g.buildings.some(b => b.type === t);
+const build = (t: BuildingId, title: string, text: (g: Game) => string): Step => ({ id: t, title, text, build: t, point: 'pick:' + t, done: placed(t) });
+const FIRST: BuildingId[] = ['solar', 'ice', 'mine', 'electro', 'green'];
+const waiting = (g: Game) => g.ships.find(s => s.name === 'Ares 2');
+
+// The order matters: the stores at the start pay for it, even on Harsh.
+export const STEPS: Step[] = [
+  build('solar', 'Power comes first', () => 'Everything here runs on electricity. In the Build list, select the Solar array, then click a lit tile.'),
+  build('ice', 'Water from the ground', () => 'Ice mines go on white ice. Every person drinks 1 water a month, and your air and food are made from it too.'),
+  build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on dark ore, keeps you building.'),
+  build('electro', 'Air to breathe', () => 'An oxygen plant splits water into air. It can stand on any open ground.'),
+  build('green', 'Food', () => 'A greenhouse turns water into food. Your botanist will look after it.'),
+  { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,
+    text: () => 'Your scientist needs a project. Open Research.', inside: () => 'Pick one. Better water recycling helps every colony early on. You can change your mind at any time.' },
+  { id: 'month', title: 'Let a month pass', point: 'month', done: g => g.buildings.some(b => b.type !== 'hub' && b.todo <= 0),
+    text: () => 'Robots, and people without a job, do the building. Click Next month until the first building is finished.' },
+  { id: 'numbers', title: 'Read the numbers', text: () => 'At the top are your stores. The small number beside each is how much it will change next month. If water, oxygen or food turns red, you have under three months left: act at once.' },
+  build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a habitat dome.`; }),
+  { id: 'life', title: 'Finish the essentials', point: 'month', done: g => FIRST.every(t => ready(g, t)),
+    text: g => 'Still to finish: ' + FIRST.filter(t => !ready(g, t)).map(t => BUILDINGS[t].name.toLowerCase()).join(', ') + '. Click a building on the map to see how it is doing.' },
+  { id: 'ares', title: 'Wait for Ares 2', point: 'skip', done: g => !waiting(g),
+    text: () => 'Skip ahead runs the months by itself and stops when something needs you. Keep an eye on "Needs attention" on the way.' },
+  { id: 'people', title: 'Meet the people', point: 'open:people', sheet: 'people',
+    text: () => 'There are more of you now. Open People to see who they are and what they do.', inside: () => 'People work best in their own field, and get better with time. Jobs are handed out for you. Select a person if you want to decide yourself. Close this when you have looked around.' },
+  { id: 'earth', title: 'Look at the way to Earth', point: 'open:earth', sheet: 'earth',
+    text: () => 'More people and parts come by ship. Open Earth to see when.',
+    inside: g => { const n = monthsToWindow(g.turn); return `Each square is a flight: lighter ones carry more. ${n ? `The next good time to leave is ${dateText(g.turn + n)}, so save money until then.` : 'Now is a good time to leave.'} A ship costs 50 M plus its load, and a few tonnes of spare fuel are wise. Close this when you have looked around.`; } },
+  { id: 'end', title: 'The rest is up to you', text: () => 'Grow to 100 people who need nothing from Earth. Soon you will want a laboratory, a second ice mine and greenhouse, and fuel cells before the first dust storm. "Needs attention" tells you what is missing, and How to play is in the menu.' },
+];
+export const stepOf = (g: Game): Step | null => (g.guide === undefined || g.phase !== 'play' ? null : STEPS[g.guide] || null);
+/** The first steps, when other advice would only distract. */
+export const early = (g: Game) => g.guide !== undefined && !!stepOf(g) && g.guide < STEPS.findIndex(s => s.id === 'ares');
+/** What keeps the player from building the thing this step asks for, if anything. */
+export const cannotYet = (g: Game, s: Step) => (s.build ? canBuildType(g, s.build) : '');
+/** Move past every step that is done. */
+export function follow(g: Game) { for (let s = stepOf(g); s; s = stepOf(g)) { if (!s.done || !s.done(g)) return; g.guide!++; } }
+/** The player has read a step, or closed its panel. */
+export function readStep(g: Game) { if (g.guide !== undefined) { g.guide++; follow(g); } if (!stepOf(g)) delete g.guide; }

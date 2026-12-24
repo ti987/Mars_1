@@ -56,6 +56,8 @@ export interface Game extends Record<string, unknown> {
   funds: number; science: number; research: TechId | null; techs: TechId[];
   storm: { left: number; strength: number } | null;
   selfStreak: number; milestones: string[];
+  /** Step of the guide for the first months, while it is on. */
+  guide?: number;
   choice: Choice | null; log: LogEntry[]; autoRepair: boolean; birthPool: number;
   history: { people: number[]; water: number[]; oxygen: number[]; food: number[] };
 }

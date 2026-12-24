@@ -126,3 +126,12 @@ h1{font-size:clamp(72px,15vw,190px);line-height:.85;font-weight:600;letter-spaci
 
 .ahead th,.ahead td{font-weight:400;text-align:left;padding:5px 8px 5px 0}.ahead th{font-size:14px;color:var(--soft)}
 .off{fill:none;stroke:#ff8f8f;stroke-width:2}.sheet.end .scroll{display:grid;gap:12px}.sheet.end .orbits{height:clamp(180px,34vh,320px)}.aboard{color:var(--soft)}.key i.k-off,.key i.k-route{width:22px;height:0;vertical-align:4px;border-top:2px solid #ff8f8f;margin:0 4px 0 0}.key i.k-route{border-top:2px dashed var(--go)}
+.guide{top:76px;left:286px;right:324px;max-width:520px;margin:0 auto;border:2px solid var(--blue);z-index:1}.guide p{margin:4px 0 10px}.guide div{display:flex;align-items:center;gap:8px}.guide small{margin-left:auto;color:var(--soft)}.guide button{padding:6px 12px}
+#ui .point{box-shadow:0 0 0 3px var(--blue),0 0 18px 4px #6db9ee90;animation:point 1.4s ease-in-out infinite alternate}@keyframes point{to{box-shadow:0 0 0 3px var(--blue),0 0 4px 0 #6db9ee40}}
+.hint{border:2px solid var(--blue);border-radius:8px;padding:10px 14px;max-width:none!important}
+.check{display:flex;align-items:center;gap:10px;text-align:left}.check i{width:18px;height:18px;border:2px solid var(--blue);border-radius:4px;flex:none}.check[aria-checked=true] i{background:var(--blue);box-shadow:inset 0 0 0 3px #12303c}
+@media(max-width:1250px){.guide{top:62px}}
+@media(max-width:900px){.guide{top:122px;left:8px;right:8px}.guided .side:has(.advice),.guided .side:has(.goalbox){display:none}}
+@media(prefers-reduced-motion:reduce){#ui .point{animation:none}}
+.guided .dock .hot{box-shadow:none}.palette .scroll{margin-left:-6px;padding-left:6px}
+.check[aria-checked=true] i{box-shadow:none;position:relative}.check[aria-checked=true] i::after{content:"";position:absolute;left:4px;top:0;width:5px;height:10px;border:solid #0b1c23;border-width:0 2.500px 2.500px 0;rotate:45deg}
