@@ -16,9 +16,9 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // A plain rule-following player, used to test that the game can be won.
-import { BUILDINGS, BuildingId, SKILL_ORDER, TECH_ORDER } from './data';
+import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SKILL_ORDER, TECH_ORDER } from './data';
 import { Building, Game, land, siteScore } from './state';
-import { build, canBuildType, canPlace, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
+import { setCrop, build, canBuildType, canPlace, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
 import { economy, needs } from './economy';
 import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -36,7 +36,9 @@ export function botTurn(g: Game) {
   const units = (type: BuildingId) => full(type).reduce((n, b) => n + b.level + (b.upgrading ? 1 : 0), 0);
   const coming = g.ships.filter(s => s.due - g.turn <= 8).reduce((n, s) => n + (s.cargo.crew || 0), 0);
   const people = g.people + coming, per = people / Math.max(1, g.people), need = needs(g);
-  const e = economy(g);
+  const e = economy(g), grown = (c: CropId) => full('green').filter(b => b.crop === c || !b.crop && c === 'potato').length;
+  // Vary the diet: a new greenhouse gets the crop grown least.
+  for (const b of g.buildings) if (b.type === 'green' && b.todo > 0 && !b.crop && full('green').length > 1) setCrop(g, b, [...CROP_ORDER].sort((x, y) => grown(x) - grown(y))[0]);
   const add = (type: BuildingId): boolean => {
     const spots = Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r));
     const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough');
@@ -50,16 +52,16 @@ export function botTurn(g: Game) {
   if (busy.reduce((n, b) => n + b.todo, 0) > e.work * 3) return;
   const pending = (t: BuildingId) => busy.some(b => b.type === t);
   const drill = g.techs.includes('drilling') ? 1.4 : 1, crop = g.techs.includes('crops') ? 1.35 : 1;
-  const wantFood = need.food * per * 1.12 / (7 * crop), greens = units('green');
+  const wantFood = need.food * per * 1.12 / (6.5 * crop), greens = units('green');
   const wantAir = Math.max(0, need.oxygen * per * 1.12 - greens * 2) / 11;
   const wantWater = (need.water * per * 1.15 + wantFood * 3 + wantAir * 6 + units('park')) / (12 * drill);
   const list: [boolean, BuildingId][] = [
-    [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && g.stock.parts > 20 ? 'reactor' : 'solar'],
+    [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && Math.min(g.stock.mech, g.stock.elec) > 10 ? 'reactor' : units('solar') > 3 * units('wind') + 3 ? 'wind' : 'solar'],
     [units('ice') < wantWater, 'ice'], [units('electro') < wantAir, 'electro'], [units('mine') < 1, 'mine'], [greens < wantFood, 'green'],
     [e.housing < people && !pending('habitat') && !pending('tube'), g.techs.includes('tubes') && Object.values(g.tiles).some(t => !canPlace(g, 'tube', t.q, t.r)) ? 'tube' : 'habitat'],
     [units('lab') < 1 + Math.floor(g.people / 14), 'lab'],
     [units('mine') < 1 + Math.floor(g.people / 9), 'mine'],
-    [units('shop') < Math.ceil(g.people / 25), 'shop'],
+    [units('shop') < Math.ceil(g.people / 35), 'shop'], [units('fab') < Math.ceil(g.people / 35), 'fab'],
     [units('battery') < 1 + Math.floor(g.people / 25), 'battery'],
     [units('med') < Math.ceil(g.people / 30), 'med'],
     [units('depot') < Math.floor(g.people / 16), 'depot'], [full('pad').length < 1 && g.people >= 10, 'pad'],
@@ -72,9 +74,10 @@ export function botTurn(g: Game) {
   }
   if (windowOpen(g.turn)) for (let n = 0; n < 6; n++) {
     const way = bestFlight(g.turn), room = economy(g).housing - g.people - g.ships.reduce((k, s) => k + (s.cargo.crew || 0), 0) + 10;
-    const m: Manifest = { crew: Math.max(0, Math.min(15, room)), parts: 0 };
-    m.parts = Math.min(10, Math.floor((way.cargo - SPARE - m.crew! * 2) / 2));
-    while (shipCost(g, m, SPARE).price > g.funds && m.parts! > 2) m.parts!--;
+    const m: Manifest = { crew: Math.max(0, Math.min(15, room)), mech: 0, elec: 0 };
+    const lots = Math.min(5, Math.floor((way.cargo - SPARE - m.crew! * 2) / 3));
+    m.mech = m.elec = Math.max(0, lots);
+    while (shipCost(g, m, SPARE).price > g.funds && m.mech! > 1) { m.mech!--; m.elec!--; }
     // Send first the skills that are short, then a mix.
     const team: Team = {}; let left = m.crew!;
     for (const s of SKILL_ORDER) { const k = Math.min(left, Math.max(0, jobsFor(g, s) - countSkill(g.crew, s))); team[s] = k; left -= k; }

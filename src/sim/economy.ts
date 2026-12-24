@@ -17,7 +17,7 @@
 
 // One month of the colony, worked out without changing anything. The screen
 // uses it as the forecast and endTurn() applies it, so the two always agree.
-import { Amounts, BUILDINGS, LEVEL_CREW, LEVEL_OUT, LEVEL_POWER, RANK_BUILD, RANK_WORK, SKILLS, STOCKS, Stock } from './data';
+import { Amounts, BUILDINGS, CROPS, CropId, LEVEL_CREW, LEVEL_OUT, LEVEL_POWER, RANK_BUILD, RANK_WORK, SKILLS, STOCKS, Stock } from './data';
 import { Building, Game, has, running } from './state';
 import { Person, canWork } from './people';
 import { sunlight } from './orbits';
@@ -31,6 +31,8 @@ export interface Economy {
   cap: Record<Stock, number>; delta: Record<Stock, number>;
   /** Share of people's needs that was not met, 0..1. */
   short: { water: number; oxygen: number; food: number };
+  /** Different crops that make a real share of the harvest. */
+  variety: CropId[];
   housing: number; science: number; morale: number; care: number; productivity: number;
   work: number; run: Record<number, RunState>;
   /** Who works where, and who has no job and helps with construction. */
@@ -40,6 +42,11 @@ export interface Economy {
 export function needs(g: Game) {
   return { water: g.people * (has(g, 'recycling') ? 0.7 : 1), oxygen: g.people * (has(g, 'closedair') ? 0.7 : 1), food: g.people };
 }
+export const cropOf = (b: Building): CropId => b.crop || 'potato';
+/** What a building uses and makes at level 1; for a greenhouse that depends on the crop. */
+export const recipe = (b: Building): { power?: number; uses?: Amounts; makes?: Amounts; health?: number; morale?: number } => (b.type === 'green' ? CROPS[cropOf(b)] : BUILDINGS[b.type]);
+/** The strongest winds come with the dust. */
+export const windFactor = (g: Game) => (g.storm ? 1.6 + g.storm.strength : 1);
 export function crewOf(b: Building): number {
   return Math.ceil((BUILDINGS[b.type].workers || 0) * LEVEL_CREW[b.level]);
 }
@@ -56,9 +63,9 @@ export function solarFactor(g: Game): number {
   return f;
 }
 export function powerOf(g: Game, b: Building): number {
-  const p = BUILDINGS[b.type].power || 0;
+  const p = recipe(b).power || 0;
   if (p <= 0) return p * LEVEL_POWER[b.level];
-  return p * LEVEL_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : 1);
+  return p * LEVEL_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : BUILDINGS[b.type].wind ? windFactor(g) : 1);
 }
 
 export const fits = (p: Person, b: Building) => !!p.skill && SKILLS[p.skill].at.includes(b.type);
@@ -120,9 +127,14 @@ export function economy(g: Game): Economy {
     short[s] = want[s] > 0 ? 1 - got / want[s] : 0;
     now[s] -= got;
   };
+  const harvest: Partial<Record<CropId, number>> = {};
   const work1 = (b: Building, later: Amounts) => {
-    const d = BUILDINGS[b.type], f = outputFactor(g, b), lift = boost(b);
+    const d = { ...BUILDINGS[b.type], ...recipe(b) }, f = outputFactor(g, b), lift = boost(b);
     let rate = 1, why = '';
+    if (b.grow) {                            // young plants drink, but give nothing yet
+      const got = Math.min(now.water, d.uses!.water! * f); now.water -= got;
+      run[b.id] = { rate: 0, why: 'New crop growing', boost: lift }; return;
+    }
     // Making something that would only spill: run just enough to fill up.
     const goods = Object.keys(d.makes || {}) as Stock[];
     if (goods.length) {
@@ -138,6 +150,7 @@ export function economy(g: Game): Economy {
     for (const s of Object.keys(d.uses || {}) as Stock[]) now[s] -= d.uses![s]! * f * rate;
     for (const s of goods)
       now[s] += d.makes![s]! * f * rate * lift * (s === 'food' && has(g, 'crops') ? 1.35 : 1);
+    if (b.type === 'green') harvest[cropOf(b)] = (harvest[cropOf(b)] || 0) + d.makes!.food! * f * lift;
     if (d.science) science += d.science * f * lift;
     if (d.morale) morale += d.morale * f * rate;
     if (d.health) care += d.health * f * lift;
@@ -157,12 +170,13 @@ export function economy(g: Game): Economy {
   eat('oxygen'); eat('food');
   for (const b of powered) if (!['ice', 'green', 'electro'].includes(b.type)) work1(b, {});
 
+  const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);
   const delta = {} as Record<Stock, number>;
   for (const s of STOCKS) delta[s] = Math.min(Math.max(now[s], 0), Math.max(cap[s], g.stock[s])) - g.stock[s];
   return {
     powerMade: made, powerUsed: used, charge: Math.max(0, Math.min(chargeMax, g.charge + made - used)), chargeMax,
     crewNeeded, crewUsed: able.length - free, idle: free, cap, delta, short,
-    housing, science, morale, care, productivity,
+    variety, housing, science, morale, care, productivity,
     work: 4 + (has(g, 'robots') ? 5 : 0) + rest.reduce((n, p) => n + RANK_BUILD[p.skill === 'builder' ? p.rank : 0], 0) * productivity, run,
     jobs, free: rest,
   };

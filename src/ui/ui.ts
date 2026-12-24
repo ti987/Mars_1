@@ -15,10 +15,10 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
-import { Game, Tile, buildingAt, has, land, migrate, newGame, running, siteScore } from '../sim/state';
-import { Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, upgrade } from '../sim/actions';
+import { CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
+import { Building, Game, Tile, buildingAt, has, land, migrate, newGame, running, siteScore } from '../sim/state';
+import { cropOf, recipe, Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
+import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, faultOf, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { dateText } from '../sim/orbits';
@@ -56,6 +56,7 @@ export class UI {
   private prefs = { music: 0.6, sfx: 0.7, night: true, guided: false };
   private guiding = true;            // offer the guide with a new colony
   private pointed = -1;              // step whose button was last brought into view
+  private cropsOpen = false;
   private thumbs: Record<string, string>;
   private toast = ''; private toastTimer = 0;
   private confirmNew = false;
@@ -241,6 +242,8 @@ export class UI {
       case 'skip': this.skip(); break;
       case 'unselect': this.selected = null; this.scene.select(null); this.draw(); break;
       case 'onoff': if (b) { b.on = !b.on; this.sound.play('click'); this.changed(); this.draw(); } break;
+      case 'crops': this.cropsOpen = !this.cropsOpen; this.draw(); break;
+      case 'crop': if (b && setCrop(g, b, arg as CropId)) { this.sound.play('place'); this.changed(); this.draw(); } break;
       case 'upgrade': if (b && upgrade(g, b)) { this.sound.play('place'); this.changed(); this.draw(); } break;
       case 'repair': if (b && repair(g, b)) { this.sound.play('done'); this.changed(); this.draw(); } break;
       case 'demolish': if (b && demolish(g, b)) { this.sound.play('thud'); this.changed(); this.draw(); } break;
@@ -375,7 +378,7 @@ export class UI {
     const cell = (icon: string, label: string, value: string, sub: string, tone = '', title = '') => `<div class="cell ${tone}" title="${esc(title || label)}" ${icon === 'people' ? 'data-do="open:people" role="button" tabindex="0"' : ''}>${ICON[icon]}<div><b>${value}</b><small>${sub}</small></div><span>${label}</span></div>`;
     const stock = (s: Stock) => {
       const life = s === 'water' || s === 'oxygen' || s === 'food', d = e.delta[s], left = d < 0 ? g.stock[s] / -d : 99;
-      return cell(s, CARGO[s].name, n0(g.stock[s]) + `<i>/${n0(e.cap[s])}</i>`, signed(d), life && (left < 3 || e.short[s as 'water'] > 0.01) ? 'bad' : life && left < 8 ? 'warn' : '', `${CARGO[s].name}: ${n0(g.stock[s])} of ${n0(e.cap[s])}, ${signed(d)} a month`);
+      return cell(s, s === 'mech' ? 'Mechanical' : s === 'elec' ? 'Electrical' : CARGO[s].name, n0(g.stock[s]) + `<i>/${n0(e.cap[s])}</i>`, signed(d), life && (left < 3 || e.short[s as 'water'] > 0.01) ? 'bad' : life && left < 8 ? 'warn' : '', `${CARGO[s].name}: ${n0(g.stock[s])} of ${n0(e.cap[s])}, ${signed(d)} a month${s === 'food' && e.variety.length ? '. From ' + e.variety.map(c => CROPS[c].name.toLowerCase()).join(', ') : ''}`);
     };
     const spare = e.powerMade - e.powerUsed;
     return `<header class="bar"><div class="when"><b>${dateText(g.turn)}</b><small>Month ${g.turn}${g.storm ? ', dust storm' : ''}</small></div>
@@ -391,7 +394,7 @@ export class UI {
     const g = this.g, groups = ['Life support', 'Power', 'People', 'Industry'];
     return `<nav class="card palette" aria-label="Build"><header><h2>Build</h2><button class="x" data-do="palette" aria-label="Close">${ICON.close}</button></header><div class="scroll" data-scroll="build">${groups.map(k => `<h3>${k}</h3><div class="tiles">${BUILD_ORDER.filter(b => BUILDINGS[b].group === k).map(b => {
       const d = BUILDINGS[b], locked = !!d.tech && !has(g, d.tech), why = canBuildType(g, b);
-      return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : `<span class="${g.stock.metals < d.metals ? 'bad' : ''}">${ICON.metals}${d.metals}</span><span class="${g.stock.parts < d.parts ? 'bad' : ''}">${ICON.parts}${d.parts}</span>`}</small></button>`;
+      return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : `<span class="${g.stock.metals < d.metals ? 'bad' : ''}">${ICON.metals}${d.metals}</span>${d.mech ? `<span class="${g.stock.mech < d.mech ? 'bad' : ''}">${ICON.mech}${d.mech}</span>` : ''}${d.elec ? `<span class="${g.stock.elec < d.elec ? 'bad' : ''}">${ICON.elec}${d.elec}</span>` : ''}`}</small></button>`;
     }).join('')}</div>`).join('')}</div></nav>`;
   }
   /** One line of numbers for a new building. */
@@ -416,7 +419,7 @@ export class UI {
   }
   private goals() {
     const g = this.g, ok = selfSufficient(g, this.e), goal = (done: boolean, text: string) => `<li class="${done ? 'done' : ''}">${text}</li>`;
-    return `<h2>Goal: live without Earth</h2><ul class="goals">${goal(g.people >= GOAL_PEOPLE, `${g.people} of ${GOAL_PEOPLE} people`)}${goal(ok.food, 'Water, air and food hold steady')}${goal(ok.power, 'Power covers every need')}${goal(ok.parts, 'A machine shop makes parts')}${goal(g.selfStreak >= GOAL_MONTHS, `All of it for ${GOAL_MONTHS} months${g.selfStreak ? ` (${Math.min(g.selfStreak, GOAL_MONTHS)} so far)` : ''}`)}</ul>`;
+    return `<h2>Goal: live without Earth</h2><ul class="goals">${goal(g.people >= GOAL_PEOPLE, `${g.people} of ${GOAL_PEOPLE} people`)}${goal(ok.food, 'Water, air and food hold steady')}${goal(ok.power, 'Power covers every need')}${goal(ok.parts, 'Both kinds of parts made here')}${goal(g.selfStreak >= GOAL_MONTHS, `All of it for ${GOAL_MONTHS} months${g.selfStreak ? ` (${Math.min(g.selfStreak, GOAL_MONTHS)} so far)` : ''}`)}</ul>`;
   }
   private tileCard(t: Tile) {
     const g = this.g, b = buildingAt(g, t.q, t.r), x = `<button class="x" data-do="unselect" aria-label="Close">${ICON.close}</button>`;
@@ -424,7 +427,7 @@ export class UI {
       const fit = canPlace(g, 'solar', t.q, t.r);
       return `<aside class="card side"><header><h2>${TERRAIN_NAME[t.terrain]}</h2>${x}</header><p>${TERRAIN_NOTE[t.terrain]}</p>${t.terrain === 'ice' || t.terrain === 'ore' ? `<p>Yield here is ${n0(t.rich * 100)}% of normal.</p>` : ''}${fit && t.terrain !== 'mountain' && t.terrain !== 'crater' ? `<p class="warn">${fit}.</p>` : ''}</aside>`;
     }
-    const d = BUILDINGS[b.type], run = this.e.run[b.id], live = running(b), upWhy = canUpgrade(g, b), up = b.level < MAX_LEVEL ? buildCost(b.type, b.level + 1) : null;
+    const d = { ...BUILDINGS[b.type], ...recipe(b), name: BUILDINGS[b.type].name }, run = this.e.run[b.id], live = running(b), upWhy = canUpgrade(g, b), up = b.level < MAX_LEVEL ? buildCost(b.type, b.level + 1) : null;
     const f = outputFactor(g, b) * (run?.rate ?? 0), crew = crewOf(b), p = powerOf(g, b), rows: string[] = [];
     const row = (k: string, v: string) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
     if (live) {
@@ -436,13 +439,22 @@ export class UI {
     }
     const can = b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
     const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
-    return `<aside class="card side"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? 'Level ' + b.level : 'Under construction'}</small></div>${x}</header>
+    return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? 'Level ' + b.level : 'Under construction'}</small></div>${x}</header>
       <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? 'Upgrade' : 'Construction'}: ${Math.ceil(b.todo)} work left</span></div>` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' ? 'info' : 'warn'}">${esc(run.why)}.</p>` : ''}<dl>${rows.join('')}</dl>${crewList}<div class="acts">
-      ${b.broken ? `<button class="go" data-do="repair" ${g.stock.parts < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} parts"` : ''}>Repair <small>${ICON.parts}${repairCost(b)}</small></button>` : ''}
-      ${up && live && b.type !== 'hub' && b.type !== 'pad' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Upgrade <small>${ICON.metals}${up.metals} ${ICON.parts}${up.parts}</small></button>` : ''}
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${months(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${crewList}<div class="acts">
+      ${b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
+      ${up && live && b.type !== 'hub' && b.type !== 'pad' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Upgrade <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
       ${b.type !== 'hub' ? `<button data-do="demolish">${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : 'Take down, half refund'}</button>` : ''}</div></aside>`;
+  }
+  /** Pictures of what this greenhouse could grow. */
+  private crops(b: Building) {
+    const fresh = b.todo > 0 && !b.upgrading, now = cropOf(b), v = this.e.variety.length, back = b.before?.turn === this.g.turn ? b.before.crop : null;
+    const list = CROP_ORDER.map(c => {
+      const d = CROPS[c], many = this.g.buildings.filter(x => x.type === 'green' && cropOf(x) === c).length;
+      return `<button data-do="crop:${c}" aria-pressed="${c === now}"><img src="${this.thumbs['green:' + c]}" alt=""><span><b>${d.name}</b><small>${ICON.food}${d.makes.food} ${ICON.water}\u2212${d.uses.water} ${d.makes.oxygen ? ICON.oxygen + '+' + d.makes.oxygen : ''} ${ICON.power}\u2212${-d.power}</small><small>${d.note}${many ? ` ${many} growing.` : ''}</small></span></button>`;
+    }).join('');
+    return `<details class="crops" ${fresh || this.cropsOpen ? 'open' : ''}><summary data-do="crops">Grows ${CROPS[now].name.toLowerCase()} <small>Change</small></summary><p class="info">${fresh ? 'Free to change until it is built.' : `A new crop takes ${SOW} months to its first harvest.${back && back !== now ? ' Changed your mind? Going back this month costs nothing.' : ''}`} ${v > 1 ? `Your people eat ${v} crops.` : ''} Three or more lift spirits; just one wears people down.</p>${list}</details>`;
   }
   private dock() {
     const g = this.g, wait = monthsToWindow(g.turn), b = (go: string, icon: string, label: string, sub: string, on = false) => `<button data-do="${go}" class="${on ? 'hot' : ''}">${ICON[icon]}<span><b>${label}</b><small>${sub}</small></span></button>`;
@@ -528,9 +540,11 @@ export class UI {
     return `<p>Grow a landing party of four into a colony of ${GOAL_PEOPLE} that needs nothing from Earth. Each turn is one month.</p>
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is next month's change.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so add a habitat before then. An ore mine keeps you building.</p>
+      <h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
+      <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last. Anyone without a job helps with construction.</p>
-      <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen. Parts come from Earth until you research machining.</p>
-      <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Fuel cells and reactors carry you through.</p>
+      <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen.</p>
+      <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Wind turbines are weak on most days but strong then. Fuel cells and reactors carry you through as well.</p>
       <h3>Keys</h3><dl class="keys"><dt>Space</dt><dd>Next month</dd><dt>F</dt><dd>Skip ahead</dd><dt>B, R, P, E, L</dt><dd>Build, research, people, Earth, log</dd><dt>Shift-click</dt><dd>Keep building the same thing</dd><dt>Esc</dt><dd>Cancel or close</dd></dl>`;
   }
 }

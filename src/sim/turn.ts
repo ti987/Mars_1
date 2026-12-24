@@ -15,9 +15,9 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
+import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
 import { Building, Game, Ship, has, running, say } from './state';
-import { Economy, economy, fits, needs } from './economy';
+import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { stormSeason } from './orbits';
 import { landingHealth, windowOpen } from './transfer';
@@ -41,7 +41,9 @@ const MILESTONES: { id: string; text: string; funds: number; test: (g: Game, e: 
   { id: 'storm', text: 'Survived a dust storm', funds: 15, test: g => !!g.stormsPassed },
   { id: 'p25', text: 'A village of 25', funds: 25, test: g => g.people >= 25 },
   { id: 'born', text: 'The first Martian is born', funds: 25, test: g => g.births > 0 },
-  { id: 'parts', text: 'First parts made on Mars', funds: 25, test: (g, e) => g.buildings.some(b => b.type === 'shop' && e.run[b.id]?.rate > 0) },
+  { id: 'parts', text: 'First mechanical parts made on Mars', funds: 25, test: (g, e) => g.buildings.some(b => b.type === 'shop' && e.run[b.id]?.rate > 0) },
+  { id: 'elec', text: 'First electronics made on Mars', funds: 25, test: (g, e) => g.buildings.some(b => b.type === 'fab' && e.run[b.id]?.rate > 0) },
+  { id: 'diet', text: 'Three crops on the table', funds: 15, test: (_g, e) => e.variety.length >= 3 },
   { id: 'p50', text: 'A town of 50', funds: 40, test: g => g.people >= 50 },
   { id: 'p75', text: 'Seventy-five strong', funds: 40, test: g => g.people >= 75 },
 ];
@@ -51,14 +53,16 @@ const lifeSupportOk = (g: Game, e: Economy) => {
   const n = needs(g);
   return (['water', 'oxygen', 'food'] as const).every(s => e.short[s] === 0 && (e.delta[s] >= -0.01 || g.stock[s] + e.delta[s] > e.cap[s] * 0.85) && n[s] > 0);
 };
-/** Living off the land: nothing vital falling, power covered, and parts made here. */
+/** Living off the land: nothing vital falling, power covered, and both kinds of parts made here. */
 export function selfSufficient(g: Game, e: Economy): { food: boolean; power: boolean; parts: boolean } {
   return {
     food: lifeSupportOk(g, e),
     power: e.powerMade >= e.powerUsed - 0.01,
-    parts: g.buildings.some(b => b.type === 'shop' && running(b) && !b.broken),
+    parts: (['shop', 'fab'] as const).every(t => g.buildings.some(b => b.type === t && running(b) && !b.broken)),
   };
 }
+/** People tire of eating one thing, once the novelty of Mars wears off. */
+export const dietMorale = (g: Game, e: Economy) => (g.turn < 15 ? Math.max(0, VARIETY[e.variety.length]) : VARIETY[e.variety.length]);
 export const income = (g: Game) => (7 + g.people * 0.13 + g.milestones.length * 0.4) * DIFFICULTY[g.difficulty].funds;
 
 export function endTurn(g: Game): Report {
@@ -77,7 +81,7 @@ export function endTurn(g: Game): Report {
   g.health += (oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0)
     - oxygen * 65 - water * 40 - food * 22 - crowd * 9;
   g.health = Math.max(0, Math.min(100, g.health));
-  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) - crowd * 45 - (g.storm ? 8 : 0)
+  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) + dietMorale(g, e) - crowd * 45 - (g.storm ? 8 : 0)
     - (food + water + oxygen > 0.01 ? 25 : 0) - (g.health < 50 ? 12 : 0);
   g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * 0.18;
   if (g.health < 30) {
@@ -87,7 +91,7 @@ export function endTurn(g: Game): Report {
     const why = oxygen > 0.01 ? 'There was not enough air.' : water > 0.01 ? 'There was not enough water.' : food > 0.01 ? 'There was not enough food.' : 'Their health was too poor.';
     say(g, namesOf(gone) + (rep.died === 1 ? ' has' : ' have') + ' died. ' + why, 'bad');
   }
-  if (g.people >= 8 && g.people < e.housing && g.health > 60 && g.morale > 55 && e.care > 0) {
+  if (g.people >= 8 && g.people < e.housing && g.health > 60 && g.morale > 55 && g.buildings.some(b => b.type === 'med' && e.run[b.id]?.rate > 0)) {
     g.birthPool += g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1);
     while (g.birthPool >= 1) {
       g.birthPool--; g.births++; rep.born++;
@@ -101,6 +105,8 @@ export function endTurn(g: Game): Report {
   const site = g.buildings.some(b => b.todo > 0);
   for (const b of g.buildings) for (const p of e.jobs[b.id] || []) if (fits(p, b) && e.run[b.id].rate > 0) learn(g, p);
   if (site) for (const p of e.free) if (p.skill === 'builder') learn(g, p);
+
+  for (const b of g.buildings) if (b.grow && e.run[b.id]?.why === 'New crop growing' && !--b.grow) say(g, `The ${CROPS[cropOf(b)].name.toLowerCase()} are ready to harvest.`, 'good');
 
   // Construction: finish things in the order they were started.
   let work = e.work;
@@ -144,10 +150,12 @@ export function endTurn(g: Game): Report {
   for (const b of g.buildings) {
     if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot') continue;
     if (chance(g, 0.016 * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
-      b.broken = true;
-      if (g.autoRepair && repair(g, b)) { say(g, BUILDINGS[b.type].name + ' broke down and was fixed with ' + repairCost(b) + ' parts.'); continue; }
+      const d = BUILDINGS[b.type];
+      b.broken = true; b.fault = rand(g) * (d.mech + d.elec) < d.mech ? 'mech' : 'elec';
+      const need = repairCost(b), kind = CARGO[b.fault].name.toLowerCase();
+      if (g.autoRepair && repair(g, b)) { say(g, BUILDINGS[b.type].name + ' broke down and was fixed with ' + need + ' ' + kind + '.'); continue; }
       rep.broke.push(b);
-      say(g, BUILDINGS[b.type].name + ' has broken down.', 'bad');
+      say(g, BUILDINGS[b.type].name + ' has broken down. It needs ' + need + ' ' + kind + '.', 'bad');
     }
   }
   if (g.autoRepair) for (const b of g.buildings) if (b.broken && !rep.broke.includes(b)) repair(g, b);

@@ -16,8 +16,8 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What needs the player's attention, most urgent first.
-import { BUILDINGS, TECH_ORDER } from './data';
-import { Game } from './state';
+import { BUILDINGS, CARGO, CROPS, TECH_ORDER } from './data';
+import { Game, running } from './state';
 import { Economy, fits } from './economy';
 import { canResearch } from './actions';
 import { stormSeason } from './orbits';
@@ -51,6 +51,9 @@ export function advice(g: Game, e: Economy): Advice[] {
   else if (monthsToWindow(g.turn) <= 3) out.push({ tone: 'info', text: 'The next good launch window opens in ' + plural(monthsToWindow(g.turn), 'month') + '.', open: 'earth' });
   const off = Object.entries(e.jobs).reduce((n, [id, list]) => { const b = g.buildings.find(x => x.id === Number(id))!; return n + list.filter(p => !fits(p, b)).length; }, 0);
   if (off >= 3 && off * 3 > e.crewUsed) out.push({ tone: 'info', text: plural(off, 'person').replace('persons', 'people') + ' working outside their field. See which skills are missing.', open: 'people' });
+  const farms = g.buildings.filter(b => b.type === 'green' && running(b));
+  if (g.turn >= 12 && farms.length > 1 && e.variety.length === 1 && !farms.some(b => b.grow)) out.push({ tone: 'info', text: `Everyone eats nothing but ${CROPS[e.variety[0]].name.toLowerCase()}, and they are tired of it. Plant something else in one greenhouse.`, tile: farms[farms.length - 1] });
+  for (const s of ['mech', 'elec'] as const) if (g.stock[s] < 4 && e.delta[s] <= 0) out.push({ tone: 'info', text: `Only ${Math.floor(g.stock[s])} ${CARGO[s].name.toLowerCase()} left for building and repairs.`, open: 'earth' });
   if (!g.research && TECH_ORDER.some(t => !canResearch(g, t))) out.push({ tone: 'info', text: 'Nothing is being researched.', open: 'research' });
   if (!g.storm && stormSeason(g.turn) && e.chargeMax < 60) out.push({ tone: 'info', text: 'It is dust storm season. Fuel cells carry you through the dark.' });
   if (e.idle >= 3 && !g.buildings.some(b => b.todo > 0)) out.push({ tone: 'info', text: plural(e.idle, 'person').replace('persons', 'people') + ' without a job. Build something.', open: 'build' });

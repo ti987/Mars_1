@@ -35,7 +35,7 @@ for (const d of Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]) {
         endTurn(g);
         if (trace && i === 0 && !idle && d === 'normal' && g.turn % 6 === 0) {
           const e = economy(g), s = g.stock;
-          console.log(g.turn, 'people', g.people + '/' + e.housing, 'W', s.water | 0, 'O', s.oxygen | 0, 'F', s.food | 0, 'M', s.metals | 0, 'P', s.parts | 0,
+          console.log(g.turn, 'people', g.people + '/' + e.housing, 'W', s.water | 0, 'O', s.oxygen | 0, 'F', s.food | 0, 'M', s.metals | 0, 'P', s.mech | 0, s.elec | 0, 'crops', e.variety.length,
             'pow', e.powerMade | 0, e.powerUsed | 0, 'crew', e.crewNeeded, 'fund', g.funds | 0, 'h', g.health | 0, 'm', g.morale | 0, 'tech', g.techs.length, 'bld', g.buildings.length);
         }
       }

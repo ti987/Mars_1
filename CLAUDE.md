@@ -71,8 +71,20 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   follows it literally on 36 starts (nobody dies, ends by month 8), so run it after any
   balance change. Offered on the title screen until finished or ended once
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
-- Saves: `version` 2 (the ship fields above are optional). `migrate()` gives people to version 1 saves; keep it working.
-- Parts come only from Earth until Machining: that is the dependence to escape.
+- Saves: `version` 3. `migrate()` gives people to version 1 saves and splits `parts` in
+  version 1 and 2 saves; keep both working.
+- Variety (0.5.0, the user found food and parts too simple):
+  - Crops (`CROPS` in `data.ts`): one food store, but each greenhouse grows `b.crop` (absent =
+    potato, the old numbers). Always read a building's inputs and outputs with `recipe(b)`,
+    not `BUILDINGS`. A change costs `SOW` months without harvest (`b.grow`), free while
+    unbuilt or when undone the same month (`b.before`). `e.variety` = crops with at least 8%
+    of the harvest; `VARIETY` turns that into morale, with no penalty before month 15. The
+    fungus event hits one crop everywhere, so a mix is safer.
+  - Parts: stocks `mech` and `elec`. Breakdowns pick `b.fault` weighted by the building's own
+    cost. Shops: `shop` (Machining) and `fab` (Electronics, needs Machining); the goal needs both.
+  - Wind turbine: 5 power, 2-2.5 times that in a storm.
+- Parts come only from Earth until Machining and Electronics: that is the dependence to escape.
+- Balance with 0.5.0, same runs: Calm 24 (month 84), Standard 24 (107), Harsh 24 (133).
 - Ares 2 (6 people) always lands in month 6, to give the opening a deadline.
 - Life support is staffed and powered first (`priority` in `data.ts`).
 - Balance with 0.3.0, same runs: Calm 24 (month 85), Standard 24 (87), Harsh 23 (117).

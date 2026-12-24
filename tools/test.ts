@@ -17,11 +17,11 @@
 
 // Rule checks: npm test
 import { newGame, land, siteScore, Game, Ship } from '../src/sim/state';
-import { build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
-import { endTurn } from '../src/sim/turn';
-import { economy } from '../src/sim/economy';
+import { setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
+import { dietMorale, endTurn } from '../src/sim/turn';
+import { cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
-import { STOCKS, TECHS, TechId } from '../src/sim/data';
+import { CropId, STOCKS, TECHS, TechId } from '../src/sim/data';
 import { EVENTS, choose, current } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
@@ -58,7 +58,7 @@ ok('ice mine needs ice', Object.values(g.tiles).every(x => canPlace(g, 'ice', x.
 const s = build(g, 'solar', t.q, t.r)!;
 for (let i = 0; i < 3 && s.todo; i++) endTurn(g);
 ok('construction finishes', s.todo === 0);
-g.stock.metals = g.stock.parts = 90;
+g.stock.metals = g.stock.mech = g.stock.elec = 90;
 ok('upgrade to 2, not 3', upgrade(g, s) && s.upgrading);
 for (let i = 0; i < 4 && s.todo; i++) endTurn(g);
 ok('level 2', s.level === 2 && canUpgrade(g, s).includes('Modular'));
@@ -102,9 +102,9 @@ const ahead = windowsAhead(0, 8);
 ok('windows differ: quick flights in 2050 carry far more than in 2041', ahead.length === 8 && ahead[6].quick > 3 * ahead[2].quick, ahead.map(x => x.quick));
 ok('quick flights carry less', flight(w.depart, 5).cargo < w.cargo);
 ok('too heavy refused', canLaunch(k, k.turn, w.months, { crew: 40 }).startsWith('Too heavy'));
-ok('launch', launch(k, k.turn, w.months, { crew: 5, parts: 2 }, { doctor: 2, builder: 3 }) && k.ships[1].due === k.turn + w.months && k.ships[1].aboard.filter(p => p.skill === 'doctor').length === 2);
+ok('launch', launch(k, k.turn, w.months, { crew: 5, mech: 2 }, { doctor: 2, builder: 3 }) && k.ships[1].due === k.turn + w.months && k.ships[1].aboard.filter(p => p.skill === 'doctor').length === 2);
 const cash = k.funds;
-ok('book ahead and call off', launch(k, k.turn + 1, 8, { parts: 2 }) && cancelShip(k, k.ships[2].id) && k.funds === cash && !cancelShip(k, k.ships[1].id));
+ok('book ahead and call off', launch(k, k.turn + 1, 8, { elec: 2 }) && cancelShip(k, k.ships[2].id) && k.funds === cash && !cancelShip(k, k.ships[1].id));
 
 // People
 const v = started(9); for (let i = 0; i < 60; i++) { botTurn(v); endTurn(v); }
@@ -126,8 +126,8 @@ ok('techs reachable', (Object.keys(TECHS) as TechId[]).every(x => (TECHS[x].need
 // Trouble on the way
 const y = started(11); y.funds = 900; y.turn = opens[0];
 const go = goodFlight(y.turn);
-ok('spare fuel counts as weight, not as cargo', canLaunch(y, y.turn, go.months, {}, 4) === 'The ship is empty' && canLaunch(y, y.turn, go.months, { parts: 1 }, go.cargo).startsWith('Too heavy'));
-launch(y, y.turn, go.months, { crew: 6, parts: 4 }, { doctor: 1, engineer: 1, builder: 4 }, 6);
+ok('spare fuel counts as weight, not as cargo', canLaunch(y, y.turn, go.months, {}, 4) === 'The ship is empty' && canLaunch(y, y.turn, go.months, { mech: 1 }, go.cargo).startsWith('Too heavy'));
+launch(y, y.turn, go.months, { crew: 6, elec: 4 }, { doctor: 1, engineer: 1, builder: 4 }, 6);
 const lost = y.ships[1], fuels: number[] = [], fresh = JSON.stringify(y);
 for (const k of [1, 2, 3]) { y.turn = lost.left + k; fuels.push(corrections(y, lost, -0.08).onTime.fuel); }
 ok('waiting makes a correction dearer', fuels[0] < fuels[1] && fuels[1] < fuels[2], fuels);
@@ -167,6 +167,33 @@ for (const d of ['easy', 'normal', 'hard'] as const) for (let i = 0; i < 12; i++
   if (z.guide === undefined && z.turn <= 8 && z.people === 10 && !z.deaths && Math.min(z.stock.water, z.stock.oxygen, z.stock.food) > 5) calm++; else trips.push(`${d} ${i}: step ${stepOf(z)?.id}, month ${z.turn}`);
 }
 ok('following the guide always works out', calm === 36 && !trips.length, trips);
+// Crops
+{
+const c = started(3); c.stock.metals = c.stock.mech = c.stock.elec = 90; c.stock.water = c.stock.oxygen = c.stock.food = 60;
+const farm = (kind?: CropId) => { const at = spot(c, 'green')!, x = build(c, 'green', at.q, at.r)!; if (kind) setCrop(c, x, kind); x.todo = 0; return x; };
+const f1 = farm(), plain = economy(c).delta;
+ok('a new greenhouse grows potatoes', cropOf(f1) === 'potato' && economy(c).variety.join() === 'potato');
+ok('sowing again means no harvest yet', setCrop(c, f1, 'wheat') && f1.grow === 2 && economy(c).delta.food < plain.food - 3 && economy(c).delta.water <= plain.water);
+ok('changing back the same month is free', setCrop(c, f1, 'potato') && !f1.grow && Math.abs(economy(c).delta.food - plain.food) < 1e-9);
+setCrop(c, f1, 'wheat'); endTurn(c); c.choice = null; ok('young plants grow month by month', f1.grow === 1); endTurn(c); c.choice = null;
+ok('then the harvest starts', !f1.grow && economy(c).variety.join() === 'wheat');
+const f2 = farm('soy'), f3 = farm('mushroom');
+for (let i = 0; i < 4; i++) { const at = spot(c, 'solar')!; build(c, 'solar', at.q, at.r)!.todo = 0; }
+ok('unbuilt greenhouses change for free', !f2.grow && !f3.grow);
+ok('three crops count as a varied diet', economy(c).variety.length === 3 && dietMorale(c, economy(c)) > 0);
+c.turn = 20; const one = economy(c); one.variety = ['potato']; ok('one crop wears people down', dietMorale(c, one) < 0);
+c.choice = { event: 'blight', building: f2.id, person: c.crew[0].id }; choose(c, 0);
+ok('a fungus stays in its own crop', f2.grow === 2 && !f1.grow && !f3.grow);
+// Two kinds of parts
+const sun = c.buildings.find(x => x.type === 'solar')!; sun.broken = true; sun.fault = 'elec'; c.stock.metals = 90; c.stock.mech = 50; c.stock.elec = 0;
+ok('electrical faults need electrical parts', !repair(c, sun)); c.stock.elec = 1; ok('and then the repair works', repair(c, sun) && c.stock.elec === 0 && c.stock.mech === 50 && !sun.broken);
+ok('no electrical parts, no solar array', canBuildType(c, 'solar').includes('electrical'));
+c.stock.elec = 20; const mast = spot(c, 'wind')!, w1 = build(c, 'wind', mast.q, mast.r)!; w1.todo = 0; c.storm = null; const still = powerOf(c, w1); c.storm = { left: 2, strength: 0.8 };
+ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun) < 5);
+// A save from version 2 had one kind of part
+const v2 = JSON.parse(JSON.stringify(started(5))); v2.version = 2; v2.stock.parts = 31; delete v2.stock.mech; delete v2.stock.elec; v2.ships[0].cargo = { crew: 6, parts: 15 };
+const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 3 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
+}
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

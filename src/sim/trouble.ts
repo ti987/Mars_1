@@ -103,7 +103,7 @@ export const TROUBLES: Record<string, Trouble> = {
     ways: (g, s) => {
       const e = skilled(s, 'engineer');
       if (e) return [{ label: `Let ${firstName(e)} rebuild it`, note: 'There is an engineer aboard', can: true, go: () => { e.months += 6; say(g, `${e.name} got the air on ${s.name} clean again, and learned a lot.`, 'good'); } }];
-      return [{ label: 'Use parts from the cargo', note: 'Uses 5 parts', can: (s.cargo.parts || 0) >= 5, go: () => { s.cargo.parts! -= 5; say(g, `The air on ${s.name} is clean again.`, 'good'); } },
+      return [{ label: 'Use parts from the cargo', note: 'Uses 5 mechanical parts', can: (s.cargo.mech || 0) >= 5, go: () => { s.cargo.mech! -= 5; say(g, `The air on ${s.name} is clean again.`, 'good'); } },
       { label: 'Make do', note: 'Passengers land 15% weaker', can: true, go: () => { s.worn = (s.worn || 0) + 15; say(g, `The passengers of ${s.name} make do with bad air.`, 'bad'); } }];
     },
   },
@@ -128,13 +128,13 @@ export const TROUBLES: Record<string, Trouble> = {
     },
   },
   cold: {
-    title: 'The hold is freezing', when: (_g, s) => (s.cargo.parts || 0) >= 5,
-    text: (_g, s) => `The heaters in the hold of ${s.name} have stopped. Machine parts do not like deep cold.`,
+    title: 'The hold is freezing', when: (_g, s) => (s.cargo.elec || 0) >= 5,
+    text: (_g, s) => `The heaters in the hold of ${s.name} have stopped. Electronics do not like deep cold.`,
     ways: (g, s) => {
-      const n = Math.ceil(s.cargo.parts! * 0.4);
+      const n = Math.ceil(s.cargo.elec! * 0.4);
       return [
         { label: 'Burn fuel for heat', note: `Uses ${tonnes(2)}`, can: have(s) >= 2, go: () => { s.spare = have(s) - 2; say(g, `The hold of ${s.name} is warm again.`, 'good'); } },
-        { label: 'Let it freeze', note: `Lose ${n} parts`, can: true, go: () => { s.cargo.parts! -= n; say(g, `The cold ruined ${n} parts on ${s.name}.`, 'bad'); } },
+        { label: 'Let it freeze', note: `Lose ${n} electrical parts`, can: true, go: () => { s.cargo.elec! -= n; say(g, `The cold ruined ${n} electrical parts on ${s.name}.`, 'bad'); } },
       ];
     },
   },

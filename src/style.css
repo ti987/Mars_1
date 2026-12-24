@@ -135,3 +135,8 @@ h1{font-size:clamp(72px,15vw,190px);line-height:.85;font-weight:600;letter-spaci
 @media(prefers-reduced-motion:reduce){#ui .point{animation:none}}
 .guided .dock .hot{box-shadow:none}.palette .scroll{margin-left:-6px;padding-left:6px}
 .check[aria-checked=true] i{box-shadow:none;position:relative}.check[aria-checked=true] i::after{content:"";position:absolute;left:4px;top:0;width:5px;height:10px;border:solid #0b1c23;border-width:0 2.500px 2.500px 0;rotate:45deg}
+.crops{margin:10px 0}.crops summary{cursor:pointer;padding:8px 0;font-weight:600;list-style-position:inside}.crops summary small{color:var(--blue);font-weight:400;margin-left:6px}
+.crops button{display:flex;align-items:center;gap:10px;width:100%;margin-top:6px;padding:6px 8px;text-align:left;line-height:1.25}.crops button img{width:52px;height:52px;flex:none}.crops button span{display:grid;gap:2px}.crops button small{color:var(--soft)}.crops button small svg{width:14px;height:14px;vertical-align:-2px;color:var(--blue)}
+.crops button[aria-pressed=true]{border-color:var(--blue);background:#24505f}
+@media(min-width:761px) and (max-width:1150px){.cell{padding:7px 5px;column-gap:4px}.cell div{gap:4px}.cell b{font-size:16px}.cell small{font-size:12px}.when{min-width:96px;padding:7px 8px}}
+@media(max-width:760px){.bar{grid-template-columns:repeat(6,1fr)}.cell{padding:3px 2px;column-gap:3px}.cell svg{width:14px;height:14px}.cell b{font-size:15px}.cell small{font-size:11px}}

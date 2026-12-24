@@ -46,7 +46,7 @@ export const STEPS: Step[] = [
   build('ice', 'Water from the ground', () => 'Ice mines go on white ice. Every person drinks 1 water a month, and your air and food are made from it too.'),
   build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on dark ore, keeps you building.'),
   build('electro', 'Air to breathe', () => 'An oxygen plant splits water into air. It can stand on any open ground.'),
-  build('green', 'Food', () => 'A greenhouse turns water into food. Your botanist will look after it.'),
+  build('green', 'Food', () => 'A greenhouse turns water into food. It starts with potatoes. Later, click it on the map to grow something else.'),
   { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,
     text: () => 'Your scientist needs a project. Open Research.', inside: () => 'Pick one. Better water recycling helps every colony early on. You can change your mind at any time.' },
   { id: 'month', title: 'Let a month pass', point: 'month', done: g => g.buildings.some(b => b.type !== 'hub' && b.todo <= 0),
@@ -62,7 +62,7 @@ export const STEPS: Step[] = [
   { id: 'earth', title: 'Look at the way to Earth', point: 'open:earth', sheet: 'earth',
     text: () => 'More people and parts come by ship. Open Earth to see when.',
     inside: g => { const n = monthsToWindow(g.turn); return `Each square is a flight: lighter ones carry more. ${n ? `The next good time to leave is ${dateText(g.turn + n)}, so save money until then.` : 'Now is a good time to leave.'} A ship costs 50 M plus its load, and a few tonnes of spare fuel are wise. Close this when you have looked around.`; } },
-  { id: 'end', title: 'The rest is up to you', text: () => 'Grow to 100 people who need nothing from Earth. Soon you will want a laboratory, a second ice mine and greenhouse, and fuel cells before the first dust storm. "Needs attention" tells you what is missing, and How to play is in the menu.' },
+  { id: 'end', title: 'The rest is up to you', text: () => 'Grow to 100 people who need nothing from Earth. Soon you will want a laboratory, a second ice mine, a greenhouse with another crop, and fuel cells before the first dust storm. "Needs attention" tells you what is missing, and How to play is in the menu.' },
 ];
 export const stepOf = (g: Game): Step | null => (g.guide === undefined || g.phase !== 'play' ? null : STEPS[g.guide] || null);
 /** The first steps, when other advice would only distract. */

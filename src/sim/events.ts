@@ -16,11 +16,11 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Events that ask the player to choose.
-import { BUILDINGS, RANK_MONTHS } from './data';
+import { BUILDINGS, CROPS, RANK_MONTHS, SOW } from './data';
 import { Building, Game, running, say } from './state';
 import { chance, pick } from './rng';
 import { Person, canWork, firstName } from './people';
-import { economy } from './economy';
+import { cropOf, economy } from './economy';
 import { TROUBLES, Way } from './trouble';
 
 interface Option { label: string; note: string; can?: (g: Game) => boolean; go: (g: Game, b?: Building, p?: Person) => void }
@@ -31,6 +31,9 @@ const bump = (g: Game, morale: number, health = 0) => {
   g.morale = Math.max(0, Math.min(100, g.morale + morale));
   g.health = Math.max(0, Math.min(100, g.health + health));
 };
+const crop = (b?: Building) => (b ? CROPS[cropOf(b)].name.toLowerCase() : 'crops');
+/** Every working greenhouse with the same crop. */
+const same = (g: Game, b?: Building) => (b ? g.buildings.filter(x => x.type === 'green' && running(x) && cropOf(x) === cropOf(b)) : []);
 const nameOf = (b?: Building) => (b ? BUILDINGS[b.type].name.toLowerCase() : 'building');
 
 export const EVENTS: Record<string, EventDef> = {
@@ -39,10 +42,10 @@ export const EVENTS: Record<string, EventDef> = {
     text: () => 'The Sun has thrown a cloud of radiation at Mars. It arrives in hours. You can shelter everyone behind the water tanks, or keep working.',
     options: [
       { label: 'Shelter everyone', note: 'Lose 10 water and some morale', go: g => { g.stock.water = Math.max(0, g.stock.water - 10); bump(g, -4); say(g, 'Everyone sat out the flare behind the water tanks.'); } },
-      { label: 'Keep working', note: 'Health falls, less so with lava tube homes', go: g => {
+      { label: 'Keep working', note: 'Health falls, less so in lava tubes. Burns out up to 4 electrical parts', go: g => {
         const total = Math.max(1, economy(g).housing);
         const safe = g.buildings.filter(b => b.type === 'tube' && running(b)).reduce((n, b) => n + 14 * b.level, 0) / total;
-        bump(g, 0, -Math.round(16 * (1 - Math.min(1, safe)))); say(g, 'The crew worked through a solar flare.', 'bad');
+        bump(g, 0, -Math.round(16 * (1 - Math.min(1, safe)))); g.stock.elec = Math.max(0, g.stock.elec - 4); say(g, 'The crew worked through a solar flare. Some electronics burned out.', 'bad');
       } },
     ],
   },
@@ -50,7 +53,7 @@ export const EVENTS: Record<string, EventDef> = {
     title: 'Oxygen leak', when: g => g.stock.oxygen > 20, site: b => ['habitat', 'green', 'electro'].includes(b.type),
     text: (_g, b) => 'A seal has cracked in a ' + nameOf(b) + ' and air is streaming out.',
     options: [
-      { label: 'Fit a new seal', note: 'Uses 3 parts', can: g => g.stock.parts >= 3, go: g => { g.stock.parts -= 3; say(g, 'The leak was sealed in time.', 'good'); } },
+      { label: 'Fit a new seal', note: 'Uses 3 mechanical parts', can: g => g.stock.mech >= 3, go: g => { g.stock.mech -= 3; say(g, 'The leak was sealed in time.', 'good'); } },
       { label: 'Close it off slowly', note: 'Lose a quarter of your oxygen', go: g => { g.stock.oxygen *= 0.75; say(g, 'A quarter of the oxygen leaked away.', 'bad'); } },
     ],
   },
@@ -64,15 +67,15 @@ export const EVENTS: Record<string, EventDef> = {
     ],
   },
   blight: {
-    title: 'Wilting crops', when: g => g.stock.food > 20 && g.buildings.some(b => b.type === 'green' && running(b)),
-    site: b => b.type === 'green',
+    title: 'Wilting crops', when: g => g.stock.food > 20,
+    site: b => b.type === 'green' && !b.grow,
     who: p => p.skill === 'botanist',
-    text: (_g, _b, p) => 'A fungus is spreading through a greenhouse. ' + p.name + ' says burning the infected trays would stop it.',
+    text: (g, b, p) => { const c = crop(b), n = same(g, b).length; return `A fungus is spreading through the ${c}. ${p.name} says burning the infected trays would stop it. ${n > 1 ? `${n} greenhouses grow ${c}, so it could reach them all.` : 'Your other crops are safe.'}`; },
     options: [
-      { label: 'Burn the trays', note: 'Lose 15 food', go: g => { g.stock.food = Math.max(0, g.stock.food - 15); say(g, 'Infected crops were burned.'); } },
-      { label: 'Treat it and hope', note: 'Even chance: no loss, or lose 40 food', go: g => {
-        if (chance(g, 0.5)) say(g, 'The treatment worked. No crops lost.', 'good');
-        else { g.stock.food = Math.max(0, g.stock.food - 40); say(g, 'The fungus spread. A lot of food is gone.', 'bad'); }
+      { label: 'Burn the trays', note: `This greenhouse starts over: no harvest for ${SOW} months`, go: (g, b) => { if (b) b.grow = SOW; say(g, `The infected ${crop(b)} were burned.`); } },
+      { label: 'Treat it and hope', note: 'Even chance: no loss, or every greenhouse with this crop starts over', go: (g, b) => {
+        if (chance(g, 0.5)) say(g, `The treatment worked. The ${crop(b)} will live.`, 'good');
+        else { for (const x of same(g, b)) x.grow = SOW; say(g, `The fungus spread. All the ${crop(b)} are lost and must be sown again.`, 'bad'); }
       } },
     ],
   },
@@ -96,7 +99,7 @@ export const EVENTS: Record<string, EventDef> = {
     title: 'Meteorite strike', when: g => g.turn > 6 && g.buildings.length > 5, site: b => b.type !== 'hub' && b.type !== 'tube',
     text: (_g, b) => 'A small meteorite has hit a ' + nameOf(b) + '. The building is out of action, but the rock is rich in nickel and iron.',
     options: [
-      { label: 'Repair at once', note: 'Uses 4 parts, gain 10 metals', can: g => g.stock.parts >= 4, go: g => { g.stock.parts -= 4; g.stock.metals += 10; say(g, 'The strike was repaired within days.', 'good'); } },
+      { label: 'Repair at once', note: 'Uses 4 mechanical parts, gain 10 metals', can: g => g.stock.mech >= 4, go: g => { g.stock.mech -= 4; g.stock.metals += 10; say(g, 'The strike was repaired within days.', 'good'); } },
       { label: 'Salvage the rock first', note: 'Gain 25 metals, the building stays broken', go: (g, b) => { g.stock.metals += 25; if (b) b.broken = true; say(g, 'The meteorite was cut up for metal. The building still needs repair.'); } },
     ],
   },
@@ -105,7 +108,7 @@ export const EVENTS: Record<string, EventDef> = {
     text: (_g, _b, p) => p.name + ' has had a bad fall. Nothing that will not heal, but it needs care.',
     options: [
       { label: 'Let it heal', note: 'Three months without work', go: (g, _b, p) => { if (p) { p.away = g.turn + 3; say(g, p.name + ' is off work for three months.'); } } },
-      { label: 'Print a brace', note: 'Uses 3 parts, back next month', can: g => g.stock.parts >= 3, go: (g, _b, p) => { g.stock.parts -= 3; if (p) { p.away = g.turn + 1; say(g, p.name + ' will be back at work next month.', 'good'); } } },
+      { label: 'Print a brace', note: 'Uses 3 mechanical parts, back next month', can: g => g.stock.mech >= 3, go: (g, _b, p) => { g.stock.mech -= 3; if (p) { p.away = g.turn + 1; say(g, p.name + ' will be back at work next month.', 'good'); } } },
     ],
   },
   idea: {

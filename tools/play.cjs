@@ -71,6 +71,10 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
     ok('built ' + type, await state(`mars.ui.g.buildings.some(b => b.type === '${type}')`), xy);
   }
   if (shots) await p.screenshot({ path: shots + '/play1.png' });
+  const tile = await state(() => { const b = mars.ui.g.buildings.find(x => x.type === 'green'); mars.ui.selected = mars.ui.g.tiles[b.q + ',' + b.r] || Object.values(mars.ui.g.tiles).find(t => t.q === b.q && t.r === b.r); mars.ui.draw(); return !!mars.ui.selected; });
+  await on('crop:salad'); ok('crop chosen from the pictures', tile && await state(() => mars.ui.g.buildings.find(x => x.type === 'green').crop === 'salad') && (await p.textContent('.crops summary')).includes('salad'));
+  if (shots) await p.screenshot({ path: shots + '/crops.png' });
+  await on('unselect');
   ok('guide moves on to research', await step() === 5 && !!await p.$('.point[data-do="open:research"]'));
   await on('open:research'); ok('guide speaks inside the panel', !!await p.$('.hint') && !await p.$('.guide')); if (shots) await p.screenshot({ path: shots + '/research.png' });
   await on('tech:recycling'); await on('close');
@@ -79,11 +83,11 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   for (let i = 0; i < 7; i++) { if (await p.$('[data-do="choose:1"]')) await on('choose:1'); await p.keyboard.press(' '); }
   ok('months pass, Ares 2 lands', await state(() => mars.ui.g.turn >= 6 && mars.ui.g.people === 10), await state(() => [mars.ui.g.turn, mars.ui.g.people]));
   await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 18; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });
-  await on('open:earth'); for (const s of ['botanist', 'botanist', 'geologist', 'doctor']) await on('hire:' + s); await on('more:parts');
+  await on('open:earth'); for (const s of ['botanist', 'botanist', 'geologist', 'doctor']) await on('hire:' + s); await on('more:mech');
   if (shots) await p.screenshot({ path: shots + '/order.png' });
   await on('launch'); ok('ship launched', await state(() => mars.ui.g.ships.length === 1 && mars.ui.g.ships[0].cargo.crew === 4));
   if (shots) await p.screenshot({ path: shots + '/earth.png' });
-  await on('when:1'); await on('long:-1'); await on('more:parts'); await on('launch');
+  await on('when:1'); await on('long:-1'); await on('more:mech'); await on('launch');
   ok('second ship booked for next month', await state(() => mars.ui.g.ships.length === 2 && mars.ui.g.ships[1].left === mars.ui.g.turn + 1));
   await on('spare:1'); ok('spare fuel can be loaded', (await p.textContent('[data-do=launch]')).includes('51 M'));
   await state(() => { const g = mars.ui.g, s = g.ships[0]; window.keep = [g.turn, g.choice]; s.spare = 9; g.turn = s.left + 2; g.choice = { event: 'course', ship: s.id, slip: -0.08 }; mars.ui.changed(); mars.ui.draw(); });

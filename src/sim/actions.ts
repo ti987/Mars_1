@@ -16,8 +16,8 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What the player can do. Each check returns '' when allowed, else the reason.
-import { BUILDINGS, BuildingId, CARGO, CargoId, LEVEL_COST, MAX_LEVEL, SHIP_PRICE, SKILLS, SKILL_ORDER, SkillId, TECHS, TechId } from './data';
-import { crewOf } from './economy';
+import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, LEVEL_COST, MAX_LEVEL, SHIP_PRICE, SOW, SKILLS, SKILL_ORDER, SkillId, TECHS, TechId } from './data';
+import { crewOf, cropOf } from './economy';
 import { Building, Game, Ship, buildingAt, has, running, say } from './state';
 import { dist, key } from './hex';
 import { dateText } from './orbits';
@@ -27,11 +27,12 @@ import { mixedSkills, recruit } from './people';
 export const REACH = 2;
 export function buildCost(type: BuildingId, level = 1) {
   const d = BUILDINGS[type], k = LEVEL_COST[level];
-  return { metals: Math.round(d.metals * k), parts: Math.round(d.parts * k), work: Math.round(d.work * k) };
+  return { metals: Math.round(d.metals * k), mech: Math.round(d.mech * k), elec: Math.round(d.elec * k), work: Math.round(d.work * k) };
 }
-function afford(g: Game, c: { metals: number; parts: number }): string {
+function afford(g: Game, c: { metals: number; mech: number; elec: number }): string {
   if (g.stock.metals < c.metals) return 'Needs ' + c.metals + ' metals';
-  if (g.stock.parts < c.parts) return 'Needs ' + c.parts + ' parts';
+  if (g.stock.mech < c.mech) return 'Needs ' + c.mech + ' mechanical parts';
+  if (g.stock.elec < c.elec) return 'Needs ' + c.elec + ' electrical parts';
   return '';
 }
 export function canBuildType(g: Game, type: BuildingId): string {
@@ -53,7 +54,7 @@ export function canPlace(g: Game, type: BuildingId, q: number, r: number): strin
 export function build(g: Game, type: BuildingId, q: number, r: number): Building | null {
   if (g.phase === 'landing' || type === 'hub' || canBuildType(g, type) || canPlace(g, type, q, r)) return null;
   const c = buildCost(type);
-  g.stock.metals -= c.metals; g.stock.parts -= c.parts;
+  g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
   const work = c.work * (g.tiles[key(q, r)].terrain === 'rough' ? 1.5 : 1);
   const b: Building = { id: g.nextId++, type, q, r, level: 1, todo: work, total: work, upgrading: false, on: true, broken: false };
   g.buildings.push(b);
@@ -69,14 +70,26 @@ export function canUpgrade(g: Game, b: Building): string {
 export function upgrade(g: Game, b: Building): boolean {
   if (canUpgrade(g, b)) return false;
   const c = buildCost(b.type, b.level + 1);
-  g.stock.metals -= c.metals; g.stock.parts -= c.parts;
+  g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
   b.todo = b.total = c.work; b.upgrading = true;
+  return true;
+}
+/** Which kind of part a broken building needs. */
+export const faultOf = (b: Building) => b.fault || (BUILDINGS[b.type].mech ? 'mech' : 'elec');
+/** Sow another crop. Free while the greenhouse is being built; else the first harvest takes a while. */
+export function setCrop(g: Game, b: Building, crop: CropId): boolean {
+  const old = cropOf(b);
+  if (b.type !== 'green' || crop === old) return false;
+  if (b.todo > 0 && !b.upgrading) { b.crop = crop; return true; }
+  // Changing your mind within the month costs nothing extra.
+  if (b.before?.turn !== g.turn) b.before = { crop: old, grow: b.grow || 0, turn: g.turn };
+  b.crop = crop; b.grow = crop === b.before.crop ? b.before.grow : SOW;
   return true;
 }
 export const repairCost = (b: Building) => b.level;
 export function repair(g: Game, b: Building): boolean {
-  if (!b.broken || g.stock.parts < repairCost(b)) return false;
-  g.stock.parts -= repairCost(b); b.broken = false;
+  if (!b.broken || g.stock[faultOf(b)] < repairCost(b)) return false;
+  g.stock[faultOf(b)] -= repairCost(b); b.broken = false; delete b.fault;
   return true;
 }
 export function demolish(g: Game, b: Building): boolean {
@@ -84,7 +97,7 @@ export function demolish(g: Game, b: Building): boolean {
   // An unfinished building gives everything back, a finished one half its metals.
   const c = buildCost(b.type), fresh = b.todo > 0 && !b.upgrading;
   g.stock.metals += fresh ? c.metals : Math.floor(c.metals / 2);
-  if (fresh) g.stock.parts += c.parts;
+  if (fresh) { g.stock.mech += c.mech; g.stock.elec += c.elec; }
   g.buildings.splice(g.buildings.indexOf(b), 1);
   for (const p of g.crew) if (p.pin === b.id) delete p.pin;
   return true;

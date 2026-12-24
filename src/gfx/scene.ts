@@ -17,9 +17,9 @@
 
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
-import { BUILD_ORDER, BuildingId } from '../sim/data';
+import { CROP_ORDER, CropId, BUILD_ORDER, BuildingId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, running } from '../sim/state';
-import { Economy, economy } from '../sim/economy';
+import { cropOf, Economy, economy } from '../sim/economy';
 import { DIRS, Hex } from '../sim/hex';
 import { MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
 import { S, Terrain, corner, hexX, hexZ } from './terrain';
@@ -112,8 +112,10 @@ export class Scene {
     const old = r.getPixelRatio();
     r.setPixelRatio(1); r.setSize(n, n, false); r.setClearColor(0, 0);
     const copy = document.createElement('canvas'); copy.width = copy.height = n;
-    for (const id of ['hub', ...BUILD_ORDER] as BuildingId[]) {
-      const m = buildingModel(id, 1); s.add(m); r.render(s, cam); s.remove(m);
+    for (const id of ['hub', ...BUILD_ORDER, ...CROP_ORDER.map(c => 'green:' + c)]) {
+      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, 1, crop);
+      if (type === 'wind') { cam.position.set(5.6, 5.6, 8.2); cam.lookAt(0, 1.55, 0); } else { cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0); }
+      if (crop) { cam.position.set(1.6, 2.6, 3.4); cam.lookAt(0, 0.2, 0.35); } s.add(m); r.render(s, cam); s.remove(m);
       const x = copy.getContext('2d')!; x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');
     }
     r.setPixelRatio(old); this.resize();
@@ -142,15 +144,16 @@ export class Scene {
     let changed = false;
     for (const b of g.buildings) {
       live.add(b.id);
-      const sig = b.type + b.level + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
+      const sig = b.type + b.level + (b.type === 'green' ? cropOf(b) : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
       let s = this.shown.get(b.id);
       if (!s || s.sig !== sig) {
         if (s) this.world.remove(s.group);
-        const group = new THREE.Group(), model = buildingModel(b.type, b.level);
+        const group = new THREE.Group(), model = buildingModel(b.type, b.level, cropOf(b));
         model.name = 'model'; group.add(model);
         if (b.todo > 0) group.add(craneModel());
         group.position.set(hexX(b), this.terrain.heightAt(hexX(b), hexZ(b)) + 0.05, hexZ(b));
-        group.rotation.y = b.type === 'solar' ? 0 : (b.id % 6) * Math.PI / 3;
+        model.traverse(o => { if (o.name === 'rotor') (group.userData.rotors ||= []).push(o); });
+        group.rotation.y = b.type === 'solar' || b.type === 'wind' ? 0 : (b.id % 6) * Math.PI / 3;
         this.world.add(group);
         s = { group, sig, why: '' }; this.shown.set(b.id, s); changed = true;
       }
@@ -253,6 +256,10 @@ export class Scene {
     return new THREE.Vector3(p.x, 0, p.z);
   }
   private moveRovers(dt: number) {
+    this.shown.forEach((s, id) => {
+      const rotors = s.group.userData.rotors as THREE.Object3D[] | undefined, b = rotors && this.g.buildings.find(x => x.id === id);
+      if (b && running(b) && b.on && !b.broken) for (const r of rotors!) r.rotation.z -= dt * (1.4 + this.storm * 5);
+    });
     for (const r of this.rovers) {
       if (r.wait > 0) { r.wait -= dt; if (r.mesh.position.lengthSq() > 0) continue; }
       r.f += dt * 0.42;

@@ -15,7 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { BuildingId, CargoId, DIFFICULTY, SKILLS, SKILL_ORDER, SkillId, Stock, TechId, Terrain } from './data';
+import { CropId, BuildingId, CargoId, DIFFICULTY, SKILLS, SKILL_ORDER, SkillId, Stock, TechId, Terrain } from './data';
 import { Person, add, makePerson, mixedSkills, namesOf } from './people';
 import type { Path } from './transfer';
 import { DIRS, Hex, dist, key, neighbours } from './hex';
@@ -25,6 +25,10 @@ export interface Tile extends Hex { terrain: Terrain; height: number; rich: numb
 export interface Building extends Hex {
   id: number; type: BuildingId; level: number;
   /** Work still to do; 0 when finished. While upgrading, the old level keeps running. */
+  /** Greenhouses: what grows, months until the first harvest, and what grew before a change this month. */
+  crop?: CropId; grow?: number; before?: { crop: CropId; grow: number; turn: number };
+  /** The kind of part that failed. */
+  fault?: 'mech' | 'elec';
   todo: number; total: number; upgrading: boolean;
   on: boolean; broken: boolean;
 }
@@ -45,7 +49,7 @@ export interface Choice { event: string; building?: number; person?: number;
   /** For trouble on the way: the ship, and how far off its speed was (km/s). */
   ship?: number; slip?: number }
 export interface Game extends Record<string, unknown> {
-  version: 2; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
+  version: 3; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
   phase: 'landing' | 'play' | 'won' | 'lost'; endless: boolean;
   turn: number; nextId: number;
   radius: number; tiles: Record<string, Tile>;
@@ -111,9 +115,9 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
     const h = { rng: seed };
     const tiles = makeTiles(h, seed);
     const g: Game = {
-      version: 2, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
+      version: 3, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
       radius: RADIUS, tiles, buildings: [], ships: [],
-      stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, parts: 32 * k }, charge: 15,
+      stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
       funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
       selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0,
@@ -131,7 +135,7 @@ export function land(g: Game, q: number, r: number): boolean {
   g.buildings.push({ id: g.nextId++, type: 'hub', q, r, level: 1, todo: 0, total: 0, upgrading: false, on: true, broken: false });
   add(g, (['geologist', 'botanist', 'engineer', 'scientist'] as SkillId[]).map(s => makePerson(g, s, 2)));
   const aboard = (['builder', 'doctor', 'geologist', 'botanist', 'engineer', 'scientist'] as SkillId[]).map(s => makePerson(g, s));
-  g.ships.push({ id: g.nextId++, name: 'Ares 2', left: -5, months: 11, due: 6, paid: 0, aboard, cargo: { crew: 6, parts: 15, metals: 40, food: 30 } });
+  g.ships.push({ id: g.nextId++, name: 'Ares 2', left: -5, months: 11, due: 6, paid: 0, aboard, cargo: { crew: 6, mech: 8, elec: 7, metals: 40, food: 30 } });
   say(g, 'Ares 1 is down. ' + namesOf(g.crew, 4) + ' are on Mars.', 'good');
   say(g, 'Ares 2 is already on its way with six more. They need homes, water, air and food within 6 months.', 'info');
   return true;
@@ -150,8 +154,15 @@ export function migrate(data: unknown): Game | null {
   const g = data as Game;
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings) return null;
   const from = (data as { version: number }).version;
-  if (from === 2) return g;
-  if (from !== 1) return null;
+  if (from === 3) return g;
+  if (from === 1) nameAll(g); else if (from !== 2) return null;
+  // Before version 3 there was only one kind of part.
+  const halve = (o: Record<string, number>) => { if (o.parts !== undefined) { o.mech = Math.ceil(o.parts / 2); o.elec = o.parts - o.mech; delete o.parts; } };
+  halve(g.stock); for (const s of g.ships) halve(s.cargo as Record<string, number>);
+  g.version = 3;
+  return g;
+}
+function nameAll(g: Game) {
   // Version 1 only counted people. Give them names, and skills that suit their jobs.
   const n = g.people, kids = Math.min(g.births, n);
   g.crew = []; g.lost = [];
@@ -165,6 +176,4 @@ export function migrate(data: unknown): Game | null {
     s.months = s.due - s.left; s.paid = 0; s.aboard = [];
     for (const [k, c] of Object.entries(mixedSkills(s.cargo.crew || 0))) for (let i = 0; i < c!; i++) s.aboard.push(makePerson(g, k as SkillId));
   }
-  g.version = 2;
-  return g;
 }

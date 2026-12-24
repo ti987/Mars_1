@@ -18,13 +18,14 @@
 // Every building, ship and rover, made from simple shapes merged by material.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BuildingId } from '../sim/data';
+import { BuildingId, CropId } from '../sim/data';
 
 const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
 export const MAT = {
   hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
   solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
+  wheat: std(0xe3b548, 0.85), fruit: std(0xd8402c, 0.5), cap: std(0xf0dcc0, 0.8),
   ice: std(0xcfe8f5, 0.2, 0, { emissive: 0x5fa8c8, emissiveIntensity: 0.2 }), slab: std(0x8c7566, 0.95),
   glass: std(0xb9e2ee, 0.08, 0.1, { transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide }),
   glow: std(0xffe0a8, 0.5, 0, { emissive: 0xffb450, emissiveIntensity: 0.6 }),
@@ -65,7 +66,7 @@ class Kit {
 }
 const around = (n: number, f: (a: number, i: number) => void, off = 0) => { for (let i = 0; i < n; i++) f(off + i / n * Math.PI * 2, i); };
 
-const UNIT: Record<BuildingId, (k: Kit) => void> = {
+const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
   hub(k) {
     around(4, a => { k.cyl('dark', 0.05, 0.05, 0.95, [Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72], [Math.sin(a) * 0.35, 0, -Math.cos(a) * -0.35]); k.cyl('grey', 0.2, 0.22, 0.06, [Math.cos(a) * 0.86, 0, Math.sin(a) * 0.86]); }, 0.785);
     k.cyl('dark', 0.35, 0.5, 0.3, [0, 0.25, 0]).cyl('hull', 0.72, 0.78, 1.1, [0, 0.55, 0], undefined, 28).cyl('trim', 0.785, 0.785, 0.12, [0, 0.85, 0], undefined, 28);
@@ -84,15 +85,20 @@ const UNIT: Record<BuildingId, (k: Kit) => void> = {
     k.cyl('hull', 0.36, 0.36, 0.8, [1, 0, 0.3]).dome('hull', 0.36, [1, 0.8, 0.3], 0.5).ring('cool', 0.365, 0.025, [1, 0.55, 0.3]);
     k.box('hull', 0.6, 0.45, 0.5, [-0.95, 0, 0.35]).box('glow', 0.3, 0.12, 0.02, [-0.95, 0.18, 0.61]);
   },
-  green(k) {
+  green(k, crop) {
     for (const z of [-0.62, 0.62]) {
       k.box('grey', 2.1, 0.1, 1.0, [0, 0, z]).box('soil', 1.95, 0.08, 0.85, [0, 0.1, z]);
       k.add('glass', new THREE.CylinderGeometry(0.5, 0.5, 2.1, 20, 1, false, 0, Math.PI), [0, 0.1, z], [0, 0, Math.PI / 2], [1.25, 1, 1]);
       for (const x of [-1.05, -0.35, 0.35, 1.05]) k.add('hull', new THREE.TorusGeometry(0.5, 0.03, 6, 16, Math.PI), [x, 0.1, z], [0, Math.PI / 2, 0], [1, 1.25, 1]);
-      for (let i = 0; i < 13; i++) for (const dz of [-0.25, 0, 0.25]) k.ball(i % 3 ? 'leaf' : 'leaf2', 0.085 + (i * 7 % 5) * 0.012, [-0.88 + i * 0.147, 0.22, z + dz], [1, 1.4, 1]);
-      k.box('glow', 1.9, 0.03, 0.05, [0, 0.62, z]);
+      for (let i = 0; i < 13; i++) for (const dz of [-0.25, 0, 0.25]) PLANT[crop](k, -0.88 + i * 0.147, z + dz, i + (dz > 0 ? 1 : 0));
+      k.box(crop === 'mushroom' ? 'cool' : 'glow', 1.9, 0.03, 0.05, [0, 0.62, z]);
     }
     k.box('hull', 0.4, 0.5, 0.5, [1.15, 0, 0]);
+  },
+  wind(k) {
+    k.cyl('grey', 0.34, 0.42, 0.12, [0, 0, 0]).cyl('hull', 0.05, 0.1, 2.3, [0, 0.1, 0], undefined, 12).box('hull', 0.2, 0.2, 0.5, [0, 2.32, 0]).box('trim', 0.21, 0.07, 0.51, [0, 2.38, 0]);
+    k.box('grey', 0.5, 0.35, 0.4, [0.75, 0, -0.55]).box('cool', 0.26, 0.08, 0.02, [0.75, 0.16, -0.34]);
+    around(3, a => k.cyl('dark', 0.012, 0.012, 1.55, [Math.cos(a) * 0.38, 0, Math.sin(a) * 0.38], [-Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5], 6), 0.5);
   },
   solar(k) {
     for (const x of [-0.85, 0, 0.85]) for (const z of [-0.55, 0.6]) {
@@ -124,6 +130,13 @@ const UNIT: Record<BuildingId, (k: Kit) => void> = {
     for (const x of [-0.66, 0, 0.66]) k.add('grey', new THREE.CylinderGeometry(0.33, 0.33, 1.3, 16, 1, false, 0, Math.PI), [x, 0.75, 0], [Math.PI / 2, 0, Math.PI / 2]);
     k.box('trim', 0.7, 0.55, 0.03, [0, 0, 0.66]).box('glow', 0.4, 0.13, 0.02, [-0.7, 0.45, 0.66]).box('glow', 0.4, 0.13, 0.02, [0.7, 0.45, 0.66]);
     k.cyl('dark', 0.08, 0.08, 0.7, [0.8, 0.8, -0.45]).box('grey', 0.35, 0.3, 0.35, [0.55, 0, 0.95]).box('trim', 0.25, 0.2, 0.25, [0.95, 0, 0.9]);
+  },
+  fab(k) {
+    k.box('hull', 1.9, 0.62, 1.25, [0, 0, -0.1]).box('grey', 1.96, 0.07, 1.31, [0, 0.62, -0.1]);
+    for (const x of [-0.6, 0, 0.6]) k.box('cool', 0.42, 0.2, 0.02, [x, 0.25, 0.53]);
+    for (const x of [-0.55, 0.05]) k.cyl('grey', 0.2, 0.24, 0.22, [x, 0.69, -0.35]).cyl('dark', 0.17, 0.17, 0.03, [x, 0.91, -0.35]);
+    for (const x of [-0.62, -0.2, 0.22]) k.add('solar', new THREE.BoxGeometry(0.36, 0.03, 0.4), [x, 0.16, 0.95], [0.3, 0, 0]);
+    k.cyl('dark', 0.015, 0.015, 0.75, [0.78, 0.69, -0.5]).ball('trim', 0.05, [0.78, 1.45, -0.5]).box('gold', 0.3, 0.22, 0.3, [0.72, 0, 0.9]).box('trim', 1.92, 0.06, 1.27, [0, 0.52, -0.1]);
   },
   depot(k) {
     for (const [x, z] of [[-0.6, -0.5], [0.6, -0.5]]) k.cyl('hull', 0.48, 0.48, 1.0, [x, 0, z]).dome('hull', 0.48, [x, 1.0, z], 0.45).ring('trim', 0.485, 0.03, [x, 0.75, z]);
@@ -167,17 +180,39 @@ const UNIT: Record<BuildingId, (k: Kit) => void> = {
     k.cyl('cool', 0.26, 0.26, 0.02, [0, 0.18, 0]);
   },
 };
+/** One plant of each crop. */
+const PLANT: Record<CropId, (k: Kit, x: number, z: number, i: number) => void> = {
+  potato: (k, x, z, i) => k.ball(i % 3 ? 'leaf' : 'leaf2', 0.085 + (i * 7 % 5) * 0.012, [x, 0.22, z], [1, 1.4, 1]),
+  wheat: (k, x, z, i) => { for (const d of [-0.04, 0.035]) k.box('wheat', 0.035, 0.27 + (i * 5 % 4) * 0.025, 0.05, [x + d, 0.16, z + d]); },
+  soy: (k, x, z, i) => k.ball('leaf', 0.06, [x, 0.24, z], [1, 2, 1]).ball(i % 2 ? 'leaf2' : 'cap', 0.035, [x + 0.04, 0.33, z + 0.05]),
+  salad: (k, x, z, i) => (i % 4 < 2 ? k.ball('leaf2', 0.095, [x, 0.2, z], [1, 0.7, 1]) : k.ball('leaf', 0.06, [x, 0.27, z], [1, 2.1, 1]).ball('fruit', 0.042, [x + 0.05, 0.3, z + 0.05]).ball('fruit', 0.035, [x - 0.04, 0.22, z + 0.06])),
+  mushroom: (k, x, z, i) => k.cyl('hull', 0.018, 0.022, 0.1, [x, 0.17, z], undefined, 6).add('cap', new THREE.SphereGeometry(0.055 + (i * 3 % 4) * 0.008, 10, 5, 0, 6.2832, 0, Math.PI / 2), [x, 0.26, z]),
+};
 const LAYOUT: Record<number, [number, number, number, number][]> = {
   1: [[0, 0, 1, 0]], 2: [[-0.66, 0.36, 0.66, 0], [0.66, -0.36, 0.66, 0.6]], 3: [[-0.74, 0.42, 0.6, 0], [0.74, 0.42, 0.6, 0.5], [0, -0.82, 0.6, 0]],
 };
 const cache = new Map<string, THREE.Group>();
-export function buildingModel(type: BuildingId, level: number): THREE.Group {
-  const id = type + level;
+let blades: THREE.Group | undefined;
+/** The turning part of a wind turbine. */
+function rotor(): THREE.Group {
+  if (!blades) {
+    const k = new Kit();
+    around(3, a => k.add('hull', new THREE.BoxGeometry(0.13, 1.12, 0.025), [-Math.sin(a) * 0.6, Math.cos(a) * 0.6, 0], [0, 0.25, a]).add('trim', new THREE.BoxGeometry(0.135, 0.14, 0.03), [-Math.sin(a) * 1.1, Math.cos(a) * 1.1, 0], [0, 0.25, a]));
+    k.ball('grey', 0.12, [0, 0, 0.03]); blades = k.done(); blades.name = 'rotor';
+  }
+  return blades.clone();
+}
+export function buildingModel(type: BuildingId, level: number, crop: CropId = 'potato'): THREE.Group {
+  const id = type + level + (type === 'green' ? crop : '');
   if (!cache.has(id)) {
     const k = new Kit();
     if (type !== 'pad') k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], [0, Math.PI / 6, 0], 6);
-    for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); UNIT[type](k); }
-    cache.set(id, k.done());
+    for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); UNIT[type](k, crop); }
+    const model = k.done();
+    if (type === 'wind') for (const [x, z, s, a] of LAYOUT[level]) {
+      const r = rotor(); r.scale.setScalar(s); r.rotation.y = a; r.position.set(x + Math.sin(a) * 0.29 * s, 0.04 + 2.42 * s, z + Math.cos(a) * 0.29 * s); model.add(r);
+    }
+    cache.set(id, model);
   }
   return cache.get(id)!.clone();
 }
