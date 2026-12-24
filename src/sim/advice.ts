@@ -19,7 +19,7 @@
 import { BUILDINGS, CARGO, CROPS, TECH_ORDER } from './data';
 import { Game, running } from './state';
 import { Economy, fits } from './economy';
-import { canResearch } from './actions';
+import { canResearch, plots } from './actions';
 import { stormSeason } from './orbits';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
 
@@ -40,12 +40,15 @@ export function advice(g: Game, e: Economy): Advice[] {
   if (broken.length) out.push({ tone: 'warn', text: BUILDINGS[broken[0].b.type].name + (broken.length > 1 ? ' and ' + (broken.length - 1) + ' more need' : ' needs') + ' repair.', tile: broken[0].b });
   if (empty.length) out.push({ tone: 'warn', text: plural(empty.length, 'building') + ' without crew. Bring more people, or switch off what you need least.', tile: empty[0].b });
   if (e.powerUsed > e.powerMade + 0.01 && !dark.length) out.push({ tone: 'warn', text: 'Using more power than you make. Fuel cells last ' + plural(Math.floor(g.charge / (e.powerUsed - e.powerMade)), 'month') + '.' });
+  const leaking = run.filter(x => x.b.type === 'dome' && running(x.b) && x.why);
+  if (leaking.length) out.push({ tone: 'bad', text: 'Air is escaping from an air dome. ' + (leaking[0].b.broken ? 'Repair it.' : 'It has no power.'), tile: leaking[0].b });
+  const home = plots(g) ? 'Build a habitat.' : 'Build an air dome, then a habitat inside.';
   const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0), room = e.housing - g.people;
   const soon = Math.min(...g.ships.filter(s => s.cargo.crew).map(s => s.due - g.turn));
-  if (room < 0) out.push({ tone: 'warn', text: plural(-room, 'person').replace('persons', 'people') + ' without a home. Build a habitat.', open: 'build' });
+  if (room < 0) out.push({ tone: 'warn', text: plural(-room, 'person').replace('persons', 'people') + ' without a home. ' + home, open: 'build' });
   else if (coming > room) {
     const later = g.buildings.filter(b => b.todo > 0 && BUILDINGS[b.type].housing).length;
-    out.push({ tone: 'warn', text: coming + ' people arrive in ' + plural(soon, 'month') + ', but there is room for ' + room + (later ? ' until the new homes are done.' : '. Build a habitat.'), open: 'build' });
+    out.push({ tone: 'warn', text: coming + ' people arrive in ' + plural(soon, 'month') + ', but there is room for ' + room + (later ? ' until the new homes are done.' : '. ' + home), open: 'build' });
   }
   if (windowOpen(g.turn)) out.push({ tone: 'info', text: 'A good time to launch: ships leaving now carry up to ' + bestFlight(g.turn).cargo + ' t.', open: 'earth' });
   else if (monthsToWindow(g.turn) <= 3) out.push({ tone: 'info', text: 'The next good launch window opens in ' + plural(monthsToWindow(g.turn), 'month') + '.', open: 'earth' });

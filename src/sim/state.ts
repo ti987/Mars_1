@@ -26,6 +26,8 @@ export interface Building extends Hex {
   id: number; type: BuildingId; level: number;
   /** Work still to do; 0 when finished. While upgrading, the old level keeps running. */
   /** Greenhouses: what grows, months until the first harvest, and what grew before a change this month. */
+  /** Set up from a kit. */
+  kit?: boolean;
   crop?: CropId; grow?: number; before?: { crop: CropId; grow: number; turn: number };
   /** The kind of part that failed. */
   fault?: 'mech' | 'elec';
@@ -49,7 +51,7 @@ export interface Choice { event: string; building?: number; person?: number;
   /** For trouble on the way: the ship, and how far off its speed was (km/s). */
   ship?: number; slip?: number }
 export interface Game extends Record<string, unknown> {
-  version: 3; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
+  version: 4; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
   phase: 'landing' | 'play' | 'won' | 'lost'; endless: boolean;
   turn: number; nextId: number;
   radius: number; tiles: Record<string, Tile>;
@@ -59,6 +61,8 @@ export interface Game extends Record<string, unknown> {
   people: number; crew: Person[]; lost: { name: string; turn: number }[]; health: number; morale: number; births: number; deaths: number;
   funds: number; science: number; research: TechId | null; techs: TechId[];
   storm: { left: number; strength: number } | null;
+  /** Inflatable air domes brought along, ready to set up for nothing. */
+  kits: number;
   selfStreak: number; milestones: string[];
   /** Step of the guide for the first months, while it is on. */
   guide?: number;
@@ -101,11 +105,18 @@ function makeTiles(g: { rng: number }, seed: number): Record<string, Tile> {
 }
 
 /** How good a landing site is; higher is better, below 0 is not allowed. */
+/** Is the ground good for an air dome here? Its seven tiles must be there, and none too steep. */
+export const domeGround = (g: Game, t: Tile) => (t.terrain === 'plain' || t.terrain === 'rough') && neighbours(t).every(h => { const o = g.tiles[key(h.q, h.r)]; return !!o && o.terrain !== 'mountain' && o.terrain !== 'crater' && o.terrain !== 'tube'; });
+/** The air dome over a tile, finished or not. */
+export const domeOver = (g: Game, q: number, r: number) => g.buildings.find(b => b.type === 'dome' && dist(b, { q, r }) <= 1);
+/** Inside a finished dome. */
+export const indoors = (g: Game, b: Building) => b.type !== 'dome' && !!domeOver(g, b.q, b.r);
 export function siteScore(g: Game, t: Tile): number {
   if (t.terrain !== 'plain') return -1;
   const near = (terrain: Terrain, d: number) => Object.values(g.tiles).filter(o => o.terrain === terrain && dist(o, t) <= d).length;
   const room = neighbours(t).filter(h => { const o = g.tiles[key(h.q, h.r)]; return o && (o.terrain === 'plain' || o.terrain === 'rough'); }).length;
   if (room < 3) return -1;
+  if (Object.values(g.tiles).filter(o => dist(o, t) >= 2 && dist(o, t) <= 3 && domeGround(g, o)).length < 3) return -1;
   return Math.min(3, near('ice', 2)) * 2 + Math.min(3, near('ore', 2)) * 1.5 + Math.min(3, near('tube', 3)) + room * 0.3;
 }
 
@@ -115,12 +126,12 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
     const h = { rng: seed };
     const tiles = makeTiles(h, seed);
     const g: Game = {
-      version: 3, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
+      version: 4, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
       radius: RADIUS, tiles, buildings: [], ships: [],
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
       funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
-      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0,
+      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1,
       history: { people: [], water: [], oxygen: [], food: [] },
     };
     const good = Object.values(tiles).filter(t => siteScore(g, t) > 7).length;
@@ -154,12 +165,14 @@ export function migrate(data: unknown): Game | null {
   const g = data as Game;
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings) return null;
   const from = (data as { version: number }).version;
-  if (from === 3) return g;
-  if (from === 1) nameAll(g); else if (from !== 2) return null;
+  if (from === 4) return g;
+  if (from === 1) nameAll(g); else if (from !== 2 && from !== 3) return null;
   // Before version 3 there was only one kind of part.
   const halve = (o: Record<string, number>) => { if (o.parts !== undefined) { o.mech = Math.ceil(o.parts / 2); o.elec = o.parts - o.mech; delete o.parts; } };
   halve(g.stock); for (const s of g.ships) halve(s.cargo as Record<string, number>);
-  g.version = 3;
+  // Before version 4 every home stood alone. Those stay as they are; a kit lets the colony start its first dome.
+  g.kits = 1;
+  g.version = 4;
   return g;
 }
 function nameAll(g: Game) {

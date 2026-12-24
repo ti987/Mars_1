@@ -44,10 +44,11 @@ export interface BuildingDef {
   housing?: number; battery?: number; storage?: number;
   science?: number; morale?: number; health?: number; pad?: number;
   terrain?: Terrain; tech?: TechId;
+  indoor?: boolean;         // stands inside an air dome
   sheltered?: boolean;
   priority: number;         // low number = staffed and powered first
 }
-export type BuildingId = 'hub' | 'ice' | 'electro' | 'green' | 'solar' | 'wind' | 'battery' | 'reactor' | 'mine'
+export type BuildingId = 'hub' | 'dome' | 'ice' | 'electro' | 'green' | 'solar' | 'wind' | 'battery' | 'reactor' | 'mine'
   | 'shop' | 'fab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'pad';
 
 export const BUILDINGS: Record<BuildingId, BuildingDef> = {
@@ -71,24 +72,26 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 10, mech: 2, elec: 1, work: 8, power: -4, workers: 1, makes: { metals: 6 }, terrain: 'ore', priority: 6 },
   shop: { name: 'Machine shop', desc: 'Makes mechanical parts from metals: pumps, bearings, seals.', group: 'Industry',
     metals: 24, mech: 6, elec: 2, work: 16, power: -5, workers: 2, uses: { metals: 5 }, makes: { mech: 2.5 }, tech: 'machining', priority: 7 },
-  fab: { name: 'Electronics shop', desc: 'Makes electrical parts from metals: wiring, chips, solar cells.', group: 'Industry',
-    metals: 20, mech: 3, elec: 7, work: 16, power: -7, workers: 2, uses: { metals: 3 }, makes: { elec: 2.5 }, tech: 'electronics', priority: 7 },
+  fab: { name: 'Electronics shop', desc: 'Makes electrical parts from metals: wiring, chips, solar cells.', group: 'Industry', indoor: true,
+    metals: 18, mech: 3, elec: 7, work: 16, power: -7, workers: 2, uses: { metals: 3 }, makes: { elec: 2.5 }, tech: 'electronics', priority: 7 },
   depot: { name: 'Depot', desc: 'Adds room for every kind of store.', group: 'Industry',
     metals: 12, mech: 0, elec: 0, work: 6, storage: 100, priority: 9 },
   pad: { name: 'Landing pad', desc: 'Ships land safely, and unload a fifth more cargo.', group: 'Industry',
     metals: 22, mech: 0, elec: 1, work: 12, pad: 1, priority: 9 },
-  habitat: { name: 'Habitat dome', desc: 'Homes for 8 people.', group: 'People',
-    metals: 18, mech: 2, elec: 1, work: 12, power: -2, housing: 8, priority: 4 },
+  dome: { name: 'Air dome', desc: 'A great bubble of air over seven tiles, with a square in the middle and six plots around it. Homes, clinics, laboratories and gardens stand inside.', group: 'People',
+    metals: 26, mech: 3, elec: 2, work: 16, power: -3, morale: 3, priority: 1 },
+  habitat: { name: 'Habitat', desc: 'Homes for 8 people.', group: 'People', indoor: true,
+    metals: 14, mech: 1, elec: 1, work: 12, power: -2, housing: 8, priority: 4 },
   tube: { name: 'Lava tube habitat', desc: 'Homes for 14 people, safe from solar flares and storms.', group: 'People',
     metals: 16, mech: 2, elec: 1, work: 14, power: -2, housing: 14, morale: 2, terrain: 'tube', tech: 'tubes', sheltered: true, priority: 4 },
-  lab: { name: 'Laboratory', desc: 'Its scientists unlock new technology.', group: 'People',
-    metals: 14, mech: 1, elec: 4, work: 10, power: -3, workers: 1, science: 3, priority: 8 },
-  med: { name: 'Clinic', desc: 'Keeps people healthy and makes births possible.', group: 'People',
-    metals: 14, mech: 2, elec: 3, work: 10, power: -2, workers: 1, health: 3, priority: 5 },
-  park: { name: 'Garden dome', desc: 'Trees, grass and a place to meet. Lifts morale.', group: 'People',
-    metals: 20, mech: 1, elec: 1, work: 12, power: -3, uses: { water: 1 }, morale: 9, priority: 8 },
+  lab: { name: 'Laboratory', desc: 'Its scientists unlock new technology.', group: 'People', indoor: true,
+    metals: 12, mech: 1, elec: 4, work: 10, power: -3, workers: 1, science: 3, priority: 8 },
+  med: { name: 'Clinic', desc: 'Keeps people healthy and makes births possible.', group: 'People', indoor: true,
+    metals: 12, mech: 2, elec: 3, work: 10, power: -2, workers: 1, health: 3, priority: 5 },
+  park: { name: 'Garden', desc: 'Trees, grass and a place to meet. Lifts morale.', group: 'People', indoor: true,
+    metals: 12, mech: 1, elec: 1, work: 12, power: -3, uses: { water: 1 }, morale: 9, priority: 8 },
 };
-export const BUILD_ORDER: BuildingId[] = ['ice', 'electro', 'green', 'solar', 'wind', 'battery', 'reactor',
+export const BUILD_ORDER: BuildingId[] = ['dome', 'ice', 'electro', 'green', 'solar', 'wind', 'battery', 'reactor',
   'mine', 'shop', 'fab', 'depot', 'pad', 'habitat', 'tube', 'lab', 'med', 'park'];
 
 /** What a greenhouse can grow, each month at level 1. */
@@ -107,6 +110,10 @@ export const SOW = 2;
 /** Morale by the number of different crops on the table. */
 export const VARIETY = [0, -5, 0, 4, 6, 8];
 
+/** What goes wrong when a dome is broken or has no power: oxygen lost each month. */
+export const LEAK = 6;
+/** Crops in the open air of a dome do better than under their own glass. */
+export const FIELD = 1.15;
 export const MAX_LEVEL = 3;
 export const LEVEL_OUT = [0, 1, 2.1, 3.3];
 export const LEVEL_POWER = [0, 1, 1.9, 2.8];

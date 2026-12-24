@@ -18,13 +18,17 @@
 // What the player can do. Each check returns '' when allowed, else the reason.
 import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, LEVEL_COST, MAX_LEVEL, SHIP_PRICE, SOW, SKILLS, SKILL_ORDER, SkillId, TECHS, TechId } from './data';
 import { crewOf, cropOf } from './economy';
-import { Building, Game, Ship, buildingAt, has, running, say } from './state';
-import { dist, key } from './hex';
+import { Building, Game, Ship, buildingAt, domeGround, domeOver, has, running, say } from './state';
+import { dist, key, neighbours } from './hex';
 import { dateText } from './orbits';
 import { flight } from './transfer';
 import { mixedSkills, recruit } from './people';
 
 export const REACH = 2;
+/** Work to blow up a dome that came as a kit. */
+const KIT_WORK = 8;
+/** Free plots inside the domes. */
+export const plots = (g: Game) => g.buildings.filter(b => b.type === 'dome').reduce((n, b) => n + neighbours(b).filter(h => !buildingAt(g, h.q, h.r)).length, 0);
 export function buildCost(type: BuildingId, level = 1) {
   const d = BUILDINGS[type], k = LEVEL_COST[level];
   return { metals: Math.round(d.metals * k), mech: Math.round(d.mech * k), elec: Math.round(d.elec * k), work: Math.round(d.work * k) };
@@ -36,6 +40,7 @@ function afford(g: Game, c: { metals: number; mech: number; elec: number }): str
   return '';
 }
 export function canBuildType(g: Game, type: BuildingId): string {
+  if (type === 'dome' && g.kits > 0) return '';
   const d = BUILDINGS[type];
   if (d.tech && !has(g, d.tech)) return 'Research ' + TECHS[d.tech].name + ' first';
   return afford(g, buildCost(type));
@@ -48,20 +53,29 @@ export function canPlace(g: Game, type: BuildingId, q: number, r: number): strin
   if (d.terrain === 'ice' && t.terrain !== 'ice') return 'Needs buried ice';
   if (d.terrain === 'ore' && t.terrain !== 'ore') return 'Needs metal ore';
   if (d.terrain === 'tube' && t.terrain !== 'tube') return 'Needs a lava tube';
-  if (!g.buildings.some(b => dist(b, t) <= REACH)) return 'Too far: build within ' + REACH + ' tiles of the colony';
+  const cover = domeOver(g, q, r), reach = type === 'dome' ? REACH + 1 : REACH;
+  if (type === 'dome') {
+    if (!domeGround(g, t)) return 'Needs seven tiles without cliffs or caves';
+    if (g.buildings.some(b => b.type === 'dome' && (b.q - q) ** 2 + (b.q - q) * (b.r - r) + (b.r - r) ** 2 < 9)) return 'Too close to another dome';
+    if (g.buildings.some(b => dist(b, t) === 1 && !BUILDINGS[b.type].indoor && b.type !== 'green')) return 'Something in the way that must stand outside';
+  } else if (d.indoor && !cover) return 'Stands inside an air dome';
+  else if (cover && !d.indoor && type !== 'green') return 'Stands outside the domes';
+  if (!g.buildings.some(b => dist(b, t) <= reach)) return 'Too far: build within ' + reach + ' tiles of the colony';
   return '';
 }
 export function build(g: Game, type: BuildingId, q: number, r: number): Building | null {
   if (g.phase === 'landing' || type === 'hub' || canBuildType(g, type) || canPlace(g, type, q, r)) return null;
-  const c = buildCost(type);
+  const kit = type === 'dome' && g.kits > 0, c = kit ? { metals: 0, mech: 0, elec: 0, work: KIT_WORK } : buildCost(type);
+  if (kit) g.kits--;
   g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
   const work = c.work * (g.tiles[key(q, r)].terrain === 'rough' ? 1.5 : 1);
   const b: Building = { id: g.nextId++, type, q, r, level: 1, todo: work, total: work, upgrading: false, on: true, broken: false };
+  if (kit) b.kit = true;
   g.buildings.push(b);
   return b;
 }
 export function canUpgrade(g: Game, b: Building): string {
-  if (b.type === 'hub' || b.type === 'pad') return 'Cannot be upgraded';
+  if (b.type === 'hub' || b.type === 'pad' || b.type === 'dome') return 'Cannot be upgraded';
   if (b.todo > 0) return 'Work in progress';
   if (b.level >= MAX_LEVEL) return 'Fully upgraded';
   if (b.level === 2 && !has(g, 'modular')) return 'Research Modular expansion first';
@@ -92,10 +106,13 @@ export function repair(g: Game, b: Building): boolean {
   g.stock[faultOf(b)] -= repairCost(b); b.broken = false; delete b.fault;
   return true;
 }
+/** Why a building cannot be taken down, if so. */
+export const cannotRemove = (g: Game, b: Building) => (b.type === 'dome' && g.buildings.some(x => dist(x, b) === 1 && domeOver(g, x.q, x.r) === b) ? 'Clear what stands inside first' : '');
 export function demolish(g: Game, b: Building): boolean {
-  if (b.type === 'hub') return false;
+  if (b.type === 'hub' || cannotRemove(g, b)) return false;
   // An unfinished building gives everything back, a finished one half its metals.
   const c = buildCost(b.type), fresh = b.todo > 0 && !b.upgrading;
+  if (fresh && b.kit) { g.kits++; c.metals = c.mech = c.elec = 0; }
   g.stock.metals += fresh ? c.metals : Math.floor(c.metals / 2);
   if (fresh) { g.stock.mech += c.mech; g.stock.elec += c.elec; }
   g.buildings.splice(g.buildings.indexOf(b), 1);

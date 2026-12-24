@@ -17,7 +17,7 @@
 
 // The ground: one smooth mesh whose hex centres are flat enough to build on.
 import * as THREE from 'three';
-import { Game, Tile, baseHeight, buildingAt } from '../sim/state';
+import { Game, Tile, baseHeight, buildingAt, domeOver } from '../sim/state';
 import { DIRS, Hex, dist, key, roundHex } from '../sim/hex';
 import { fbm, hash2, noise2 } from '../sim/rng';
 
@@ -32,14 +32,18 @@ export const corner = (h: Hex, i: number, k = 1) => {
 };
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+export interface Floor { x: number; z: number; r: number; y: number }
+/** Width of the slope around a levelled place. */
+const BANK = 2.4;
 export class Terrain {
+  private ground: THREE.Mesh;
   group = new THREE.Group();
   private ys = new Map<string, number>();
   private scatter: { mesh: THREE.InstancedMesh; keys: string[]; mats: THREE.Matrix4[] }[] = [];
   private grid!: THREE.LineSegments;
 
   constructor(private g: Game) {
-    this.group.add(this.makeGround());
+    this.ground = this.makeGround(); this.group.add(this.ground);
     this.makeGrid(); this.makeScatter();
   }
   tileY(q: number, r: number): number {
@@ -163,11 +167,42 @@ export class Terrain {
   }
   /** Hide loose rocks on tiles that are built on. */
   clear() {
-    const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    const none = new THREE.Matrix4().makeScale(0, 0, 0), m = new THREE.Matrix4(), p = new THREE.Vector3();
+    const settle = (a: THREE.Matrix4) => { p.setFromMatrixPosition(a); const y = this.heightAt(p.x, p.z); return m.copy(a).setPosition(p.x, p.y + this.groundAt(p.x, p.z, y) - y, p.z); };
     for (const s of this.scatter) {
-      s.keys.forEach((k, i) => { const [q, r] = k.split(',').map(Number); s.mesh.setMatrixAt(i, buildingAt(this.g, q, r) ? none : s.mats[i]); });
+      s.keys.forEach((k, i) => { const [q, r] = k.split(',').map(Number); s.mesh.setMatrixAt(i, buildingAt(this.g, q, r) || domeOver(this.g, q, r) ? none : this.floors.length ? settle(s.mats[i]) : s.mats[i]); });
       s.mesh.instanceMatrix.needsUpdate = true;
     }
+  }
+  /** Level floors of the air domes. */
+  floors: Floor[] = [];
+  /** The ground as it is now: level under a dome, sloping back to its old height around it. */
+  groundAt(x: number, z: number, y = this.heightAt(x, z)): number {
+    for (const f of this.floors) { const d = Math.hypot(x - f.x, z - f.z) - f.r; if (d < BANK) y = f.y + (y - f.y) * smooth(0.15, BANK, d); }
+    return y;
+  }
+  /** Where to level the ground for a dome in the middle of this tile: at its average height. */
+  floorAt(h: Hex, r: number): number {
+    const x = hexX(h), z = hexZ(h);
+    let y = 0;
+    for (let k = 0; k < 5; k++) for (let i = 0; i < 24; i++) y += this.heightAt(x + Math.cos(i * Math.PI / 12) * r * Math.sqrt((k + 0.5) / 5), z + Math.sin(i * Math.PI / 12) * r * Math.sqrt((k + 0.5) / 5));
+    return y / 120 + 0.12;
+  }
+  /** Dig and fill the ground for these domes. */
+  setFloors(list: Floor[]) {
+    if (JSON.stringify(list) === JSON.stringify(this.floors)) return;
+    const near = [...this.floors, ...list]; this.floors = list;
+    const fit = (geo: THREE.BufferGeometry, lift: number) => {
+      const p = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), z = p.getZ(i);
+        if (!near.some(f => Math.hypot(x - f.x, z - f.z) < f.r + BANK)) continue;
+        const under = list.some(f => Math.hypot(x - f.x, z - f.z) < f.r);
+        p.setY(i, this.groundAt(x, z) + (under ? -0.2 : lift));
+      }
+      p.needsUpdate = true;
+    };
+    fit(this.ground.geometry, 0); this.ground.geometry.computeVertexNormals(); fit(this.grid.geometry, 0.05);
   }
   /** The tile under a ray, or null. */
   pick(ray: THREE.Ray): Tile | null {
@@ -175,9 +210,9 @@ export class Terrain {
     let last = 0;
     for (let d = 2; d < 160; d += 0.35) {
       ray.at(d, p);
-      if (p.y < this.heightAt(p.x, p.z)) {
+      if (p.y < this.groundAt(p.x, p.z)) {
         let a = last, b = d;
-        for (let i = 0; i < 8; i++) { const m = (a + b) / 2; ray.at(m, p); if (p.y < this.heightAt(p.x, p.z)) b = m; else a = m; }
+        for (let i = 0; i < 8; i++) { const m = (a + b) / 2; ray.at(m, p); if (p.y < this.groundAt(p.x, p.z)) b = m; else a = m; }
         const h = hexOf(p.x, p.z);
         return this.g.tiles[key(h.q, h.r)] || null;
       }
@@ -193,7 +228,7 @@ export class Terrain {
       for (let k = 0; k <= rings; k++) for (let i = 0; i < across; i++) {
         const e = Math.floor(i / seg), f = (i % seg) / seg, m = from + (to - from) * k / rings, a = corner(t, e, m), b = corner(t, e + 1, m);
         const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
-        pts.push(x, this.heightAt(x, z) + 0.08, z);
+        pts.push(x, this.groundAt(x, z) + 0.08, z);
         if (k < rings) { const p = start + k * across + i, q = start + k * across + (i + 1) % across; idx.push(p, q, p + across, q, q + across, p + across); }
       }
     }

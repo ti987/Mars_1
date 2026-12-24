@@ -17,8 +17,8 @@
 
 // A plain rule-following player, used to test that the game can be won.
 import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SKILL_ORDER, TECH_ORDER } from './data';
-import { Building, Game, land, siteScore } from './state';
-import { setCrop, build, canBuildType, canPlace, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
+import { domeOver, Building, Game, land, siteScore } from './state';
+import { plots, setCrop, build, canBuildType, canPlace, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
 import { economy, needs } from './economy';
 import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -42,7 +42,7 @@ export function botTurn(g: Game) {
   const add = (type: BuildingId): boolean => {
     const spots = Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r));
     const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough');
-    flat.sort((a, b) => b.rich - a.rich || (a.terrain === 'rough' ? 1 : 0) - (b.terrain === 'rough' ? 1 : 0));
+    flat.sort((a, b) => (type === 'green' ? Number(!!domeOver(g, a.q, a.r)) - Number(!!domeOver(g, b.q, b.r)) : 0) || b.rich - a.rich || (a.terrain === 'rough' ? 1 : 0) - (b.terrain === 'rough' ? 1 : 0));
     const ups = full(type).filter((b: Building) => !canUpgrade(g, b));
     if (ups.length && (!flat.length || full(type).length >= 3)) return upgrade(g, ups[0]);
     if (flat.length && !canBuildType(g, type)) return !!build(g, type, flat[0].q, flat[0].r);
@@ -58,6 +58,7 @@ export function botTurn(g: Game) {
   const list: [boolean, BuildingId][] = [
     [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && Math.min(g.stock.mech, g.stock.elec) > 10 ? 'reactor' : units('solar') > 3 * units('wind') + 3 ? 'wind' : 'solar'],
     [units('ice') < wantWater, 'ice'], [units('electro') < wantAir, 'electro'], [units('mine') < 1, 'mine'], [greens < wantFood, 'green'],
+    [!pending('dome') && plots(g) < 1 && (g.turn > 1 || g.kits > 0), 'dome'],
     [e.housing < people && !pending('habitat') && !pending('tube'), g.techs.includes('tubes') && Object.values(g.tiles).some(t => !canPlace(g, 'tube', t.q, t.r)) ? 'tube' : 'habitat'],
     [units('lab') < 1 + Math.floor(g.people / 14), 'lab'],
     [units('mine') < 1 + Math.floor(g.people / 9), 'mine'],

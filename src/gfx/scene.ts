@@ -17,11 +17,11 @@
 
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
-import { CROP_ORDER, CropId, BUILD_ORDER, BuildingId } from '../sim/data';
-import { Building, Game, Tile, buildingAt, running } from '../sim/state';
+import { BUILDINGS, CROP_ORDER, CropId, BUILD_ORDER, BuildingId } from '../sim/data';
+import { Building, Game, Tile, buildingAt, domeOver, indoors, running } from '../sim/state';
 import { cropOf, Economy, economy } from '../sim/economy';
-import { DIRS, Hex } from '../sim/hex';
-import { MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
+import { neighbours, DIRS, Hex } from '../sim/hex';
+import { DOME_R, PLOT, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
 import { S, Terrain, corner, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; why: string }
@@ -113,8 +113,8 @@ export class Scene {
     r.setPixelRatio(1); r.setSize(n, n, false); r.setClearColor(0, 0);
     const copy = document.createElement('canvas'); copy.width = copy.height = n;
     for (const id of ['hub', ...BUILD_ORDER, ...CROP_ORDER.map(c => 'green:' + c)]) {
-      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, 1, crop);
-      if (type === 'wind') { cam.position.set(5.6, 5.6, 8.2); cam.lookAt(0, 1.55, 0); } else { cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0); }
+      const [type, crop] = id.split(':') as [BuildingId, CropId | undefined], m = buildingModel(type, 1, crop, !!BUILDINGS[type].indoor);
+      if (type === 'wind') { cam.position.set(5.6, 5.6, 8.2); cam.lookAt(0, 1.55, 0); } else if (type === 'dome') { cam.position.set(9.5, 9.5, 14); cam.lookAt(0, 1, 0); } else { cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0); }
       if (crop) { cam.position.set(1.6, 2.6, 3.4); cam.lookAt(0, 0.2, 0.35); } s.add(m); r.render(s, cam); s.remove(m);
       const x = copy.getContext('2d')!; x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');
     }
@@ -142,23 +142,26 @@ export class Scene {
   sync(e: Economy = economy(this.g)) {
     const g = this.g, live = new Set<number>();
     let changed = false;
+    this.terrain.setFloors(g.buildings.filter(b => b.type === 'dome').map(b => ({ x: hexX(b), z: hexZ(b), r: DOME_R, y: this.terrain.floorAt(b, DOME_R) })));
     for (const b of g.buildings) {
       live.add(b.id);
-      const sig = b.type + b.level + (b.type === 'green' ? cropOf(b) : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
+      const sig = b.type + b.level + (b.type === 'green' ? cropOf(b) : '') + (indoors(g, b) ? 'in' : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
       let s = this.shown.get(b.id);
       if (!s || s.sig !== sig) {
         if (s) this.world.remove(s.group);
-        const group = new THREE.Group(), model = buildingModel(b.type, b.level, cropOf(b));
+        const group = new THREE.Group(), model = buildingModel(b.type, b.level, cropOf(b), indoors(g, b)), at = this.spot(b);
         model.name = 'model'; group.add(model);
         if (b.todo > 0) group.add(craneModel());
-        group.position.set(hexX(b), this.terrain.heightAt(hexX(b), hexZ(b)) + 0.05, hexZ(b));
+        group.position.set(at.x, at.y + 0.05, at.z);
         model.traverse(o => { if (o.name === 'rotor') (group.userData.rotors ||= []).push(o); });
-        group.rotation.y = b.type === 'solar' || b.type === 'wind' ? 0 : (b.id % 6) * Math.PI / 3;
+        if (indoors(g, b)) { const d = domeOver(g, b.q, b.r)!; model.scale.setScalar(0.92); group.rotation.y = Math.atan2(hexX(d) - at.x, hexZ(d) - at.z); }
+        else group.rotation.y = b.type === 'dome' || b.type === 'solar' || b.type === 'wind' ? 0 : (b.id % 6) * Math.PI / 3;
         this.world.add(group);
         s = { group, sig, why: '' }; this.shown.set(b.id, s); changed = true;
       }
+      s.group.position.y = this.spot(b).y + 0.05;
       const m = s.group.getObjectByName('model')!;
-      m.scale.y = running(b) ? 1 : 0.12 + 0.88 * (1 - b.todo / b.total);
+      m.scale.y = running(b) ? m.scale.x : 0.12 + 0.88 * (1 - b.todo / b.total);
       const why = b.todo > 0 && !b.upgrading ? '' : e.run[b.id]?.why || '';
       const kind = why === 'Broken down' ? 'broken' : why === 'No power' ? 'power' : why.startsWith('Needs') ? 'crew' : why === 'Switched off' ? 'off' : why.startsWith('Short') ? 'short' : '';
       if (kind !== s.why) {
@@ -166,7 +169,7 @@ export class Scene {
         s.badge = undefined; s.why = kind;
         if (kind) {
           s.badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.badge(kind), depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
-          s.badge.scale.setScalar(0.042); s.badge.position.y = 2.7; s.badge.renderOrder = 5; s.group.add(s.badge);
+          s.badge.scale.setScalar(0.042); s.badge.position.y = b.type === 'dome' ? 4.6 : 2.7; s.badge.renderOrder = 5; s.group.add(s.badge);
         }
       }
     }
@@ -176,6 +179,13 @@ export class Scene {
     while (this.rovers.length < want) { const mesh = roverModel(); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
   }
+  /** Where a building stands. Inside a dome, a little closer to its middle than its tile. */
+  private spot(b: Hex & { type?: BuildingId }): THREE.Vector3 {
+    const d = b.type === 'dome' ? undefined : domeOver(this.g, b.q, b.r);
+    if (b.type === 'dome') return new THREE.Vector3(hexX(b), this.terrain.floorAt(b, DOME_R), hexZ(b));
+    const x = d ? mix(hexX(d), hexX(b), PLOT) : hexX(b), z = d ? mix(hexZ(d), hexZ(b), PLOT) : hexZ(b);
+    return new THREE.Vector3(x, this.terrain.groundAt(x, z), z);
+  }
   private makeLinks() {
     this.links.clear();
     const done = this.g.buildings.filter(running);
@@ -183,9 +193,12 @@ export class Scene {
     for (const a of done) for (const d of DIRS.slice(0, 3)) {
       const b = buildingAt(this.g, a.q + d.q, a.r + d.r);
       if (!b || !running(b)) continue;
-      const p = new THREE.Vector3(hexX(a), 0, hexZ(a)), q = new THREE.Vector3(hexX(b), 0, hexZ(b)), u = q.clone().sub(p).normalize();
-      p.addScaledVector(u, 1.15); q.addScaledVector(u, -1.15);
-      p.y = this.terrain.heightAt(p.x, p.z) + 0.14; q.y = this.terrain.heightAt(q.x, q.z) + 0.14;
+      const da = domeOver(this.g, a.q, a.r), db = domeOver(this.g, b.q, b.r);
+      if (da && db) continue;
+      // A tube to something under a dome ends at the dome's wall.
+      const A = da || a, B = db || b, p = new THREE.Vector3(hexX(A), 0, hexZ(A)), q = new THREE.Vector3(hexX(B), 0, hexZ(B)), u = q.clone().sub(p).normalize();
+      p.addScaledVector(u, da ? DOME_R : 1.15); q.addScaledVector(u, db ? -DOME_R : -1.15);
+      p.y = this.terrain.groundAt(p.x, p.z) + 0.14; q.y = this.terrain.groundAt(q.x, q.z) + 0.14;
       const m = new THREE.Mesh(geo, MAT.hull);
       m.position.copy(p).add(q).multiplyScalar(0.5); m.scale.y = p.distanceTo(q);
       m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.sub(p).normalize());
@@ -217,12 +230,12 @@ export class Scene {
     if (tiles?.length) { m.geometry.dispose(); m.geometry = this.terrain.overlay(tiles, a, b); }
   }
   hover(t: Hex | null, ghost: BuildingId | null = null, ok = true) {
-    this.over(this.hoverMesh, t && [t], 0.88, 0.97);
+    this.over(this.hoverMesh, t && (ghost === 'dome' ? [t, ...neighbours(t)] : [t]), 0.88, 0.97);
     (this.hoverMesh.material as THREE.MeshBasicMaterial).color.set(ghost && !ok ? 0xff5a40 : 0xffffff);
     if (this.ghost && (!t || !ghost || this.ghostType !== ghost || !ok)) { this.scene.remove(this.ghost); this.ghost = null; }
     if (t && ghost && ok) {
-      if (!this.ghost) { this.ghost = buildingModel(ghost, 1); this.ghostType = ghost; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
-      this.ghost.position.set(hexX(t), this.terrain.tileY(t.q, t.r) + 0.05, hexZ(t));
+      if (!this.ghost) { this.ghost = buildingModel(ghost, 1, 'potato', !!domeOver(this.g, t.q, t.r)); this.ghostType = ghost; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
+      this.ghost.position.copy(this.spot({ q: t.q, r: t.r, type: ghost })); this.ghost.position.y += 0.05;
     }
   }
   select(t: Hex | null) { this.over(this.selectMesh, t && [t], 0.9, 1); }
@@ -251,8 +264,9 @@ export class Scene {
   private roadPoint(near?: THREE.Vector3): THREE.Vector3 {
     // Rovers drive along tile edges, so they never pass through a building.
     const b: Building[] = this.g.buildings, spots: { x: number; z: number }[] = [];
-    if (near) { for (const t of b) for (let i = 0; i < 6; i++) { const c = corner(t, i), d = Math.hypot(c.x - near.x, c.z - near.z); if (d > 0.1 && d < S * 1.05) spots.push(c); } }
-    const p = spots.length ? spots[Math.floor(Math.random() * spots.length)] : corner(b[Math.floor(Math.random() * b.length)], Math.floor(Math.random() * 6));
+    const open = (c: { x: number; z: number }) => this.terrain.floors.every(f => Math.hypot(c.x - f.x, c.z - f.z) > f.r + 0.2);
+    if (near) { for (const t of b) for (let i = 0; i < 6; i++) { const c = corner(t, i), d = Math.hypot(c.x - near.x, c.z - near.z); if (open(c) && d > 0.1 && d < S * 1.05) spots.push(c); } }
+    const p = spots.length ? spots[Math.floor(Math.random() * spots.length)] : corner(b[0], Math.floor(Math.random() * 6));
     return new THREE.Vector3(p.x, 0, p.z);
   }
   private moveRovers(dt: number) {
@@ -265,7 +279,7 @@ export class Scene {
       r.f += dt * 0.42;
       if (r.f >= 1) { r.from = r.to; r.to = this.roadPoint(r.from); r.f = 0; if (Math.random() < 0.12) r.wait = 1 + Math.random() * 4; if (r.from.distanceTo(r.to) > S * 1.1) r.from = r.to.clone(); }
       const x = mix(r.from.x, r.to.x, r.f), z = mix(r.from.z, r.to.z, r.f);
-      r.mesh.position.set(x, this.terrain.heightAt(x, z) + 0.02, z);
+      r.mesh.position.set(x, this.terrain.groundAt(x, z) + 0.02, z);
       const want = Math.atan2(-(r.to.z - r.from.z), r.to.x - r.from.x);
       let turn = want - r.mesh.rotation.y; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
       r.mesh.rotation.y += turn * Math.min(1, dt * 6);

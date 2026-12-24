@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
-import { Building, Game, Ship, has, running, say } from './state';
+import { domeOver, indoors, Building, Game, Ship, has, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { stormSeason } from './orbits';
@@ -112,6 +112,7 @@ export function endTurn(g: Game): Report {
   let work = e.work;
   for (const b of g.buildings) {
     if (b.todo <= 0 || work <= 0) continue;
+    if (indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0) continue;      // the dome comes first
     const put = Math.min(work, b.todo, 10);
     b.todo -= put; work -= put;
     if (b.todo < 0.01) {

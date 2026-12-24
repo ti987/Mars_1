@@ -35,6 +35,7 @@ const crop = (b?: Building) => (b ? CROPS[cropOf(b)].name.toLowerCase() : 'crops
 /** Every working greenhouse with the same crop. */
 const same = (g: Game, b?: Building) => (b ? g.buildings.filter(x => x.type === 'green' && running(x) && cropOf(x) === cropOf(b)) : []);
 const nameOf = (b?: Building) => (b ? BUILDINGS[b.type].name.toLowerCase() : 'building');
+const aName = (b?: Building) => { const n = nameOf(b); return (n === 'fuel cells' ? '' : /^[aeiou]/.test(n) ? 'an ' : 'a ') + n; };
 
 export const EVENTS: Record<string, EventDef> = {
   flare: {
@@ -50,8 +51,8 @@ export const EVENTS: Record<string, EventDef> = {
     ],
   },
   leak: {
-    title: 'Oxygen leak', when: g => g.stock.oxygen > 20, site: b => ['habitat', 'green', 'electro'].includes(b.type),
-    text: (_g, b) => 'A seal has cracked in a ' + nameOf(b) + ' and air is streaming out.',
+    title: 'Oxygen leak', when: g => g.stock.oxygen > 20, site: b => ['dome', 'electro'].includes(b.type),
+    text: (_g, b) => 'A seal has cracked in ' + aName(b) + ' and air is streaming out.',
     options: [
       { label: 'Fit a new seal', note: 'Uses 3 mechanical parts', can: g => g.stock.mech >= 3, go: g => { g.stock.mech -= 3; say(g, 'The leak was sealed in time.', 'good'); } },
       { label: 'Close it off slowly', note: 'Lose a quarter of your oxygen', go: g => { g.stock.oxygen *= 0.75; say(g, 'A quarter of the oxygen leaked away.', 'bad'); } },
@@ -96,8 +97,8 @@ export const EVENTS: Record<string, EventDef> = {
     ],
   },
   meteor: {
-    title: 'Meteorite strike', when: g => g.turn > 6 && g.buildings.length > 5, site: b => b.type !== 'hub' && b.type !== 'tube',
-    text: (_g, b) => 'A small meteorite has hit a ' + nameOf(b) + '. The building is out of action, but the rock is rich in nickel and iron.',
+    title: 'Meteorite strike', when: g => g.turn > 6 && g.buildings.length > 5, site: b => b.type !== 'hub' && b.type !== 'tube' && !BUILDINGS[b.type].indoor,
+    text: (_g, b) => 'A small meteorite has hit ' + aName(b) + '. The building is out of action, but the rock is rich in nickel and iron.',
     options: [
       { label: 'Repair at once', note: 'Uses 4 mechanical parts, gain 10 metals', can: g => g.stock.mech >= 4, go: g => { g.stock.mech -= 4; g.stock.metals += 10; say(g, 'The strike was repaired within days.', 'good'); } },
       { label: 'Salvage the rock first', note: 'Gain 25 metals, the building stays broken', go: (g, b) => { g.stock.metals += 25; if (b) b.broken = true; say(g, 'The meteorite was cut up for metal. The building still needs repair.'); } },

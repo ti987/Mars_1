@@ -192,7 +192,7 @@ c.stock.elec = 20; const mast = spot(c, 'wind')!, w1 = build(c, 'wind', mast.q, 
 ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun) < 5);
 // A save from version 2 had one kind of part
 const v2 = JSON.parse(JSON.stringify(started(5))); v2.version = 2; v2.stock.parts = 31; delete v2.stock.mech; delete v2.stock.elec; v2.ships[0].cargo = { crew: 6, parts: 15 };
-const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 3 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
+const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 4 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
 }
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');

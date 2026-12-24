@@ -22,9 +22,13 @@ import { BuildingId, CropId } from '../sim/data';
 
 const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
+/** An air dome's radius on the ground, and how far out its six plots are. */
+export const DOME_R = 4.6, PLOT = 0.86;
 export const MAT = {
   hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
   solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
+  grass: std(0x6f9a4e, 1), path: std(0xc9b49a, 0.95), wood: std(0x9a6a42, 0.85),
+  bubble: std(0xcdeaf3, 0.05, 0.1, { transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide }),
   wheat: std(0xe3b548, 0.85), fruit: std(0xd8402c, 0.5), cap: std(0xf0dcc0, 0.8),
   ice: std(0xcfe8f5, 0.2, 0, { emissive: 0x5fa8c8, emissiveIntensity: 0.2 }), slab: std(0x8c7566, 0.95),
   glass: std(0xb9e2ee, 0.08, 0.1, { transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide }),
@@ -58,7 +62,7 @@ class Kit {
     const g = new THREE.Group();
     this.parts.forEach((list, mat) => {
       const m = new THREE.Mesh(mergeGeometries(list), MAT[mat]);
-      m.castShadow = mat !== 'glass'; m.receiveShadow = mat !== 'glass';
+      m.castShadow = mat !== 'glass' && mat !== 'bubble'; m.receiveShadow = m.castShadow;
       g.add(m);
     });
     return g;
@@ -73,6 +77,31 @@ const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
     k.cyl('hull', 0.3, 0.72, 0.65, [0, 1.65, 0], undefined, 28).cyl('grey', 0.3, 0.3, 0.12, [0, 2.3, 0]).cyl('dark', 0.015, 0.015, 0.7, [0, 2.4, 0]);
     around(8, a => k.ball('glow', 0.085, [Math.cos(a) * 0.75, 1.3, Math.sin(a) * 0.75]));
     k.box('grey', 0.36, 0.05, 1.1, [0, 0.28, 1.1], [0.5, 0, 0]);
+  },
+  dome(k) {
+    const R = DOME_R, H = 0.74;
+    k.cyl('grey', R + 0.1, R + 0.25, 4, [0, -4, 0], undefined, 64).cyl('grass', R, R, 0.05, [0, 0, 0], undefined, 48);
+    k.add('hull', new THREE.CylinderGeometry(R + 0.06, R + 0.1, 0.42, 48, 1, true), [0, 0.21, 0]).ring('trim', R + 0.05, 0.05, [0, 0.42, 0]);
+    k.cyl('path', 1.35, 1.35, 0.03, [0, 0.05, 0], undefined, 40);
+    around(6, a => k.box('path', 0.5, 0.03, 3.1, [Math.cos(a) * 2.75, 0.048, Math.sin(a) * 2.75], [0, Math.PI / 2 - a, 0]), Math.PI / 6);
+    k.cyl('hull', 0.5, 0.55, 0.16, [0, 0.07, 0], undefined, 28).cyl('cool', 0.43, 0.43, 0.03, [0, 0.21, 0], undefined, 28).cyl('hull', 0.05, 0.09, 0.5, [0, 0.2, 0]);
+    around(6, a => tree(k, Math.cos(a) * 1.02, Math.sin(a) * 1.02, 0.75 + (a * 7 % 1) * 0.3));
+    around(12, a => k.cyl('dark', 0.015, 0.015, 0.5, [Math.cos(a) * 3.95, 0.05, Math.sin(a) * 3.95], undefined, 6).ball('glow', 0.055, [Math.cos(a) * 3.95, 0.58, Math.sin(a) * 3.95]), 0.26);
+    around(18, (a, i) => { if (i % 3) tree(k, Math.cos(a) * 4.05, Math.sin(a) * 4.05, 0.5 + (i * 5 % 4) * 0.09); });
+    // Geodesic frame: the edges of a finely split icosahedron, cut off at the wall.
+    const p = new THREE.IcosahedronGeometry(1, 3).attributes.position, seen = new Set<string>(), v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
+    for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+      let u = v(i + a), w = v(i + b);
+      if (u.y < w.y) [u, w] = [w, u];
+      const id = [u, w].map(q => q.toArray().map(n => Math.round(n * 100)).join()).join('|');
+      if (seen.has(id) || u.y < 0.01) continue;
+      seen.add(id);
+      if (w.y < 0) w.lerp(u, -w.y / (u.y - w.y));
+      const s = new THREE.Vector3(R, R * H, R); u.multiply(s); w.multiply(s);
+      const mid = u.clone().add(w).multiplyScalar(0.5), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), u.clone().sub(w).normalize()));
+      k.add('hull', new THREE.CylinderGeometry(0.026, 0.026, u.distanceTo(w), 5, 1, true), [mid.x, mid.y + 0.42, mid.z], [e.x, e.y, e.z]);
+    }
+    k.add('bubble', new THREE.SphereGeometry(R, 48, 20, 0, 6.2832, 0, Math.PI / 2), [0, 0.42, 0], [0, 0, 0], [1, H, 1]);
   },
   electro(k) {
     k.box('hull', 1.1, 0.7, 0.8, [-0.2, 0, -0.35]).box('trim', 1.12, 0.1, 0.82, [-0.2, 0.45, -0.35]).box('glow', 0.5, 0.14, 0.02, [-0.2, 0.2, 0.06]);
@@ -180,6 +209,9 @@ const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
     k.cyl('cool', 0.26, 0.26, 0.02, [0, 0.18, 0]);
   },
 };
+function tree(k: Kit, x: number, z: number, s: number) {
+  k.cyl('wood', 0.03 * s, 0.05 * s, 0.34 * s, [x, 0.03, z], undefined, 6).ball('leaf2', 0.22 * s, [x, 0.5 * s, z], [1, 1.2, 1]).ball('leaf', 0.17 * s, [x + 0.08 * s, 0.62 * s, z + 0.05 * s]);
+}
 /** One plant of each crop. */
 const PLANT: Record<CropId, (k: Kit, x: number, z: number, i: number) => void> = {
   potato: (k, x, z, i) => k.ball(i % 3 ? 'leaf' : 'leaf2', 0.085 + (i * 7 % 5) * 0.012, [x, 0.22, z], [1, 1.4, 1]),
@@ -190,6 +222,49 @@ const PLANT: Record<CropId, (k: Kit, x: number, z: number, i: number) => void> =
 };
 const LAYOUT: Record<number, [number, number, number, number][]> = {
   1: [[0, 0, 1, 0]], 2: [[-0.66, 0.36, 0.66, 0], [0.66, -0.36, 0.66, 0.6]], 3: [[-0.74, 0.42, 0.6, 0], [0.74, 0.42, 0.6, 0.5], [0, -0.82, 0.6, 0]],
+};
+/** Inside a dome nothing needs its own hull: houses, open fields, trees. */
+const INSIDE: Partial<Record<BuildingId, (k: Kit, crop: CropId) => void>> = {
+  habitat(k) {
+    const house = (x: number, z: number, h: number, turn: number, roof: Mat) => {
+      const c = Math.cos(turn), s = Math.sin(turn), at = (a: number, y: number, b: number): V3 => [x + a * c + b * s, y, z - a * s + b * c];
+      k.box('hull', 0.85, 0.42 * h, 0.7, at(0, 0, 0), [0, turn, 0]).box(roof, 0.93, 0.07, 0.78, at(0, 0.42 * h, 0), [0, turn, 0]);
+      for (let f = 0; f < h; f++) {
+        for (const a of [-0.24, 0.04, 0.28]) k.box('glow', 0.15, 0.17, 0.02, at(a, 0.42 * f + 0.14, 0.355), [0, turn, 0]).box('glow', 0.15, 0.17, 0.02, at(a, 0.42 * f + 0.14, -0.355), [0, turn, 0]);
+        if (f) k.box('wood', 0.85, 0.03, 0.2, at(0, 0.42 * f, 0.44), [0, turn, 0]).box('wood', 0.85, 0.1, 0.02, at(0, 0.42 * f + 0.03, 0.53), [0, turn, 0]);
+      }
+      k.box('leaf', 0.5, 0.07, 0.4, at(0, 0.42 * h + 0.07, 0), [0, turn, 0]);
+    };
+    house(-0.62, -0.45, 3, 0.2, 'trim'); house(0.55, -0.55, 2, -0.35, 'grey'); house(0.05, 0.6, 2, 0.05, 'trim');
+    tree(k, 0.95, 0.45, 0.85); tree(k, -0.95, 0.5, 0.95); tree(k, 0, -0.95, 0.7);
+  },
+  green(k, crop) {
+    k.box('wood', 2.25, 0.09, 2.1, [0, 0, 0]);
+    for (const z of [-0.76, -0.25, 0.26, 0.77]) {
+      k.box('soil', 2.1, 0.09, 0.42, [0, 0.04, z]);
+      for (let i = 0; i < 14; i++) for (const dz of [-0.11, 0.11]) PLANT[crop](k, -0.95 + i * 0.146, z + dz, i + (dz > 0 ? 1 : 0));
+    }
+    if (crop === 'mushroom') for (const z of [-0.5, 0.5]) k.box('dark', 2.2, 0.03, 0.8, [0, 0.62, z]).box('grey', 0.05, 0.6, 0.05, [-1.05, 0, z]).box('grey', 0.05, 0.6, 0.05, [1.05, 0, z]);
+  },
+  lab(k) {
+    k.box('hull', 1.5, 0.55, 0.85, [-0.1, 0, -0.3]).box('grey', 1.58, 0.06, 0.93, [-0.1, 0.55, -0.3]).box('hull', 0.8, 0.45, 0.7, [-0.4, 0.61, -0.3]).box('trim', 0.86, 0.06, 0.76, [-0.4, 1.06, -0.3]);
+    k.box('cool', 1.3, 0.24, 0.02, [-0.1, 0.17, 0.135]).box('cool', 0.6, 0.2, 0.02, [-0.4, 0.75, 0.06]);
+    k.cyl('dark', 0.03, 0.03, 0.4, [0.42, 0.6, -0.3]).add('hull', new THREE.SphereGeometry(0.34, 18, 7, 0, 6.2832, 0, 1), [0.42, 1.3, -0.3], [Math.PI - 0.7, 0, 0.3]);
+    for (const x of [-0.6, 0, 0.6]) k.box('wood', 0.42, 0.12, 0.35, [x, 0, 0.75]).box('leaf2', 0.36, 0.1, 0.29, [x, 0.1, 0.75]);
+    tree(k, 0.95, 0.3, 0.8);
+  },
+  med(k) {
+    k.box('hull', 1.6, 0.6, 0.8, [0, 0, -0.35]).box('hull', 0.7, 0.6, 0.8, [0, 0, 0.35]).box('grey', 1.68, 0.06, 0.88, [0, 0.6, -0.35]).box('grey', 0.78, 0.06, 0.8, [0, 0.6, 0.4]);
+    k.box('trim', 0.62, 0.06, 0.2, [0, 0.66, 0]).box('trim', 0.2, 0.061, 0.62, [0, 0.66, 0]).box('cool', 0.3, 0.38, 0.02, [0, 0, 0.76]);
+    for (const x of [-0.6, 0.6]) k.box('glow', 0.32, 0.2, 0.02, [x, 0.22, 0.06]);
+    tree(k, 0.85, 0.65, 0.85); tree(k, -0.85, 0.65, 0.75);
+  },
+  park(k) {
+    k.cyl('leaf', 1.25, 1.25, 0.05, [0, 0, 0], undefined, 32).add('path', new THREE.TorusGeometry(0.72, 0.1, 4, 36), [0, 0.05, 0], [Math.PI / 2, 0, 0], [1, 1, 0.2]);
+    k.cyl('cool', 0.4, 0.4, 0.03, [0.05, 0.05, 0.05], undefined, 24).ball('grey', 0.09, [0.4, 0.08, 0.2]).ball('grey', 0.07, [-0.3, 0.08, 0.28]);
+    for (const [x, z, s] of [[-0.95, -0.35, 1.5], [0.9, -0.5, 1.3], [0.85, 0.65, 1.55], [-0.7, 0.8, 1.2], [0, -1.02, 1.4], [0.1, 1.05, 1]]) tree(k, x, z, s);
+    for (const a of [0.6, 2.8]) k.box('wood', 0.34, 0.08, 0.1, [Math.cos(a) * 0.93, 0.05, Math.sin(a) * 0.93], [0, Math.PI / 2 - a, 0]);
+  },
 };
 const cache = new Map<string, THREE.Group>();
 let blades: THREE.Group | undefined;
@@ -202,12 +277,12 @@ function rotor(): THREE.Group {
   }
   return blades.clone();
 }
-export function buildingModel(type: BuildingId, level: number, crop: CropId = 'potato'): THREE.Group {
-  const id = type + level + (type === 'green' ? crop : '');
+export function buildingModel(type: BuildingId, level: number, crop: CropId = 'potato', inside = false): THREE.Group {
+  const id = (inside ? 'in ' : '') + type + level + (type === 'green' ? crop : '');
   if (!cache.has(id)) {
     const k = new Kit();
-    if (type !== 'pad') k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], [0, Math.PI / 6, 0], 6);
-    for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); UNIT[type](k, crop); }
+    if (type !== 'pad' && type !== 'dome' && !inside) k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], [0, Math.PI / 6, 0], 6);
+    for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); (inside && INSIDE[type] || UNIT[type])(k, crop); }
     const model = k.done();
     if (type === 'wind') for (const [x, z, s, a] of LAYOUT[level]) {
       const r = rotor(); r.scale.setScalar(s); r.rotation.y = a; r.position.set(x + Math.sin(a) * 0.29 * s, 0.04 + 2.42 * s, z + Math.cos(a) * 0.29 * s); model.add(r);

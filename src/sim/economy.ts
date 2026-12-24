@@ -17,8 +17,8 @@
 
 // One month of the colony, worked out without changing anything. The screen
 // uses it as the forecast and endTurn() applies it, so the two always agree.
-import { Amounts, BUILDINGS, CROPS, CropId, LEVEL_CREW, LEVEL_OUT, LEVEL_POWER, RANK_BUILD, RANK_WORK, SKILLS, STOCKS, Stock } from './data';
-import { Building, Game, has, running } from './state';
+import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEAK, LEVEL_CREW, LEVEL_OUT, LEVEL_POWER, RANK_BUILD, RANK_WORK, SKILLS, STOCKS, Stock } from './data';
+import { Building, Game, has, indoors, running } from './state';
 import { Person, canWork } from './people';
 import { sunlight } from './orbits';
 import { key } from './hex';
@@ -55,6 +55,7 @@ export function outputFactor(g: Game, b: Building): number {
   let f = LEVEL_OUT[b.level];
   const t = g.tiles[key(b.q, b.r)];
   if (b.type === 'ice' || b.type === 'mine') f *= t.rich * (has(g, 'drilling') ? 1.4 : 1);
+  if (b.type === 'green' && indoors(g, b)) f *= FIELD;
   return f;
 }
 export function solarFactor(g: Game): number {
@@ -168,6 +169,7 @@ export function economy(g: Game): Economy {
   now.water += hold;
   doType('electro', { oxygen: want.oxygen });
   eat('oxygen'); eat('food');
+  for (const b of g.buildings) if (b.type === 'dome' && running(b) && !run[b.id].rate) now.oxygen = Math.max(0, now.oxygen - LEAK);
   for (const b of powered) if (!['ice', 'green', 'electro'].includes(b.type)) work1(b, {});
 
   const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);
