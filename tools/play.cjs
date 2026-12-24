@@ -82,6 +82,7 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   // Sizes of domes: on a copy of the game, which is put back
   await state(() => { const u = mars.ui; window.kept = JSON.stringify(u.g); Object.assign(u.g.stock, { metals: 300, mech: 50, elec: 50 }); u.changed(); u.draw(); });
   if (!await p.$('.palette')) await on('palette');
+  await on('pick:dome'); ok('a second dome needs research', await state(() => !mars.ui.placing)); await state(() => { mars.ui.g.techs.push('domes'); mars.ui.draw(); });
   await on('pick:dome'); ok('four sizes to choose from', (await p.$$('.sizes button')).length === 4);
   const medium = await state(() => mars.ui.noSize(2));
   if (!medium) {
@@ -124,6 +125,11 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   const before = await state(() => mars.ui.g.turn);
   await on('skip'); await p.waitForTimeout(2500);
   ok('skip ahead moves on', await state(() => mars.ui.g.turn) > before);
+  await on('open:research'); ok('the tree has thirty technologies and lines between them', (await p.$$('.tech')).length === 30 && await state(() => { const l = document.querySelector('.links'); return l.getBoundingClientRect().width > 900 && l.querySelectorAll('path').length > 30; }));
+  ok('every technology has a picture', await state(() => [...document.querySelectorAll('.tech img')].every(i => i.src.length > 1500)));
+  const study = await state(() => mars.ui.g.research); await on('tech:biosphere'); ok('a locked one only explains itself', await state(() => mars.ui.g.research) === study && (await p.textContent('.about')).includes('Needs')); if (shots) await p.screenshot({ path: shots + '/tree.png' });
+  await on('close'); await state(() => { const g = mars.ui.g; g.choice = null; g.techs = g.techs.filter(t => t !== 'tubes'); g.research = 'tubes'; g.science = 99; mars.ui.draw(); }); await on('month');
+  ok('a discovery is announced', await state(() => mars.ui.g.techs.includes('tubes') && (mars.ui.g.choice || !!document.querySelector('.found')))); await state(() => { mars.ui.g.choice = null; mars.ui.draw(); });
   await on('open:menu'); await on('copy'); const then = await state(() => mars.ui.g.turn);
   await on('close'); await on('month'); await state(() => { if (mars.ui.g.choice) { mars.ui.g.choice = null; mars.ui.draw(); } });
   await on('open:menu'); await on('title');

@@ -39,8 +39,11 @@ export interface Economy {
 }
 
 export function needs(g: Game) {
-  return { water: g.people * (has(g, 'recycling') ? 0.7 : 1), oxygen: g.people * (has(g, 'closedair') ? 0.7 : 1), food: g.people };
+  const all = g.people * (has(g, 'biosphere') ? 0.8 : 1);
+  return { water: all * (has(g, 'recycling') ? 0.7 : 1), oxygen: all * (has(g, 'closedair') ? 0.7 : 1), food: g.people };
 }
+/** What technology adds to the making of a good. */
+export const techLift = (g: Game, s: Stock) => (s === 'food' ? (has(g, 'crops') ? 1.35 : 1) * (has(g, 'farms') ? 1.25 : 1) : (s === 'mech' || s === 'elec') && has(g, 'autofab') ? 1.5 : 1);
 export const cropOf = (b: Building): CropId => b.crop || 'potato';
 /** What a building uses and makes at medium size; for a greenhouse that depends on the crop. */
 export const recipe = (b: Building): { power?: number; uses?: Amounts; makes?: Amounts; health?: number; morale?: number } => (b.type === 'green' ? CROPS[cropOf(b)] : BUILDINGS[b.type]);
@@ -64,7 +67,7 @@ export function solarFactor(g: Game): number {
 export function powerOf(g: Game, b: Building): number {
   const p = recipe(b).power || 0;
   if (p <= 0) return p * SIZE_POWER[b.level];
-  return p * SIZE_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : BUILDINGS[b.type].wind ? windFactor(g) : 1);
+  return p * SIZE_OUT[b.level] * (BUILDINGS[b.type].solar ? solarFactor(g) : BUILDINGS[b.type].wind ? windFactor(g) : b.type === 'reactor' && has(g, 'fusion') ? 1.6 : 1);
 }
 
 export const fits = (p: Person, b: Building) => !!p.skill && SKILLS[p.skill].at.includes(b.type);
@@ -91,13 +94,13 @@ export function economy(g: Game): Economy {
     if (d.storage) storage += d.storage * f;
     if (b.broken) { run[b.id] = { rate: 0, why: 'Broken down', boost: 1 }; continue; }
     if (!b.on) { run[b.id] = { rate: 0, why: 'Switched off', boost: 1 }; continue; }
-    if (d.battery) chargeMax += d.battery * f;
+    if (d.battery) chargeMax += d.battery * f * (has(g, 'super') ? 2 : 1);
     if ((d.power || 0) > 0) made += powerOf(g, b);
     run[b.id] = { rate: 1, why: '', boost: 1 };
     live.push(b);
   }
   live.sort((a, b) => BUILDINGS[a.type].priority - BUILDINGS[b.type].priority || a.id - b.id);
-  const productivity = 0.6 + 0.25 * Math.min(1, g.health / 80) + 0.25 * Math.min(1.1, g.morale / 75);
+  const productivity = (0.6 + 0.25 * Math.min(1, g.health / 80) + 0.25 * Math.min(1.1, g.morale / 75)) * (has(g, 'ai') ? 1.08 : 1);
 
   const able = g.crew.filter(p => canWork(g, p));
   let free = able.length, crewNeeded = 0, used = 0;
@@ -138,7 +141,7 @@ export function economy(g: Game): Economy {
     const goods = Object.keys(d.makes || {}) as Stock[];
     if (goods.length) {
       const main = goods[0];
-      const out = d.makes![main]! * f * lift * (main === 'food' && has(g, 'crops') ? 1.35 : 1);
+      const out = d.makes![main]! * f * lift * techLift(g, main);
       const room = cap[main] - now[main] + (later[main] || 0);
       if (room < out) { rate = Math.max(0, room / out); why = 'Stores full'; }
     }
@@ -148,9 +151,9 @@ export function economy(g: Game): Economy {
     }
     for (const s of Object.keys(d.uses || {}) as Stock[]) now[s] -= d.uses![s]! * f * rate;
     for (const s of goods)
-      now[s] += d.makes![s]! * f * rate * lift * (s === 'food' && has(g, 'crops') ? 1.35 : 1);
+      now[s] += d.makes![s]! * f * rate * lift * techLift(g, s);
     if (b.type === 'green') harvest[cropOf(b)] = (harvest[cropOf(b)] || 0) + d.makes!.food! * f * lift;
-    if (d.science) science += d.science * f * lift;
+    if (d.science) science += d.science * f * lift * (has(g, 'methods') ? 1.25 : 1);
     if (d.morale) morale += d.morale * f * rate;
     if (d.health) care += d.health * f * lift;
     run[b.id] = { rate, why, boost: lift };

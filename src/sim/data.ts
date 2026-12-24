@@ -114,7 +114,6 @@ export const VARIETY = [0, -5, 0, 4, 6, 8];
 export const LEAK = 6;
 /** Sizes of buildings: this is a building's `level`. A few facilities come in one size only, which counts as medium. */
 export const SIZE = ['', 'Small', 'Medium', 'Large', 'Huge'];
-export const MAX_SIZE = 4;
 /** How many tiles each size covers; 0 where there is no such size. Domes are in DOMES. */
 export const TILES: Record<BuildingId, number[]> = {
   hub: [0, 0, 7], pad: [0, 0, 7], dome: [0, 1, 1, 1, 1],
@@ -137,26 +136,63 @@ export const SIZE_POWER = [0, 0.5, 1, 1.9, 3];
 export const SIZE_CREW = [0, 0.5, 1, 2, 3];
 export const SIZE_COST = [0, 0.55, 1, 1.9, 3];
 
-export type TechId = 'recycling' | 'crops' | 'machining' | 'electronics' | 'dustoff' | 'tubes' | 'robots' | 'fission'
-  | 'modular' | 'closedair' | 'drilling' | 'upkeep' | 'medicine' | 'fuel';
-export interface TechDef { name: string; desc: string; cost: number; needs?: TechId[] }
+export type TechId = 'recycling' | 'crops' | 'closedair' | 'biglife' | 'farms' | 'biosphere'
+  | 'dustoff' | 'grid' | 'fission' | 'super' | 'fusion'
+  | 'machining' | 'electronics' | 'heavy' | 'upkeep' | 'drilling' | 'autofab'
+  | 'domes' | 'tubes' | 'highrise' | 'robots' | 'domes2' | 'modular' | 'domes3'
+  | 'methods' | 'medicine' | 'training' | 'fuel' | 'ai' | 'gravity';
+export type Field = 'life' | 'power' | 'industry' | 'building' | 'science';
+export const FIELDS: Record<Field, string> = { life: 'Life support', power: 'Power', industry: 'Industry', building: 'Construction', science: 'Science' };
+export const FIELD_ORDER = Object.keys(FIELDS) as Field[];
+/** `tier` 1 to 4 is its column in the tree, `row` 0 or 1 its line within the field. It needs all of `needs`, from lower tiers of any field. */
+export interface TechDef { name: string; desc: string; cost: number; field: Field; tier: number; row: number; needs?: TechId[] }
 export const TECHS: Record<TechId, TechDef> = {
-  recycling: { name: 'Water recycling', desc: 'People use 30% less water.', cost: 25 },
-  crops: { name: 'Martian crops', desc: 'Greenhouses grow 35% more food.', cost: 35 },
-  machining: { name: 'Machining', desc: 'Unlocks the machine shop, which makes mechanical parts.', cost: 45 },
-  dustoff: { name: 'Dust-shedding panels', desc: 'Solar arrays make 20% more power and lose less in storms.', cost: 40 },
-  electronics: { name: 'Electronics', desc: 'Unlocks the electronics shop, which makes electrical parts.', cost: 45, needs: ['machining'] },
-  tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50 },
-  robots: { name: 'Builder robots', desc: 'Adds 5 construction work a month.', cost: 55, needs: ['machining'] },
-  fission: { name: 'Compact fission', desc: 'Unlocks the fission reactor.', cost: 80, needs: ['dustoff'] },
-  modular: { name: 'Modular expansion', desc: 'Unlocks the largest size of every building.', cost: 90, needs: ['robots'] },
-  closedair: { name: 'Closed-loop air', desc: 'People use 30% less oxygen.', cost: 75, needs: ['recycling'] },
-  drilling: { name: 'Deep drilling', desc: 'Ice and ore mines produce 40% more.', cost: 85, needs: ['machining'] },
-  upkeep: { name: 'Predictive upkeep', desc: 'Half as many breakdowns.', cost: 70, needs: ['machining'] },
-  medicine: { name: 'Low-gravity medicine', desc: 'Better health and twice as many births.', cost: 90, needs: ['crops'] },
-  fuel: { name: 'Fuel from thin air', desc: 'Ships refuel on Mars. Every launch costs a third less.', cost: 110, needs: ['closedair'] },
+  recycling: { name: 'Water recycling', desc: 'People use 30% less water.', cost: 25, field: 'life', tier: 1, row: 0 },
+  crops: { name: 'Martian crops', desc: 'Greenhouses grow 35% more food.', cost: 35, field: 'life', tier: 1, row: 1 },
+  closedair: { name: 'Closed-loop air', desc: 'People use 30% less oxygen.', cost: 70, field: 'life', tier: 2, row: 0, needs: ['recycling'] },
+  biglife: { name: 'Industrial life support', desc: 'Unlocks large ice mines, oxygen plants and greenhouses.', cost: 60, field: 'life', tier: 2, row: 1, needs: ['recycling', 'crops'] },
+  farms: { name: 'Stacked farming', desc: 'Greenhouses grow another 25% more food.', cost: 110, field: 'life', tier: 3, row: 1, needs: ['biglife', 'grid'] },
+  biosphere: { name: 'Living biosphere', desc: 'People use another 20% less water and oxygen, and life among the plants lifts morale.', cost: 190, field: 'life', tier: 4, row: 0, needs: ['closedair', 'farms', 'domes2'] },
+
+  dustoff: { name: 'Dust-shedding panels', desc: 'Solar arrays make 20% more power and lose less in storms.', cost: 40, field: 'power', tier: 1, row: 0 },
+  grid: { name: 'Power grid', desc: 'Unlocks large solar arrays, wind turbines and fuel cells.', cost: 55, field: 'power', tier: 2, row: 0, needs: ['dustoff'] },
+  fission: { name: 'Compact fission', desc: 'Unlocks the fission reactor.', cost: 80, field: 'power', tier: 2, row: 1, needs: ['dustoff', 'machining'] },
+  super: { name: 'Cold superconductors', desc: 'Fuel cells hold twice as much. Unlocks large reactors.', cost: 110, field: 'power', tier: 3, row: 0, needs: ['grid', 'electronics'] },
+  fusion: { name: 'Fusion', desc: 'Reactors make 60% more power.', cost: 210, field: 'power', tier: 4, row: 1, needs: ['super', 'fission'] },
+
+  machining: { name: 'Machining', desc: 'Unlocks the machine shop, which makes mechanical parts.', cost: 45, field: 'industry', tier: 1, row: 0 },
+  electronics: { name: 'Electronics', desc: 'Unlocks the electronics shop, which makes electrical parts.', cost: 45, field: 'industry', tier: 2, row: 0, needs: ['machining'] },
+  heavy: { name: 'Heavy industry', desc: 'Unlocks large ore mines, machine shops, electronics shops and depots.', cost: 60, field: 'industry', tier: 2, row: 1, needs: ['machining'] },
+  upkeep: { name: 'Predictive upkeep', desc: 'Half as many breakdowns.', cost: 75, field: 'industry', tier: 3, row: 0, needs: ['electronics'] },
+  drilling: { name: 'Deep drilling', desc: 'Ice and ore mines produce 40% more.', cost: 85, field: 'industry', tier: 3, row: 1, needs: ['heavy'] },
+  autofab: { name: 'Automated factories', desc: 'Machine and electronics shops make 50% more from the same metals.', cost: 170, field: 'industry', tier: 4, row: 0, needs: ['upkeep', 'robots'] },
+
+  domes: { name: 'Dome building', desc: 'Unlocks small and medium air domes. Until then you have only the one that came as a kit.', cost: 30, field: 'building', tier: 1, row: 0 },
+  tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50, field: 'building', tier: 1, row: 1 },
+  highrise: { name: 'Tall buildings', desc: 'Unlocks large habitats, lava tube habitats, laboratories, clinics and gardens.', cost: 60, field: 'building', tier: 2, row: 0, needs: ['domes'] },
+  robots: { name: 'Builder robots', desc: 'Adds 5 construction work a month.', cost: 55, field: 'building', tier: 2, row: 1, needs: ['machining'] },
+  domes2: { name: 'Great domes', desc: 'Unlocks large air domes.', cost: 95, field: 'building', tier: 3, row: 0, needs: ['highrise', 'heavy'] },
+  modular: { name: 'Modular expansion', desc: 'Unlocks huge facilities, wherever you already know how to build large ones.', cost: 110, field: 'building', tier: 3, row: 1, needs: ['robots', 'heavy'] },
+  domes3: { name: 'City domes', desc: 'Unlocks huge air domes: a whole town under one roof.', cost: 190, field: 'building', tier: 4, row: 0, needs: ['domes2', 'modular'] },
+
+  methods: { name: 'Field science', desc: 'Laboratories do 25% more research.', cost: 30, field: 'science', tier: 1, row: 0 },
+  training: { name: 'Simulators', desc: 'People learn their trade twice as fast.', cost: 55, field: 'science', tier: 2, row: 0, needs: ['methods'] },
+  medicine: { name: 'Low-gravity medicine', desc: 'Better health and twice as many births.', cost: 85, field: 'science', tier: 2, row: 1, needs: ['methods', 'crops'] },
+  ai: { name: 'Colony computer', desc: 'It plans the day: everyone gets 8% more done.', cost: 120, field: 'science', tier: 3, row: 0, needs: ['training', 'electronics'] },
+  fuel: { name: 'Fuel from thin air', desc: 'Ships refuel on Mars. Every launch costs a third less.', cost: 110, field: 'science', tier: 3, row: 1, needs: ['closedair', 'fission'] },
+  gravity: { name: 'Spin beds', desc: 'Sleeping under full Earth weight keeps people healthier, with half again as many births.', cost: 180, field: 'science', tier: 4, row: 1, needs: ['medicine', 'ai'] },
 };
 export const TECH_ORDER = Object.keys(TECHS) as TechId[];
+/** What large ones of each kind need. Huge ones need `modular` as well. */
+const LARGE: Partial<Record<BuildingId, TechId>> = { ice: 'biglife', electro: 'biglife', green: 'biglife', solar: 'grid', wind: 'grid', battery: 'grid', reactor: 'super',
+  mine: 'heavy', shop: 'heavy', fab: 'heavy', depot: 'heavy', habitat: 'highrise', tube: 'highrise', lab: 'highrise', med: 'highrise', park: 'highrise' };
+/** All it takes to build one of this size. */
+export function techsFor(type: BuildingId, size: number): TechId[] {
+  if (type === 'dome') return [size > 3 ? 'domes3' : size > 2 ? 'domes2' : 'domes'];
+  const list: TechId[] = [], own = BUILDINGS[type].tech, large = LARGE[type];
+  if (own) list.push(own); if (size > 2 && large) list.push(large); if (size > 3) list.push('modular');
+  return list;
+}
 
 /** What a ship can carry. Mass in tonnes, price in millions. */
 export type CargoId = 'crew' | Stock;

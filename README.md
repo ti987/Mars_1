@@ -9,6 +9,7 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
   cargo it can carry, is worked out from the orbits of Earth and Mars, and no two
   launch windows are alike
 - Buildings that cover one to ten small tiles, from small and cheap to huge; enlarge them as you grow
+- A research tree of 30 technologies in five fields, building on each other
 - Air domes in four sizes, with homes, gardens, laboratories and open fields inside
 - Five crops with different strengths, and a varied diet that keeps people happy
 - Mechanical and electrical parts, each with its own workshop

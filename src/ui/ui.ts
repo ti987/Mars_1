@@ -17,8 +17,8 @@
 
 import { LEAK, SIZE, SIZE_CREW, SIZE_OUT, SIZE_POWER, TILES, sizesOf, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, running, share, siteScore, sizedName, tilesOf } from '../sim/state';
-import { cropOf, recipe, Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, places, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
+import { cropOf, recipe, Economy, crewOf, economy, fits, outputFactor, powerOf, techLift } from '../sim/economy';
+import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { dateText } from '../sim/orbits';
@@ -30,6 +30,7 @@ import { dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
 import { ICON } from './icons';
+import { discovery, tree } from './tree';
 import { SLOTS, freeSlot, load, remove, saved, store } from './saves';
 import { flightChart, orbitMap } from './orbitmap';
 
@@ -61,6 +62,9 @@ export class UI {
   private pointed = -1;              // step whose button was last brought into view
   private cropsOpen = false;
   private thumbs: Record<string, string>;
+  private pics: Record<string, string> | null = null;      // of technologies, made when first needed
+  private tech: TechId | null = null;                      // the one chosen in the tree
+  private found: { tech: TechId; at: number } | null = null; private foundTimer = 0;
   private toast = ''; private toastTimer = 0;
   private slot = 0;                  // where this colony is kept; 0 before it has landed
   private kept = true;               // the browser took the last save
@@ -132,7 +136,8 @@ export class UI {
   }
   private open(s: Sheet) {
     if (s !== this.sheet) this.leaving();
-    if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; this.sheet = s; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw();
+    if (s === 'earth') this.replan(); if (s === 'people') this.person = 0; if (s === 'research') { this.tech = this.g.research || this.found?.tech || null; this.forget(); } this.sheet = s; this.stopSkip(); this.setPlacing(null); this.sound.play('click'); this.draw();
+    if (s === 'research') this.root.querySelector('.tech[aria-pressed=true]')?.scrollIntoView({ block: 'center', inline: 'center' });
   }
   /** Closing a panel the guide asked to look at finishes that step. */
   private leaving() { const step = stepOf(this.g); if (step?.sheet && step.sheet === this.sheet && !step.done) this.nextStep(); }
@@ -206,9 +211,15 @@ export class UI {
     if ((this.g.phase as string) !== 'play') this.stopSkip();
     if (this.selected) this.scene.select(this.selected);
     if (this.placing) this.setPlacing(this.placing);
+    if (rep.tech.length) {
+      this.forget(); this.pictures(); this.found = { tech: rep.tech[0], at: performance.now() };
+      this.foundTimer = window.setTimeout(() => { this.found = null; this.draw(); }, 9000);
+    }
     this.draw();
     return rep;
   }
+  private pictures() { return (this.pics ||= this.scene.techPictures()); }
+  private forget() { clearTimeout(this.foundTimer); this.found = null; }
   /** Run months until something needs a decision. */
   private skip() {
     if (this.skipping) { this.stopSkip(); this.draw(); return; }
@@ -226,7 +237,7 @@ export class UI {
   private stopSkip() { clearTimeout(this.skipping); this.skipping = 0; }
 
   private start(g: Game) {
-    this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.spare = 0; this.plan.depart = -1; this.sheet = null;
+    this.forget(); this.g = g; this.e = economy(g); this.selected = null; this.placing = null; this.cargo = {}; this.team = {}; this.spare = 0; this.plan.depart = -1; this.sheet = null;
     this.scene.setGame(g); this.scene.touring = false; this.setPlacing(null); this.changed(); this.draw();
   }
 
@@ -286,7 +297,7 @@ export class UI {
       case 'repair': if (b && repair(g, b)) { this.sound.play('done'); this.changed(); this.draw(); } break;
       case 'demolish': if (b && demolish(g, b)) { this.sound.play('thud'); this.changed(); this.draw(); } break;
       case 'goto': { this.leaving(); this.sheet = null; const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
-      case 'tech': if (setResearch(g, arg as TechId)) { this.sound.play('click'); this.changed(); this.draw(); } break;
+      case 'tech': this.tech = arg as TechId; if (g.research !== arg && setResearch(g, this.tech)) this.changed(); this.sound.play('click'); this.draw(); break;
       case 'flight': { const [d, m] = arg.split('_').map(Number); this.choosePlan(d, m); break; }
       case 'when': this.choosePlan(this.plan.depart + Number(arg), this.plan.months); break;
       case 'long': this.choosePlan(this.plan.depart, this.plan.months + Number(arg)); break;
@@ -351,16 +362,16 @@ export class UI {
 
   // ---- drawing ----
   draw() {
-    const g = this.g, keep = [...this.root.querySelectorAll<HTMLElement>('[data-scroll]')].map(x => [x.dataset.scroll!, x.scrollTop] as const);
+    const g = this.g, keep = [...this.root.querySelectorAll<HTMLElement>('[data-scroll]')].map(x => [x.dataset.scroll!, x.scrollTop, x.scrollLeft] as const);
     const act = document.activeElement as HTMLElement | null, focus = act?.dataset?.do;
     let html = '';
     if (this.sheet === 'title') html = this.title();
     else if (g.phase === 'landing') html = this.landing();
-    else html = this.top() + this.palette() + this.side() + this.guide() + this.dock() + this.overlay();
+    else html = this.top() + this.palette() + this.side() + this.guide() + this.dock() + (this.found && !this.sheet && !g.choice && g.phase === 'play' ? discovery(g, this.found.tech, (performance.now() - this.found.at) / 1000, this.pictures()) : '') + this.overlay();
     this.root.innerHTML = html + `<div id="toast" role="status" class="${this.toast ? 'on' : ''}">${esc(this.toast)}</div>`;
     document.body.classList.toggle('placing', !!this.placing);
     document.body.classList.toggle('guided', early(g));
-    keep.forEach(([id, y]) => { const x = this.root.querySelector(`[data-scroll="${id}"]`); if (x) x.scrollTop = y; });
+    keep.forEach(([id, y, left]) => { const x = this.root.querySelector(`[data-scroll="${id}"]`); if (x) { x.scrollTop = y; x.scrollLeft = left; } });
     this.pointAt();
     if (focus) this.root.querySelector<HTMLElement>(`[data-do="${focus}"]`)?.focus({ preventScroll: true });
   }
@@ -434,7 +445,7 @@ export class UI {
     if (!this.buildOpen) return '';
     const g = this.g, groups = ['Life support', 'Power', 'People', 'Industry'];
     return `<nav class="card palette" aria-label="Build"><header><h2>Build</h2><button class="x" data-do="palette" aria-label="Close">${ICON.close}</button></header><div class="scroll" data-scroll="build">${groups.map(k => `<h3>${k}</h3><div class="tiles">${BUILD_ORDER.filter(b => BUILDINGS[b].group === k).map(b => {
-      const d = BUILDINGS[b], c = buildCost(b), kit = b === 'dome' && g.kits > 0, locked = !!d.tech && !has(g, d.tech), why = canBuildType(g, b);
+      const d = BUILDINGS[b], c = buildCost(b), kit = b === 'dome' && g.kits > 0, locked = !kit && !!lacks(g, b, sizesOf(b)[0]), why = canBuildType(g, b);
       return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : kit ? 'One free, ready' : `<span class="${g.stock.metals < c.metals ? 'bad' : ''}">${ICON.metals}${c.metals}</span>${c.mech ? `<span class="${g.stock.mech < c.mech ? 'bad' : ''}">${ICON.mech}${c.mech}</span>` : ''}${c.elec ? `<span class="${g.stock.elec < c.elec ? 'bad' : ''}">${ICON.elec}${c.elec}</span>` : ''}`}</small></button>`;
     }).join('')}</div>`).join('')}</div></nav>`;
   }
@@ -475,7 +486,7 @@ export class UI {
     const f = outputFactor(g, b) * (run?.rate ?? 0), crew = crewOf(b), p = powerOf(g, b), rows: string[] = [];
     const row = (k: string, v: string) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
     if (live) {
-      for (const s of Object.keys(d.makes || {}) as Stock[]) row(CARGO[s].name, '+' + (d.makes![s]! * f * (run?.boost ?? 1) * (s === 'food' && has(g, 'crops') ? 1.35 : 1)).toFixed(1));
+      for (const s of Object.keys(d.makes || {}) as Stock[]) row(CARGO[s].name, '+' + (d.makes![s]! * f * (run?.boost ?? 1) * techLift(g, s)).toFixed(1));
       for (const s of Object.keys(d.uses || {}) as Stock[]) row(CARGO[s].name + ' used', '\u2212' + (d.uses![s]! * f).toFixed(1));
       if (p) row('Power', signed(p)); if (crew) row('Crew', String(crew));
       const k = SIZE_OUT[b.level]; if (kind === 'ice' || kind === 'ore') { const mine = tilesOf(b); row(kind === 'ice' ? 'Ice below' : 'Ore below', `${mine.filter(h => g.tiles[h.q + ',' + h.r].terrain === kind).length} of ${mine.length} tiles`); }
@@ -538,10 +549,7 @@ export class UI {
       return `<div class="veil"><section class="sheet end" role="dialog" aria-label="${ev.title}"><div class="scroll"><h2>${ev.title}</h2><p>${esc(ev.text)}</p>${g.choice.slip ? orbitMap(g, null) + '<p class="key"><span><i class="k-off"></i> Where it is heading</span><span><i class="k-route"></i> Planned path</span></p>' : ''}${state}<div class="choices">${ev.options.map((o, i) => `<button data-do="choose:${i}" ${o.can ? '' : 'aria-disabled="true" title="You do not have enough"'}><b>${esc(o.label)}</b><small>${esc(o.note)}</small></button>`).join('')}</div></div></section></div>`;
     }
     switch (this.sheet) {
-      case 'research': return this.frame('Research', `<p>${n0(g.science)} points saved, ${signed(this.e.science)} a month. Laboratories speed this up.</p><div class="techs">${TECH_ORDER.map(t => {
-        const d = TECHS[t], why = canResearch(g, t), known = has(g, t), now = g.research === t;
-        return `<button data-do="tech:${t}" class="${known ? 'known' : now ? 'now' : ''}" ${why ? `aria-disabled="true" title="${known ? '' : why}"` : ''} aria-pressed="${now}"><b>${d.name}</b><span>${d.desc}</span><small>${known ? 'Done' : why ? why : now ? `${n0(Math.min(g.science, d.cost))} of ${d.cost}` : d.cost + ' points'}</small>${now ? `<i style="width:${Math.min(100, 100 * g.science / d.cost)}%"></i>` : ''}</button>`;
-      }).join('')}</div>`, true);
+      case 'research': return this.frame('Research', `<p>${n0(g.science)} points saved, ${signed(this.e.science)} a month. Laboratories speed this up.</p>${tree(g, this.e.science, this.tech, this.pictures())}`, true);
       case 'earth': return this.frame('Ships from Earth', this.earth(), true);
       case 'people': return this.frame('People of Mars', this.folk(), true);
       case 'log': return this.frame('Log', `${this.goals()}<h3>What happened</h3><ol class="log">${[...g.log].reverse().map(l => `<li class="${l.tone}"><time>${dateText(l.turn)}</time>${esc(l.text)}</li>`).join('')}</ol><h3>Milestones</h3><ul class="goals two">${MILESTONE_LIST.map(m => `<li class="${g.milestones.includes(m.id) ? 'done' : ''}">${m.text} <small>${m.funds} M</small></li>`).join('')}</ul>`);
@@ -597,7 +605,7 @@ export class UI {
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is next month's change.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so set up your air dome, and a habitat inside it, early on. An ore mine keeps you building.</p>
       <h3>Air domes</h3><p>A dome has a square in the middle and free ground around it: 18 tiles in a small one, 54 in a medium one, over 100 in a large one. Passages join domes that stand near each other. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take room. Your first small dome is free. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
-      <h3>Sizes</h3><p>Every building covers one or more tiles. Most come in <b>small</b>, <b>medium</b>, <b>large</b> and <b>huge</b>. A small one costs about half as much as a medium one and makes half as much, and breaks down half as often, but still needs a whole crew, so it suits the first months. Enlarge it later by selecting it: that costs only the difference, and it needs free ground beside it. Huge ones need Modular expansion. While you place something, <b>T</b> turns it.</p><h3>Mines</h3><p>An ice or ore mine needs ice or ore under at least one of its tiles. The more tiles have it, the more it makes, so watch the yield above the buttons while you place it.</p><h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
+      <h3>Sizes</h3><p>Every building covers one or more tiles. Most come in <b>small</b>, <b>medium</b>, <b>large</b> and <b>huge</b>. A small one costs about half as much as a medium one and makes half as much, and breaks down half as often, but still needs a whole crew, so it suits the first months. Enlarge it later by selecting it: that costs only the difference, and it needs free ground beside it. Large ones need research in their field, and huge ones need Modular expansion as well. While you place something, <b>T</b> turns it.</p><h3>Mines</h3><p>An ice or ore mine needs ice or ore under at least one of its tiles. The more tiles have it, the more it makes, so watch the yield above the buttons while you place it.</p><h3>Research</h3><p>The tree has five fields. Each technology builds on simpler ones to its left, sometimes from other fields. The dome that came with you is a kit; to put up more, study Dome building. Points are never lost when you change your mind.</p><h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
       <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last. Anyone without a job helps with construction.</p>
       <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen.</p>

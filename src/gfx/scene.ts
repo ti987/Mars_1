@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
-import { BUILDINGS, CROP_ORDER, CropId, BUILD_ORDER, BuildingId, TILES } from '../sim/data';
+import { BUILDINGS, CROP_ORDER, CropId, BUILD_ORDER, BuildingId, TILES, TechId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, cover, domeOver, indoors, layout, running, tilesOf } from '../sim/state';
 import { cropOf, Economy, economy } from '../sim/economy';
 import { Hex, around, key, middle, neighbours } from '../sim/hex';
@@ -122,6 +122,31 @@ export class Scene {
       if (type === 'wind') { cam.position.set(5.6, 5.6, 8.2); cam.lookAt(0, 1.55, 0); } else if (type === 'dome') { cam.position.set(9.5, 9.5, 14); cam.lookAt(0, 1, 0); } else { cam.position.set(4.3, 4.3, 6.2); cam.lookAt(0, 0.45, 0); }
       if (crop) { cam.position.set(1.6, 2.6, 3.4); cam.lookAt(0, 0.2, 0.35); } s.add(m); r.render(s, cam); s.remove(m);
       const x = copy.getContext('2d')!; x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');
+    }
+    r.setPixelRatio(old); this.resize();
+    return out;
+  }
+  /** Pictures for the research tree, made from the models of the game. */
+  techPictures(): Record<TechId, string> {
+    const both = (...list: [THREE.Object3D, number, number, number][]) => { const m = new THREE.Group(); for (const [o, x, z, s] of list) { o.position.set(x, 0, z); o.scale.setScalar(s); m.add(o); } return m; };
+    const one = (t: BuildingId, size = 0, crop?: CropId, inside = !!BUILDINGS[t].indoor) => buildingModel(t, size, crop, inside);
+    const make: Record<TechId, () => THREE.Object3D> = {
+      recycling: () => both([one('electro'), 0, 0, 1], [one('depot'), 2.5, -0.8, 0.8]), crops: () => one('green', 2, 'wheat', true), closedair: () => one('electro', 4), biglife: () => one('ice', 3), farms: () => one('green', 4, 'salad'), biosphere: () => one('park', 4),
+      dustoff: () => one('solar', 1), grid: () => both([one('solar', 3), 0, 0, 1], [one('wind', 1), 2.4, -1.8, 1.2]), fission: () => one('reactor', 1), super: () => one('battery', 3), fusion: () => one('reactor', 4),
+      machining: () => one('shop', 1), electronics: () => one('fab', 1), heavy: () => one('mine', 3), upkeep: () => both([roverModel(), 0, 0, 2.2], [one('depot'), -1.6, -1, 0.6]), drilling: () => one('ice'), autofab: () => one('fab', 3),
+      domes: () => one('dome', 1), tubes: () => one('tube'), highrise: () => one('habitat', 4), robots: () => both([craneModel(), 0, 0, 1], [roverModel(), 0.1, 0.4, 2.4]), domes2: () => one('dome', 2), modular: () => both([one('shop', 3), 0, 0, 1], [craneModel(), 0.4, 0.2, 1.4]), domes3: () => both([one('dome', 3), 0, 0, 1], [one('dome', 1), 9.4, 3, 1]),
+      methods: () => one('lab', 1), training: () => one('lab', 3), medicine: () => one('med', 1), fuel: () => both([shipModel(), 0, 0, 1], [one('depot'), 1.9, 0.5, 0.7]), ai: () => both([one('fab', 1), 0, 0, 1], [one('battery', 3), 1.9, -0.6, 0.8]), gravity: () => one('med', 3),
+    };
+    const out = {} as Record<TechId, string>, r = this.renderer, n = 160, s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 1, 0.1, 200), key = new THREE.DirectionalLight(0xfff0dc, 3.4);
+    key.position.set(3, 6, 5); s.add(key, new THREE.HemisphereLight(0xcfe6f5, 0x7a4a35, 2));
+    const old = r.getPixelRatio(), copy = document.createElement('canvas'), x = copy.getContext('2d')!; copy.width = copy.height = n;
+    r.setPixelRatio(1); r.setSize(n, n, false); r.setClearColor(0, 0);
+    for (const id of Object.keys(make) as TechId[]) {
+      const m = make[id](); s.add(m); m.updateMatrixWorld(true);
+      const ball = new THREE.Box3().setFromObject(m).getBoundingSphere(new THREE.Sphere());
+      cam.position.set(0.5, 0.52, 0.74).normalize().multiplyScalar(ball.radius * 4.1).add(ball.center); cam.lookAt(ball.center);
+      r.render(s, cam); s.remove(m);
+      x.clearRect(0, 0, n, n); x.drawImage(r.domElement, 0, 0); out[id] = copy.toDataURL('image/png');
     }
     r.setPixelRatio(old); this.resize();
     return out;

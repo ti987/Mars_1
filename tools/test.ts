@@ -118,7 +118,20 @@ geo.away = 0; const was = economy(v).run[green.id].boost;
 sendTo(v, geo.id, green.id);
 ok('sent by hand', economy(v).jobs[green.id].includes(geo) && !fits(geo, green) && economy(v).run[green.id].boost < was + 1e-9);
 ok('saves from before the small tiles are not opened', [1, 2, 3, 4, 5].every(version => migrate({ ...v, version }) === null) && migrate(JSON.parse(JSON.stringify(v))) !== null);
-ok('techs reachable', (Object.keys(TECHS) as TechId[]).every(x => (TECHS[x].needs || []).every(y => y in TECHS)));
+{
+const all = Object.keys(TECHS) as TechId[], place = (x: TechId) => [TECHS[x].field, TECHS[x].tier, TECHS[x].row].join();
+ok('every technology builds on lower tiers', all.every(x => (TECHS[x].tier === 1) === !TECHS[x].needs?.length && (TECHS[x].needs || []).every(y => TECHS[y].tier < TECHS[x].tier)));
+ok('no two share a place in the tree', new Set(all.map(place)).size === all.length);
+ok('some need several fields', all.filter(x => new Set([...(TECHS[x].needs || []).map(y => TECHS[y].field), TECHS[x].field]).size > 1).length >= 8);
+const t = started(3); t.guide = undefined; Object.assign(t.stock, { metals: 900, mech: 90, elec: 90 });
+ok('only the dome kit is free', canBuildType(t, 'dome', 1) === '' && canBuildType(t, 'dome', 2).includes('Dome building')); t.kits = 0;
+ok('then domes need research', canBuildType(t, 'dome', 1).includes('Dome building')); t.techs = ['domes'];
+ok('small and medium domes', !canBuildType(t, 'dome', 1) && !canBuildType(t, 'dome', 2) && canBuildType(t, 'dome', 3).includes('Great domes') && canBuildType(t, 'dome', 4).includes('City domes'));
+ok('large ones need the technology of their field', !canBuildType(t, 'solar', 2) && canBuildType(t, 'solar', 3).includes('Power grid') && canBuildType(t, 'lab', 3).includes('Tall buildings'));
+t.techs = ['modular']; ok('huge needs large first', canBuildType(t, 'solar', 4).includes('Power grid')); t.techs = ['grid']; ok('and modular', canBuildType(t, 'solar', 4).includes('Modular') && !canBuildType(t, 'solar', 3));
+ok('locked until its needs are known', !setResearch(t, 'fission')); t.techs = ['dustoff', 'machining']; ok('needs from two fields', setResearch(t, 'fission'));
+t.techs = []; const thirst = economy(t).delta; t.techs = ['recycling', 'closedair', 'biosphere']; ok('biosphere saves water and air', economy(t).delta.water > thirst.water && economy(t).delta.oxygen > thirst.oxygen);
+}
 // Trouble on the way
 const y = started(11); y.funds = 900; y.turn = opens[0];
 const go = goodFlight(y.turn);
@@ -209,14 +222,14 @@ ok('fields in a dome yield more', Math.abs(outputFactor(d, field) - 1.15) < 1e-9
 }
 // Sizes
 {
-const e = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(x => started(x)).find(g => { Object.assign(g.stock, { metals: 900, mech: 90, elec: 90 }); return places(g, 'dome', 3).some(t => !canPlace(g, 'dome', t.q, t.r, 2)); })!; e.guide = undefined;
+const e = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(x => started(x)).find(g => { g.techs = ['domes', 'domes2']; Object.assign(g.stock, { metals: 900, mech: 90, elec: 90 }); return places(g, 'dome', 3).some(t => !canPlace(g, 'dome', t.q, t.r, 2)); })!; e.guide = undefined;
 const at = places(e, 'dome', 3).find(t => !canPlace(e, 'dome', t.q, t.r, 2))!, m = e.stock.metals;
 ok('the land has small tiles', Object.keys(e.tiles).length === 1801);
 const b = build(e, 'dome', at.q, at.r, 2)!; finish(e, b);
 ok('a medium dome is paid for and has 54 plots', b.level === 2 && e.kits === 1 && e.stock.metals === m - 58 && plots(e) === 54 && powerOf(e, b) === -4, plots(e));
 ok('it can grow', !canUpgrade(e, b) && upgrade(e, b) && e.stock.metals === m - 95 && plots(e) === 54);
 ok('nothing gets in the way of growth', places(e, 'solar').every(t => fit(e, 'solar', t.q, t.r).tiles.every(h => apart(h, b) > DOMES[3]!.reach + 0.6)));
-b.todo = 0.5; endTurn(e); e.choice = null; ok('grown', b.level === 3 && !b.upgrading && plots(e) === 108 && canUpgrade(e, b).includes('Modular'), plots(e));
+b.todo = 0.5; endTurn(e); e.choice = null; ok('grown', b.level === 3 && !b.upgrading && plots(e) === 108 && canUpgrade(e, b).includes('City domes'), plots(e));
 b.broken = true; e.stock.oxygen = 80; const l = economy(e).delta.oxygen; b.broken = false; ok('a large dome leaks more', Math.abs(economy(e).delta.oxygen - l - 18) < 1e-6);
 // Every kind in every size: right number of tiles, none shared, and turned as asked
 e.techs = Object.keys(TECHS) as TechId[];
@@ -230,7 +243,7 @@ const total = e.buildings.filter(x => x.type !== 'dome').reduce((n, x) => n + ti
 ok('no tile has two buildings', total === distinct, [total, distinct]);
 ok('shapes hang together at every turn', [2, 3, 4, 5, 7, 10].every(n => [0, 1, 2, 3, 4, 5].every(a => { const f = footprint({ q: 4, r: -2 }, n, a); return new Set(f.map(h => key(h.q, h.r))).size === n && f.every(h => f.some(o => dist(o, h) === 1)); })));
 // Growing keeps the old tiles, and the new ones are taken from the start
-const f = started(4); Object.assign(f.stock, { metals: 900, mech: 90, elec: 90 }); f.techs = ['modular'];
+const f = started(4); Object.assign(f.stock, { metals: 900, mech: 90, elec: 90 }); f.techs = ['modular', 'grid'];
 const p = places(f, 'solar').find(t => { const c: Game = JSON.parse(JSON.stringify(f)); const x = build(c, 'solar', t.q, t.r)!; for (let i = 0; i < 3; i++) { finish(c, x); if (!upgrade(c, x)) return false; } return true; })!;
 const x = build(f, 'solar', p.q, p.r)!; finish(f, x);
 for (const size of [2, 3, 4]) {

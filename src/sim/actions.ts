@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What the player can do. Each check returns '' when allowed, else the reason.
-import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, MAX_SIZE, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf } from './data';
+import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor } from './data';
 import { crewOf, cropOf } from './economy';
 import { Building, Game, REACH, Ship, Tile, buildingAt, cover, domeGround, domeOver, domeSize, has, layout, running, say, share, tilesOf, touch } from './state';
 import { Hex, apart, around, footprint, key, neighbours, within } from './hex';
@@ -47,11 +47,9 @@ function afford(g: Game, c: Price): string {
   if (g.stock.elec < c.elec) return 'Needs ' + c.elec + ' electrical parts';
   return '';
 }
-const known = (g: Game, type: BuildingId, size: number) => {
-  const d = BUILDINGS[type];
-  if (d.tech && !has(g, d.tech)) return 'Research ' + TECHS[d.tech].name + ' first';
-  return size >= MAX_SIZE && !has(g, 'modular') ? 'Research ' + TECHS.modular.name + ' first' : '';
-};
+/** The first technology still missing for this size, if any. */
+export const lacks = (g: Game, type: BuildingId, size: number) => techsFor(type, size).find(t => !has(g, t));
+const known = (g: Game, type: BuildingId, size: number) => { const t = lacks(g, type, size); return t ? 'Research ' + TECHS[t].name + ' first' : ''; };
 export function canBuildType(g: Game, type: BuildingId, size = sizesOf(type)[0]): string {
   if (type === 'dome' && size === 1 && g.kits > 0) return '';
   return known(g, type, size) || afford(g, buildCost(type, size));

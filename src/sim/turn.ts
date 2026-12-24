@@ -15,7 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
+import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS, TechId } from './data';
 import { domeOver, indoors, Building, Game, Ship, has, nameOf, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
@@ -28,7 +28,7 @@ import { finish, repair, repairCost } from './actions';
 
 /** What happened in a month, for sounds, animations and the skip button. */
 export interface Report {
-  built: Building[]; landed: Ship[]; broke: Building[]; tech: string[];
+  built: Building[]; landed: Ship[]; broke: Building[]; tech: TechId[];
   stormStart: boolean; stormEnd: boolean; windowOpened: boolean;
   died: number; born: number; shortage: string[]; milestone: string[];
 }
@@ -78,10 +78,10 @@ export function endTurn(g: Game): Report {
   const { water, oxygen, food } = e.short;
   for (const s of ['water', 'oxygen', 'food'] as const) if (e.short[s] > 0.01) rep.shortage.push(s);
   const crowd = Math.max(0, g.people - e.housing) / Math.max(1, g.people);
-  g.health += (oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0)
+  g.health += (oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0) + (has(g, 'gravity') ? 1.5 : 0)
     - oxygen * 65 - water * 40 - food * 22 - crowd * 9;
   g.health = Math.max(0, Math.min(100, g.health));
-  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) + dietMorale(g, e) - crowd * 45 - (g.storm ? 8 : 0)
+  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) + dietMorale(g, e) + (has(g, 'biosphere') ? 5 : 0) - crowd * 45 - (g.storm ? 8 : 0)
     - (food + water + oxygen > 0.01 ? 25 : 0) - (g.health < 50 ? 12 : 0);
   g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * 0.18;
   if (g.health < 30) {
@@ -92,7 +92,7 @@ export function endTurn(g: Game): Report {
     say(g, namesOf(gone) + (rep.died === 1 ? ' has' : ' have') + ' died. ' + why, 'bad');
   }
   if (g.people >= 8 && g.people < e.housing && g.health > 60 && g.morale > 55 && g.buildings.some(b => b.type === 'med' && e.run[b.id]?.rate > 0)) {
-    g.birthPool += g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1);
+    g.birthPool += g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1) * (has(g, 'gravity') ? 1.5 : 1);
     while (g.birthPool >= 1) {
       g.birthPool--; g.births++; rep.born++;
       const child = { ...makePerson(g, null), born: true, home: 'Mars' };

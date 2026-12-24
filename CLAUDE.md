@@ -73,6 +73,15 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
 - Saves: `version` 6. `migrate()` refuses anything older: the user said (0.8.0) that old colonies need
   not be kept at this early stage. Raise the version when the state changes shape.
+- Research tree (0.10.0, the user wanted categories, a tree, needs across them, pictures, and
+  research before larger facilities such as air domes):
+  - `TECHS` in `data.ts`: `field` (lane), `tier` (column), `row` (0 or 1); needs always come from lower
+    tiers. `techsFor(type, size)` is all a building needs: large ones the technology of their field,
+    huge ones `modular` too, domes `domes`, `domes2`, `domes3`. Only the dome kit is free of it.
+  - Small and medium facilities need none (but for their own `tech`), as the first months do.
+  - `src/ui/tree.ts` draws it. `scene.techPictures()` makes the pictures from the models, once, when
+    the tree is first opened. Clicking an open technology studies it, a locked one shows the way.
+  - `PLAN` in `bot.ts` is the bot's order. Add new technologies there too.
 - Save slots (0.9.0, `src/ui/saves.ts`): six colonies in localStorage, `mars1.save` (slot 1, the old
   name) and `mars1.save2` to `6`. A colony gets the first free slot when it lands and saves itself
   there; "Save a copy" fills another. Nothing is ever overwritten: with all in use the player must

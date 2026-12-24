@@ -44,7 +44,7 @@ export function advice(g: Game, e: Economy): Advice[] {
   if (e.powerUsed > e.powerMade + 0.01 && !dark.length) out.push({ tone: 'warn', text: 'Using more power than you make. Fuel cells last ' + plural(Math.floor(g.charge / (e.powerUsed - e.powerMade)), 'month') + '.' });
   const leaking = run.filter(x => x.b.type === 'dome' && running(x.b) && x.why);
   if (leaking.length) out.push({ tone: 'bad', text: 'Air is escaping from an air dome. ' + (leaking[0].b.broken ? 'Repair it.' : 'It has no power.'), tile: leaking[0].b });
-  const home = plots(g) ? 'Build a habitat.' : 'Build an air dome, then a habitat inside.';
+  const home = plots(g) ? 'Build a habitat.' : g.kits || g.techs.includes('domes') ? 'Build an air dome, then a habitat inside.' : 'The dome is full: research Dome building to put up another.';
   const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0), room = e.housing - g.people;
   const soon = Math.min(...g.ships.filter(s => s.cargo.crew).map(s => s.due - g.turn));
   if (room < 0) out.push({ tone: 'warn', text: plural(-room, 'person').replace('persons', 'people') + ' without a home. ' + home, open: 'build' });

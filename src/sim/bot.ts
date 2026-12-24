@@ -16,11 +16,11 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // A plain rule-following player, used to test that the game can be won.
-import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TECH_ORDER, sizesOf } from './data';
+import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TechId, sizesOf } from './data';
 import { key } from './hex';
 import { domeOver, Building, Game, land, share, siteScore } from './state';
 import { anyPlace, fit, places, plots, setCrop, build, canBuildType, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
-import { economy, needs } from './economy';
+import { economy, needs, techLift } from './economy';
 import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
 import { countSkill, mixedSkills } from './people';
@@ -30,9 +30,12 @@ export function botLand(g: Game) {
   const best = Object.values(g.tiles).sort((a, b) => siteScore(g, b) - siteScore(g, a))[0];
   land(g, best.q, best.r);
 }
+/** What it studies first. */
+const PLAN: TechId[] = ['methods', 'domes', 'recycling', 'crops', 'machining', 'dustoff', 'electronics', 'robots', 'tubes', 'fission', 'heavy', 'highrise', 'biglife', 'closedair', 'medicine', 'upkeep',
+  'drilling', 'grid', 'domes2', 'modular', 'training', 'super', 'fuel', 'farms', 'ai', 'biosphere', 'autofab', 'fusion', 'gravity', 'domes3'];
 export function botTurn(g: Game) {
   if (g.choice) choose(g, current(g)!.options.findIndex(o => o.can));
-  if (!g.research) { const t = TECH_ORDER.find(x => !canResearch(g, x)); if (t) setResearch(g, t); }
+  if (!g.research) { const t = PLAN.find(x => !canResearch(g, x)); if (t) setResearch(g, t); }
   const full = (type: BuildingId) => g.buildings.filter(b => b.type === type);
   const units = (type: BuildingId) => full(type).reduce((n, b) => n + SIZE_OUT[b.level + (b.upgrading ? 1 : 0)], 0);
   const coming = g.ships.filter(s => s.due - g.turn <= 8).reduce((n, s) => n + (s.cargo.crew || 0), 0);
@@ -67,7 +70,7 @@ export function botTurn(g: Game) {
   const busy = g.buildings.filter(b => b.todo > 0);
   if (busy.reduce((n, b) => n + b.todo, 0) > e.work * 3) return;
   const pending = (t: BuildingId) => busy.some(b => b.type === t);
-  const drill = g.techs.includes('drilling') ? 1.4 : 1, crop = g.techs.includes('crops') ? 1.35 : 1;
+  const drill = g.techs.includes('drilling') ? 1.4 : 1, crop = techLift(g, 'food');
   const wantFood = need.food * per * 1.12 / (6.5 * crop), greens = units('green');
   const wantAir = Math.max(0, need.oxygen * per * 1.12 - greens * 2) / 11;
   const wantWater = (need.water * per * 1.15 + wantFood * 3 + wantAir * 6 + units('park')) / (12 * drill);

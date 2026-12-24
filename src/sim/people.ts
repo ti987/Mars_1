@@ -82,7 +82,7 @@ export function lose(g: Game, n: number): Person[] {
 }
 /** One more month in their own field; true when it raised their rank. */
 export function learn(g: Game, p: Person): boolean {
-  p.months++;
+  p.months += g.techs.includes('training') ? 2 : 1;
   if (!p.skill || p.rank >= 3 || p.months < RANK_MONTHS[p.rank + 1]) return false;
   p.rank++;
   if (p.rank === 3) say(g, p.name + ' is now a master ' + SKILLS[p.skill].name.toLowerCase() + '.', 'good');
