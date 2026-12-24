@@ -29,6 +29,7 @@ import { STEPS, STEP_SIZE, cannotYet, early, follow, readStep, stepOf } from '..
 import { dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
+import { face } from './faces';
 import { ICON } from './icons';
 import { discovery, hueOf, tree } from './tree';
 import { SLOTS, freeSlot, load, remove, saved, store } from './saves';
@@ -582,7 +583,7 @@ export class UI {
     const row = (p: Person) => {
       const open = this.person === p.id, b = g.buildings.find(x => x.id === job.get(p.id)), places = g.buildings.filter(x => crewOf(x) > 0 && running(x));
       const next = p.skill && p.rank < 3 ? [0, 0, 18, 48][p.rank + 1] - p.months : 0, count: Record<string, number> = {};
-      return `<li class="${open ? 'open' : ''}"><button data-do="person:${p.id}" aria-expanded="${open}"><b>${esc(p.name)}</b><small>${p.born ? 'Born on Mars, ' + dateText(p.since) : RANK[p.rank] + ', ' + at(p).replace(/^[A-Z]/, c => c.toLowerCase())}</small></button>${open ? `<div class="more"><p>From ${p.home}. ${p.born ? 'A child of the colony.' : `On Mars since ${dateText(p.since)}.`} ${at(p)}. ${next > 0 ? `${months(next)} more in their field to become ${p.rank === 1 ? 'experienced' : 'a master'}.` : ''}</p>${p.born ? '' : `<label for="job">Works at</label><select id="job"><option value="">Wherever the colony needs them</option>${places.map(x => { const n = (count[x.type] = (count[x.type] || 0) + 1); return `<option value="${x.id}" ${p.pin === x.id ? 'selected' : ''}>${BUILDINGS[x.type].name} ${n}${fits(p, x) ? ' (their field)' : ''}</option>`; }).join('')}</select>${b ? `<button data-do="goto:${b.q}_${b.r}">Show the ${BUILDINGS[b.type].name.toLowerCase()}</button>` : ''}`}</div>` : ''}</li>`;
+      return `<li class="${open ? 'open' : ''}"><button data-do="person:${p.id}" aria-expanded="${open}">${face(p)}<span><b>${esc(p.name)}</b><small>${p.born ? 'Born on Mars, ' + dateText(p.since) : RANK[p.rank] + ', ' + at(p).replace(/^[A-Z]/, c => c.toLowerCase())}</small></span></button>${open ? `<div class="more"><p>From ${p.home}. ${p.born ? 'A child of the colony.' : `On Mars since ${dateText(p.since)}.`} ${at(p)}. ${next > 0 ? `${months(next)} more in their field to become ${p.rank === 1 ? 'experienced' : 'a master'}.` : ''}</p>${p.born ? '' : `<label for="job">Works at</label><select id="job"><option value="">Wherever the colony needs them</option>${places.map(x => { const n = (count[x.type] = (count[x.type] || 0) + 1); return `<option value="${x.id}" ${p.pin === x.id ? 'selected' : ''}>${BUILDINGS[x.type].name} ${n}${fits(p, x) ? ' (their field)' : ''}</option>`; }).join('')}</select>${b ? `<button data-do="goto:${b.q}_${b.r}">Show the ${BUILDINGS[b.type].name.toLowerCase()}</button>` : ''}`}</div>` : ''}</li>`;
     };
     const kids = g.crew.filter(p => p.born);
     return `<p>People do best in their own field, and get better at it with time. The colony hands out the jobs, life support first. Open a person to send them somewhere yourself.</p>

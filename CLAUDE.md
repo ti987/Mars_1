@@ -80,6 +80,9 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   being built, except from life support. Old saves get robots in `migrate()`.
 - `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
   domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
+- `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and
+  shirt come from `src/gfx/looks.ts`, shared with the walkers. No beards or the like: the game does not
+  say who is a man or a woman.
 - "Harsh should be harsh" (the user): do not tune so that the bot wins there. Calm, Standard and the
   guide (test) must work.
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on

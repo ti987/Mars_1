@@ -140,6 +140,7 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('robots build and people walk about', crowd.building > 0 && crowd.people > 0 && crowd.robots === await state(() => mars.ui.g.robots), JSON.stringify(crowd));
   await state(() => { const g = mars.ui.g; g.techs = ['tubes']; g.choice = { event: 'cave', person: g.crew[0].id }; mars.ui.draw(); });
   ok('an event shows what research would allow', (await p.textContent('.choices button[aria-disabled]')).includes('Needs Smart robots')); await on('choose:1'); ok('and can be answered', await state(() => !mars.ui.g.choice));
+  await on('open:people'); ok('everyone in the list has a portrait of their own', await state(() => { const f = [...document.querySelectorAll('.folk .face')].map(x => x.innerHTML); return f.length === mars.ui.g.crew.length && new Set(f).size === f.length && document.querySelector('.folk .face').getBoundingClientRect().width === 44; })); if (shots) await p.screenshot({ path: shots + '/people.png' }); await on('close');
   await on('open:menu'); await on('copy'); const then = await state(() => mars.ui.g.turn);
   await on('close'); await on('month'); await state(() => { if (mars.ui.g.choice) { mars.ui.g.choice = null; mars.ui.draw(); } });
   await on('open:menu'); await on('title');

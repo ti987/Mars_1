@@ -23,6 +23,7 @@ import { Building, Game, indoors, layout, running, tilesOf } from '../sim/state'
 import { Economy } from '../sim/economy';
 import { Hex, key, neighbours } from '../sim/hex';
 import { Person } from '../sim/people';
+import { SHIRT, skinOf } from './looks';
 import { domeR, figures } from './models';
 import { Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
@@ -34,8 +35,8 @@ interface Walker {
   path: Node[]; wait: number; inside: boolean; busy: boolean; look?: Spot; phase: number; off: number; goal: number;
 }
 export interface Walk { a: Building; b: Building; from: THREE.Vector3; to: THREE.Vector3 }
-const PEOPLE = 70, ROBOTS = 40, TALL = 0.4, SHIRT = { engineer: 0xe08a3c, botanist: 0x5fae4a, geologist: 0xb0703f, scientist: 0x4c8fd0, doctor: 0xf2f2ee, builder: 0xe6c02e, child: 0xd873a6 };
-const SKIN = [0xf0c8a4, 0xd9a273, 0xb07a4e, 0x8a5a38, 0x5f3d28], AXIS = new THREE.Vector3(0, 1, 0), HIP = new THREE.Vector3(0, 0, 1);
+const PEOPLE = 70, ROBOTS = 40, TALL = 0.4;
+const AXIS = new THREE.Vector3(0, 1, 0), HIP = new THREE.Vector3(0, 0, 1);
 const any = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 const side = (a: Spot, b: Spot, p: Spot) => Math.sign((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x));
 const cross = (a: Spot, b: Spot, c: Spot, d: Spot) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
@@ -208,7 +209,7 @@ export class Walkers {
       }
       const tall = TALL * (w.person?.born ? 0.62 : 1), out = !w.at.zone, hop = going ? Math.abs(Math.sin(beat)) * 0.02 : 0;
       s.setScalar(tall); m.compose(p.set(x, w.y + hop, z), q, s);
-      if (out) put('suit'); else { put('shirt', SHIRT[w.person?.skill || 'child']); put('head', SKIN[w.id * 7 % SKIN.length]); }
+      if (out) put('suit'); else { put('shirt', SHIRT[w.person?.skill || 'child']); put('head', skinOf(w.id)); }
       for (const k of [-1, 1]) {
         q2.setFromAxisAngle(HIP, going ? Math.sin(beat) * 0.6 * k : 0).premultiply(q);
         p.set(0, 0.47, 0.075 * k).multiplyScalar(tall).applyQuaternion(q).add(new THREE.Vector3(x, w.y + hop, z)); m.compose(p, q2, s); put('leg', out ? 0xf2eee6 : 0x3e4a5c);
