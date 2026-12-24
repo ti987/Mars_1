@@ -79,6 +79,18 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('guide moves on to research', await step() === 7 && !!await p.$('.point[data-do="open:research"]'));
   await on('open:research'); ok('guide speaks inside the panel', !!await p.$('.hint') && !await p.$('.guide')); if (shots) await p.screenshot({ path: shots + '/research.png' });
   await on('tech:recycling'); await on('close');
+  // Sizes of domes: on a copy of the game, which is put back
+  await state(() => { const u = mars.ui; window.kept = JSON.stringify(u.g); Object.assign(u.g.stock, { metals: 300, mech: 50, elec: 50 }); u.changed(); u.draw(); });
+  if (!await p.$('.palette')) await on('palette');
+  await on('pick:dome'); ok('three sizes to choose from', (await p.$$('.sizes button')).length === 3);
+  const medium = await state(() => mars.ui.noSize(2));
+  if (!medium) {
+    await on('size:2'); await state(() => { const { ui, scene } = mars, t = Object.values(ui.g.tiles).find(t => !mars.canPlace(ui.g, 'dome', t.q, t.r, 2)); scene.flyTo(t, true); });
+    const xy = await spot("(t, ui) => !mars.canPlace(ui.g, 'dome', t.q, t.r, 2)"); if (xy) await p.mouse.click(...xy);
+  }
+  ok('placed a medium dome', !!medium || await state(() => mars.ui.g.buildings.some(b => b.type === 'dome' && b.level === 2)), medium);
+  if (shots) await p.screenshot({ path: shots + '/sizes.png' });
+  await state(() => { const u = mars.ui; u.g = JSON.parse(window.kept); u.placing = null; u.scene.setGame(u.g); u.changed(); u.draw(); });
   ok('researching', await state(() => mars.ui.g.research === 'recycling'));
   ok('guide asks for a month', await step() === 8 && !!await p.$('.point[data-do="month"]'));
   for (let i = 0; i < 7; i++) { if (await p.$('[data-do="choose:1"]')) await on('choose:1'); await p.keyboard.press(' '); }

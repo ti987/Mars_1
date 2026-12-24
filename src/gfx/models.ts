@@ -18,12 +18,16 @@
 // Every building, ship and rover, made from simple shapes merged by material.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BuildingId, CropId } from '../sim/data';
+import { domeWall, BuildingId, CropId } from '../sim/data';
+import { around as hexes } from '../sim/hex';
+import { PLOT, S, corner, hexX, hexZ } from './terrain';
 
 const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
-/** An air dome's radius on the ground, and how far out its six plots are. */
-export const DOME_R = 4.6, PLOT = 0.86;
+/** An air dome's radius on the ground by size. */
+export const domeR = (size: number) => domeWall(size) * S * Math.sqrt(3);
+/** Height of its roof, as a share of the radius: big domes are flatter. */
+export const ROOF = [0, 0.74, 0.62, 0.55];
 export const MAT = {
   hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
   solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
@@ -70,6 +74,72 @@ class Kit {
 }
 const around = (n: number, f: (a: number, i: number) => void, off = 0) => { for (let i = 0; i < n; i++) f(off + i / n * Math.PI * 2, i); };
 
+/** A whole air dome: lawn, paths, square with a fountain, trees, lamps, and the glass over it. */
+function dome(k: Kit, size: number) {
+  const R = domeR(size), H = ROOF[size], edge = R - 0.6;
+  k.cyl('grey', R + 0.1, R + 0.25, 4, [0, -4, 0], undefined, 64).cyl('grass', R, R, 0.05, [0, 0, 0], undefined, 64);
+  k.add('hull', new THREE.CylinderGeometry(R + 0.06, R + 0.1, 0.42, 64, 1, true), [0, 0.21, 0]).add('trim', new THREE.TorusGeometry(R + 0.05, 0.05, 8, 64), [0, 0.42, 0], [Math.PI / 2, 0, 0]);
+  k.cyl('path', 1.35, 1.35, 0.03, [0, 0.05, 0], undefined, 40);
+  if (size === 1) around(6, a => k.box('path', 0.5, 0.03, 3.1, [Math.cos(a) * 2.75, 0.048, Math.sin(a) * 2.75], [0, Math.PI / 2 - a, 0]), Math.PI / 6);
+  else {
+    // Paths run between the plots.
+    const seen = new Set<string>(), spots = new Map<string, { x: number; z: number; n: number }>();
+    for (const h of hexes({ q: 0, r: 0 }, size)) for (let i = 0; i < 6; i++) {
+      const p = corner(h, i), q = corner(h, i + 1), x = (p.x + q.x) / 2 * PLOT, z = (p.z + q.z) / 2 * PLOT, id = Math.round(x * 20) + ',' + Math.round(z * 20);
+      const c = Math.round(p.x * 20) + ',' + Math.round(p.z * 20), at = spots.get(c) || { x: p.x * PLOT, z: p.z * PLOT, n: 0 }; at.n++; spots.set(c, at);
+      if (seen.has(id)) continue; seen.add(id);
+      k.box('path', S * PLOT + 0.2, 0.03, 0.4, [x, 0.046, z], [0, -Math.atan2(q.z - p.z, q.x - p.x), 0]);
+    }
+    let i = 0;
+    for (const p of spots.values()) if (p.n === 3 && Math.hypot(p.x, p.z) > 2.2) { if (i++ % 2) lamp(k, p.x, p.z); else k.cyl('hull', 0.2, 0.24, 0.12, [p.x, 0.05, p.z], undefined, 12), tree(k, p.x, p.z, 0.55); }
+  }
+  k.cyl('hull', 0.5, 0.55, 0.16, [0, 0.07, 0], undefined, 28).cyl('cool', 0.43, 0.43, 0.03, [0, 0.21, 0], undefined, 28).cyl('hull', 0.05, 0.09, 0.5, [0, 0.2, 0]);
+  around(6, a => tree(k, Math.cos(a) * 1.02, Math.sin(a) * 1.02, 0.75 + (a * 7 % 1) * 0.3));
+  // Greenery along the wall, clear of the plots.
+  const clear = (x: number, z: number) => size === 1 || hexes({ q: 0, r: 0 }, size).every(h => Math.hypot(x - hexX(h) * PLOT, z - hexZ(h) * PLOT) > 1.5);
+  around(size * 12, a => { const x = Math.cos(a) * (edge - 0.05), z = Math.sin(a) * (edge - 0.05); if (clear(x, z)) lamp(k, x, z); }, 0.26);
+  around(size * 18, (a, i) => { const x = Math.cos(a) * (edge + 0.05), z = Math.sin(a) * (edge + 0.05); if (i % 3 && clear(x, z)) tree(k, x, z, (0.5 + (i * 5 % 4) * 0.09) * (1 + size * 0.1)); });
+  // Geodesic frame: the edges of a finely split icosahedron, cut off at the wall.
+  const p = new THREE.IcosahedronGeometry(1, 2 + size).attributes.position, seen = new Set<string>(), v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i), rod = 0.022 + 0.005 * size;
+  for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+    let u = v(i + a), w = v(i + b);
+    if (u.y < w.y) [u, w] = [w, u];
+    const id = [u, w].map(q => q.toArray().map(n => Math.round(n * 100)).join()).join('|');
+    if (seen.has(id) || u.y < 0.01) continue;
+    seen.add(id);
+    if (w.y < 0) w.lerp(u, -w.y / (u.y - w.y));
+    const s = new THREE.Vector3(R, R * H, R); u.multiply(s); w.multiply(s);
+    const mid = u.clone().add(w).multiplyScalar(0.5), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), u.clone().sub(w).normalize()));
+    k.add('hull', new THREE.CylinderGeometry(rod, rod, u.distanceTo(w), 5, 1, true), [mid.x, mid.y + 0.42, mid.z], [e.x, e.y, e.z]);
+  }
+  k.add('bubble', new THREE.SphereGeometry(R, 48, 20, 0, 6.2832, 0, Math.PI / 2), [0, 0.42, 0], [0, 0, 0], [1, H, 1]);
+}
+const lamp = (k: Kit, x: number, z: number) => k.cyl('dark', 0.015, 0.015, 0.5, [x, 0.05, z], undefined, 6).ball('glow', 0.055, [x, 0.58, z]);
+/** The way out of a dome, for show: a chamber through the wall (at x = 0) with a door at its far end. */
+export function airlockModel(): THREE.Group {
+  const k = new Kit(), lie: V3 = [0, 0, Math.PI / 2];
+  k.box('slab', 2.5, 0.1, 1.5, [1.05, -0.06, 0]).add('hull', new THREE.CylinderGeometry(0.52, 0.52, 1.6, 24), [0.5, 0.56, 0], lie).box('hull', 1.6, 0.5, 1.04, [0.5, 0.04, 0]);
+  for (const x of [0.12, 1.28]) k.add('trim', new THREE.TorusGeometry(0.53, 0.05, 8, 28), [x, 0.56, 0], [0, Math.PI / 2, 0]);
+  k.add('dark', new THREE.CylinderGeometry(0.4, 0.4, 0.05, 24), [1.31, 0.52, 0], lie).add('grey', new THREE.TorusGeometry(0.16, 0.022, 6, 20), [1.35, 0.52, 0], [0, Math.PI / 2, 0]);
+  k.add('grey', new THREE.BoxGeometry(0.02, 0.03, 0.36), [1.35, 0.52, 0]).add('grey', new THREE.BoxGeometry(0.02, 0.36, 0.03), [1.35, 0.52, 0]);
+  for (const z of [-1, 1]) k.box('glow', 0.34, 0.14, 0.02, [0.7, 0.62, z * 0.52]).ball('glow', 0.05, [1.34, 1.02, z * 0.2]);
+  k.box('grey', 0.6, 0.05, 0.8, [1.75, 0.02, 0], [0, 0, -0.08]).cyl('grey', 0.09, 0.09, 0.5, [0.3, 0.85, -0.25]).box('trim', 0.18, 0.3, 0.24, [1.0, 0.04, 0.68]);
+  // Someone in a suit, about to go in.
+  k.cyl('hull', 0.055, 0.045, 0.17, [2.05, 0.1, 0.42], undefined, 10).ball('hull', 0.055, [2.05, 0.32, 0.42]).ball('dark', 0.043, [2.03, 0.325, 0.41]).box('trim', 0.05, 0.1, 0.08, [2.1, 0.17, 0.43]).box('hull', 0.09, 0.09, 0.05, [2.05, 0.04, 0.42]);
+  return k.done();
+}
+/** A glazed walkway of this length along x, from wall to wall. */
+export function passageModel(length: number): THREE.Group {
+  const k = new Kit(), lie: V3 = [0, 0, Math.PI / 2], n = Math.max(2, Math.round(length / 0.8));
+  k.box('path', length + 0.5, 0.06, 0.62, [0, 0.04, 0]).box('grey', length, 0.12, 0.8, [0, -0.08, 0]).add('bubble', new THREE.CylinderGeometry(0.5, 0.5, length, 24, 1, true), [0, 0.44, 0], lie);
+  for (let i = 1; i < n; i++) k.add('hull', new THREE.TorusGeometry(0.5, 0.028, 6, 24), [(i / n - 0.5) * length, 0.44, 0], [0, Math.PI / 2, 0]);
+  for (const s of [-1, 1]) {
+    k.add('hull', new THREE.CylinderGeometry(0.62, 0.62, 0.55, 28, 1, true), [s * (length / 2 - 0.15), 0.44, 0], lie).add('trim', new THREE.TorusGeometry(0.62, 0.05, 8, 28), [s * (length / 2 - 0.42), 0.44, 0], [0, Math.PI / 2, 0]);
+    k.add('hull', new THREE.BoxGeometry(length, 0.035, 0.035), [0, 0.7, s * 0.43]).ball('glow', 0.05, [s * (length / 2 - 0.45), 1.1, 0]);
+  }
+  return k.done();
+}
+
 const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
   hub(k) {
     around(4, a => { k.cyl('dark', 0.05, 0.05, 0.95, [Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72], [Math.sin(a) * 0.35, 0, -Math.cos(a) * -0.35]); k.cyl('grey', 0.2, 0.22, 0.06, [Math.cos(a) * 0.86, 0, Math.sin(a) * 0.86]); }, 0.785);
@@ -78,31 +148,7 @@ const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
     around(8, a => k.ball('glow', 0.085, [Math.cos(a) * 0.75, 1.3, Math.sin(a) * 0.75]));
     k.box('grey', 0.36, 0.05, 1.1, [0, 0.28, 1.1], [0.5, 0, 0]);
   },
-  dome(k) {
-    const R = DOME_R, H = 0.74;
-    k.cyl('grey', R + 0.1, R + 0.25, 4, [0, -4, 0], undefined, 64).cyl('grass', R, R, 0.05, [0, 0, 0], undefined, 48);
-    k.add('hull', new THREE.CylinderGeometry(R + 0.06, R + 0.1, 0.42, 48, 1, true), [0, 0.21, 0]).ring('trim', R + 0.05, 0.05, [0, 0.42, 0]);
-    k.cyl('path', 1.35, 1.35, 0.03, [0, 0.05, 0], undefined, 40);
-    around(6, a => k.box('path', 0.5, 0.03, 3.1, [Math.cos(a) * 2.75, 0.048, Math.sin(a) * 2.75], [0, Math.PI / 2 - a, 0]), Math.PI / 6);
-    k.cyl('hull', 0.5, 0.55, 0.16, [0, 0.07, 0], undefined, 28).cyl('cool', 0.43, 0.43, 0.03, [0, 0.21, 0], undefined, 28).cyl('hull', 0.05, 0.09, 0.5, [0, 0.2, 0]);
-    around(6, a => tree(k, Math.cos(a) * 1.02, Math.sin(a) * 1.02, 0.75 + (a * 7 % 1) * 0.3));
-    around(12, a => k.cyl('dark', 0.015, 0.015, 0.5, [Math.cos(a) * 3.95, 0.05, Math.sin(a) * 3.95], undefined, 6).ball('glow', 0.055, [Math.cos(a) * 3.95, 0.58, Math.sin(a) * 3.95]), 0.26);
-    around(18, (a, i) => { if (i % 3) tree(k, Math.cos(a) * 4.05, Math.sin(a) * 4.05, 0.5 + (i * 5 % 4) * 0.09); });
-    // Geodesic frame: the edges of a finely split icosahedron, cut off at the wall.
-    const p = new THREE.IcosahedronGeometry(1, 3).attributes.position, seen = new Set<string>(), v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
-    for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
-      let u = v(i + a), w = v(i + b);
-      if (u.y < w.y) [u, w] = [w, u];
-      const id = [u, w].map(q => q.toArray().map(n => Math.round(n * 100)).join()).join('|');
-      if (seen.has(id) || u.y < 0.01) continue;
-      seen.add(id);
-      if (w.y < 0) w.lerp(u, -w.y / (u.y - w.y));
-      const s = new THREE.Vector3(R, R * H, R); u.multiply(s); w.multiply(s);
-      const mid = u.clone().add(w).multiplyScalar(0.5), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), u.clone().sub(w).normalize()));
-      k.add('hull', new THREE.CylinderGeometry(0.026, 0.026, u.distanceTo(w), 5, 1, true), [mid.x, mid.y + 0.42, mid.z], [e.x, e.y, e.z]);
-    }
-    k.add('bubble', new THREE.SphereGeometry(R, 48, 20, 0, 6.2832, 0, Math.PI / 2), [0, 0.42, 0], [0, 0, 0], [1, H, 1]);
-  },
+  dome(k) { dome(k, 1); },
   electro(k) {
     k.box('hull', 1.1, 0.7, 0.8, [-0.2, 0, -0.35]).box('trim', 1.12, 0.1, 0.82, [-0.2, 0.45, -0.35]).box('glow', 0.5, 0.14, 0.02, [-0.2, 0.2, 0.06]);
     around(3, (_a, i) => { k.ball('hull', 0.32, [-0.75 + i * 0.75, 0.5, 0.7]); k.cyl('dark', 0.2, 0.24, 0.25, [-0.75 + i * 0.75, 0, 0.7]); k.ring('cool', 0.32, 0.02, [-0.75 + i * 0.75, 0.5, 0.7]); });
@@ -282,7 +328,8 @@ export function buildingModel(type: BuildingId, level: number, crop: CropId = 'p
   if (!cache.has(id)) {
     const k = new Kit();
     if (type !== 'pad' && type !== 'dome' && !inside) k.cyl('slab', 1.52, 1.62, 0.1, [0, -0.06, 0], [0, Math.PI / 6, 0], 6);
-    for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); (inside && INSIDE[type] || UNIT[type])(k, crop); }
+    if (type === 'dome') dome(k, level);
+    else for (const [x, z, s, a] of LAYOUT[level]) { k.place(x, 0.04, z, s, a); (inside && INSIDE[type] || UNIT[type])(k, crop); }
     const model = k.done();
     if (type === 'wind') for (const [x, z, s, a] of LAYOUT[level]) {
       const r = rotor(); r.scale.setScalar(s); r.rotation.y = a; r.position.set(x + Math.sin(a) * 0.29 * s, 0.04 + 2.42 * s, z + Math.cos(a) * 0.29 * s); model.add(r);

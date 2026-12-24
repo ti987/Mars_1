@@ -26,6 +26,12 @@ export function dist(a: Hex, b: Hex): number {
   return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
 }
 export const neighbours = (h: Hex): Hex[] => DIRS.map(d => ({ q: h.q + d.q, r: h.r + d.r }));
+/** Every tile up to n steps away, this one first. */
+export function around(h: Hex, n: number): Hex[] {
+  const out: Hex[] = [];
+  for (let q = -n; q <= n; q++) for (let r = Math.max(-n, -q - n); r <= Math.min(n, -q + n); r++) out.push({ q: h.q + q, r: h.r + r });
+  return out.sort((a, b) => dist(a, h) - dist(b, h));
+}
 export function roundHex(qf: number, rf: number): Hex {
   const sf = -qf - rf;
   let q = Math.round(qf), r = Math.round(rf);

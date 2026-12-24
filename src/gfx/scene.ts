@@ -20,9 +20,9 @@ import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { BUILDINGS, CROP_ORDER, CropId, BUILD_ORDER, BuildingId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, domeOver, indoors, running } from '../sim/state';
 import { cropOf, Economy, economy } from '../sim/economy';
-import { neighbours, DIRS, Hex } from '../sim/hex';
-import { DOME_R, PLOT, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
-import { S, Terrain, corner, hexX, hexZ } from './terrain';
+import { around, DIRS, Hex } from '../sim/hex';
+import { ROOF, airlockModel, domeR, passageModel, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
+import { PLOT, Floor, S, Terrain, corner, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; why: string }
 interface Landing { mesh: THREE.Group; flame: THREE.Mesh; light: THREE.PointLight; x: number; y: number; z: number; t: number }
@@ -32,6 +32,11 @@ const LAND = 6, STAY = 7, RISE = 6;  // ship animation, seconds
 const mix = (a: number, b: number, f: number) => a + (b - a) * f;
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
+/** Distance on the ground from a point to the line between two others. */
+const far = (p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) => { const x = b.x - a.x, z = b.z - a.z, f = clamp(((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z || 1)); return Math.hypot(p.x - a.x - x * f, p.z - a.z - z * f); };
+type Spot = { x: number; z: number };
+const side = (a: Spot, b: Spot, p: Spot) => Math.sign((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x));
+const cross = (a: Spot, b: Spot, c: Spot, d: Spot) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
 export class Scene {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -68,8 +73,8 @@ export class Scene {
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.scene.fog = new THREE.FogExp2(0xd9a273, 0.008);
-    this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
-    const sc = this.sun.shadow.camera; sc.left = sc.bottom = -34; sc.right = sc.top = 34; sc.near = 1; sc.far = 170;
+    this.sun.castShadow = true; this.sun.shadow.mapSize.set(3072, 3072);
+    const sc = this.sun.shadow.camera; sc.left = sc.bottom = -44; sc.right = sc.top = 44; sc.near = 1; sc.far = 170;
     this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.05;
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 20), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
@@ -94,7 +99,7 @@ export class Scene {
     this.dust.frustumCulled = false;
     this.scene.add(this.dome, this.stars, this.dust, this.sun, this.sun.target, this.sky, this.world, this.links, this.hoverMesh, this.selectMesh, this.zoneMesh);
     this.controls = new MapControls(this.camera, canvas);
-    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.09, minDistance: 9, maxDistance: 62, minPolarAngle: 0.25, maxPolarAngle: 1.36, zoomToCursor: true });
+    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.09, minDistance: 9, maxDistance: 85, minPolarAngle: 0.25, maxPolarAngle: 1.36, zoomToCursor: true });
     this.controls.addEventListener('start', () => { this.focus = null; });
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -123,7 +128,7 @@ export class Scene {
   }
   setGame(g: Game) {
     this.g = g;
-    this.world.clear(); this.shown.clear(); this.links.clear(); this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
+    this.world.clear(); this.shown.clear(); this.links.clear(); this.doors.clear(); this.walks = []; this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
     if (this.terrain) this.terrain.group.traverse(o => { (o as THREE.Mesh).geometry?.dispose(); });
     this.terrain = new Terrain(g); this.world.add(this.terrain.group);
     this.hover(null); this.select(null); this.zone(null);
@@ -142,7 +147,7 @@ export class Scene {
   sync(e: Economy = economy(this.g)) {
     const g = this.g, live = new Set<number>();
     let changed = false;
-    this.terrain.setFloors(g.buildings.filter(b => b.type === 'dome').map(b => ({ x: hexX(b), z: hexZ(b), r: DOME_R, y: this.terrain.floorAt(b, DOME_R) })));
+    this.terrain.setFloors(this.plan());
     for (const b of g.buildings) {
       live.add(b.id);
       const sig = b.type + b.level + (b.type === 'green' ? cropOf(b) : '') + (indoors(g, b) ? 'in' : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
@@ -169,7 +174,7 @@ export class Scene {
         s.badge = undefined; s.why = kind;
         if (kind) {
           s.badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.badge(kind), depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
-          s.badge.scale.setScalar(0.042); s.badge.position.y = b.type === 'dome' ? 4.6 : 2.7; s.badge.renderOrder = 5; s.group.add(s.badge);
+          s.badge.scale.setScalar(0.042); s.badge.position.y = b.type === 'dome' ? domeR(b.level) * ROOF[b.level] + 1.2 : 2.7; s.badge.renderOrder = 5; s.group.add(s.badge);
         }
       }
     }
@@ -180,15 +185,68 @@ export class Scene {
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
   }
   /** Where a building stands. Inside a dome, a little closer to its middle than its tile. */
-  private spot(b: Hex & { type?: BuildingId }): THREE.Vector3 {
+  private spot(b: Hex & { type?: BuildingId; level?: number }): THREE.Vector3 {
     const d = b.type === 'dome' ? undefined : domeOver(this.g, b.q, b.r);
-    if (b.type === 'dome') return new THREE.Vector3(hexX(b), this.terrain.floorAt(b, DOME_R), hexZ(b));
+    if (b.type === 'dome') return new THREE.Vector3(hexX(b), this.terrain.floorAt(b, domeR(b.level || 1)), hexZ(b));
     const x = d ? mix(hexX(d), hexX(b), PLOT) : hexX(b), z = d ? mix(hexZ(d), hexZ(b), PLOT) : hexZ(b);
     return new THREE.Vector3(x, this.terrain.groundAt(x, z), z);
   }
+  private walks: { a: Building; b: Building; from: THREE.Vector3; to: THREE.Vector3 }[] = [];
+  private doors = new Map<number, number>();   // where each dome's airlock faces
+  /** Work out the passages between domes and where the airlocks go, and the level ground all that needs. */
+  private plan(): Floor[] {
+    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), up = domes.filter(running), out = g.buildings.filter(b => b.type !== 'dome' && !domeOver(g, b.q, b.r));
+    const at = (h: Hex) => new THREE.Vector3(hexX(h), 0, hexZ(h)), floors: Floor[] = domes.map(b => ({ x: hexX(b), z: hexZ(b), r: domeR(b.level), y: this.terrain.floorAt(b, domeR(b.level)), dome: { q: b.q, r: b.r, size: b.level } }));
+    const yOf = (b: Building) => floors[domes.indexOf(b)].y;
+    // The shortest passages that join as many domes as can be joined, where nothing stands in the way.
+    const pairs = up.flatMap((a, i) => up.slice(i + 1).map(b => ({ a, b, gap: at(a).distanceTo(at(b)) - domeR(a.level) - domeR(b.level) }))).filter(p => p.gap < 12).sort((p, q) => p.gap - q.gap);
+    const group = new Map(up.map(b => [b, b.id]));
+    this.walks = [];
+    for (const { a, b } of pairs) {
+      if (group.get(a) === group.get(b)) continue;
+      const A = at(a), B = at(b), u = B.clone().sub(A).normalize(), turned = (k: number, s: number) => u.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), k * Math.PI / 15).multiplyScalar(s);
+      const near = out.filter(x => far(at(x), A, B) < 14).map(at), other = domes.filter(x => x !== a && x !== b);
+      let from!: THREE.Vector3, to!: THREE.Vector3, best = 16;
+      // Not always from middle to middle: it may leave the walls at a slant to get past what is outside.
+      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+        const n = turned(i, 1), m = turned(j, -1), p = A.clone().addScaledVector(n, domeR(a.level)), q = B.clone().addScaledVector(m, domeR(b.level)), l = p.distanceTo(q), way = q.clone().sub(p).normalize();
+        if (l >= best || way.dot(n) < 0.55 || -way.dot(m) < 0.55 || near.some(x => far(x, p, q) < 2.05) || other.some(x => far(at(x), p, q) < domeR(x.level) + 0.8)) continue;
+        best = l; from = p; to = q;
+      }
+      if (!from) continue;
+      from.y = yOf(a); to.y = yOf(b); this.walks.push({ a, b, from, to });
+      const old = group.get(b); for (const [k, v] of group) if (v === old) group.set(k, group.get(a)!);
+    }
+    // Each airlock looks toward the lander, or as near to that as there is room. It stays put while it can.
+    for (const b of up) {
+      const c = at(b), hub = at(g.buildings[0]), home = Math.atan2(hub.z - c.z, hub.x - c.x), R = domeR(b.level);
+      const room = (a: number) => {
+        const p = c.clone().add(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(R + 1.2));
+        return Math.min(...out.map(x => p.distanceTo(at(x)) - 2.7), ...domes.filter(x => x !== b).map(x => p.distanceTo(at(x)) - domeR(x.level) - 1.5), ...this.walks.map(w => far(p, w.from, w.to) - 1.5), 9);
+      };
+      let turn = this.doors.get(b.id);
+      if (turn === undefined || room(turn) < 0) {
+        const all = Array.from({ length: 48 }, (_, i) => home + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 24);
+        turn = all.find(a => room(a) >= 0) ?? all.sort((p, q) => room(q) - room(p))[0];
+        this.doors.set(b.id, turn);
+      }
+      floors.push({ x: c.x + Math.cos(turn) * (R + 1.3), z: c.z + Math.sin(turn) * (R + 1.3), r: 1.5, y: yOf(b) });
+    }
+    return floors;
+  }
   private makeLinks() {
     this.links.clear();
-    const done = this.g.buildings.filter(running);
+    const done = this.g.buildings.filter(running), seen = new Set<string>();
+    for (const w of this.walks) {
+      const m = passageModel(w.from.distanceTo(w.to));
+      m.position.copy(w.from).add(w.to).multiplyScalar(0.5); m.position.y += 0.08;
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), w.to.clone().sub(w.from).normalize());
+      this.links.add(m);
+    }
+    for (const b of done) if (b.type === 'dome') {
+      const m = airlockModel(), a = this.doors.get(b.id) || 0, R = domeR(b.level), p = this.spot(b);
+      m.position.set(p.x + Math.cos(a) * R, p.y + 0.05, p.z + Math.sin(a) * R); m.rotation.y = -a; this.links.add(m);
+    }
     const geo = new THREE.CylinderGeometry(0.11, 0.11, 1, 10);
     for (const a of done) for (const d of DIRS.slice(0, 3)) {
       const b = buildingAt(this.g, a.q + d.q, a.r + d.r);
@@ -196,8 +254,10 @@ export class Scene {
       const da = domeOver(this.g, a.q, a.r), db = domeOver(this.g, b.q, b.r);
       if (da && db) continue;
       // A tube to something under a dome ends at the dome's wall.
-      const A = da || a, B = db || b, p = new THREE.Vector3(hexX(A), 0, hexZ(A)), q = new THREE.Vector3(hexX(B), 0, hexZ(B)), u = q.clone().sub(p).normalize();
-      p.addScaledVector(u, da ? DOME_R : 1.15); q.addScaledVector(u, db ? -DOME_R : -1.15);
+      const A = da || a, B = db || b, pair = Math.min(A.id, B.id) + '-' + Math.max(A.id, B.id);
+      if (seen.has(pair)) continue; seen.add(pair);
+      const p = new THREE.Vector3(hexX(A), 0, hexZ(A)), q = new THREE.Vector3(hexX(B), 0, hexZ(B)), u = q.clone().sub(p).normalize();
+      p.addScaledVector(u, da ? domeR(da.level) : 1.15); q.addScaledVector(u, db ? -domeR(db.level) : -1.15);
       p.y = this.terrain.groundAt(p.x, p.z) + 0.14; q.y = this.terrain.groundAt(q.x, q.z) + 0.14;
       const m = new THREE.Mesh(geo, MAT.hull);
       m.position.copy(p).add(q).multiplyScalar(0.5); m.scale.y = p.distanceTo(q);
@@ -229,13 +289,14 @@ export class Scene {
     m.visible = !!tiles?.length;
     if (tiles?.length) { m.geometry.dispose(); m.geometry = this.terrain.overlay(tiles, a, b); }
   }
-  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true) {
-    this.over(this.hoverMesh, t && (ghost === 'dome' ? [t, ...neighbours(t)] : [t]), 0.88, 0.97);
+  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true, size = 1) {
+    const kind = ghost && ghost + size;
+    this.over(this.hoverMesh, t && (ghost === 'dome' ? around(t, size) : [t]), 0.88, 0.97);
     (this.hoverMesh.material as THREE.MeshBasicMaterial).color.set(ghost && !ok ? 0xff5a40 : 0xffffff);
-    if (this.ghost && (!t || !ghost || this.ghostType !== ghost || !ok)) { this.scene.remove(this.ghost); this.ghost = null; }
+    if (this.ghost && (!t || !ghost || this.ghostType !== kind || !ok)) { this.scene.remove(this.ghost); this.ghost = null; }
     if (t && ghost && ok) {
-      if (!this.ghost) { this.ghost = buildingModel(ghost, 1, 'potato', !!domeOver(this.g, t.q, t.r)); this.ghostType = ghost; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
-      this.ghost.position.copy(this.spot({ q: t.q, r: t.r, type: ghost })); this.ghost.position.y += 0.05;
+      if (!this.ghost) { this.ghost = buildingModel(ghost, size, 'potato', !!domeOver(this.g, t.q, t.r)); this.ghostType = kind || ''; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
+      this.ghost.position.copy(this.spot({ q: t.q, r: t.r, type: ghost, level: size })); this.ghost.position.y += 0.05;
     }
   }
   select(t: Hex | null) { this.over(this.selectMesh, t && [t], 0.9, 1); }
@@ -271,7 +332,7 @@ export class Scene {
     // Rovers drive along tile edges, so they never pass through a building.
     const b: Building[] = this.g.buildings, spots: { x: number; z: number }[] = [];
     const open = (c: { x: number; z: number }) => this.terrain.floors.every(f => Math.hypot(c.x - f.x, c.z - f.z) > f.r + 0.2);
-    if (near) { for (const t of b) for (let i = 0; i < 6; i++) { const c = corner(t, i), d = Math.hypot(c.x - near.x, c.z - near.z); if (open(c) && d > 0.1 && d < S * 1.05) spots.push(c); } }
+    if (near) { for (const t of b) for (let i = 0; i < 6; i++) { const c = corner(t, i), d = Math.hypot(c.x - near.x, c.z - near.z); if (open(c) && d > 0.1 && !this.walks.some(w => cross(near, c, w.from, w.to)) && d < S * 1.05) spots.push(c); } }
     const p = spots.length ? spots[Math.floor(Math.random() * spots.length)] : corner(b[0], Math.floor(Math.random() * 6));
     return new THREE.Vector3(p.x, 0, p.z);
   }
@@ -310,7 +371,7 @@ export class Scene {
     this.storm += ((this.g.storm ? this.g.storm.strength : 0) - this.storm) * Math.min(1, dt * 0.8);
     if (this.focus) { const d = this.focus.clone().sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3)); this.controls.target.add(d); this.camera.position.add(d); if (d.length() < 0.004) this.focus = null; }
     if (this.touring) { const o = this.camera.position.clone().sub(this.controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.035); this.camera.position.copy(this.controls.target).add(o); }
-    const t = this.controls.target, far = 30; t.x = clamp(t.x, -far, far); t.z = clamp(t.z, -far, far);
+    const t = this.controls.target, far = this.g.radius * 3.75; t.x = clamp(t.x, -far, far); t.z = clamp(t.z, -far, far);
     this.controls.update();
     const floor = this.terrain.heightAt(this.camera.position.x, this.camera.position.z) + 1.2;
     if (this.camera.position.y < floor) this.camera.position.y = floor;

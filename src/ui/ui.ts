@@ -15,10 +15,10 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { LEAK, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
+import { DOMES, LEAK, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, domeOver, has, indoors, land, migrate, newGame, running, siteScore } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, cannotRemove, faultOf, upgrade } from '../sim/actions';
+import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { dateText } from '../sim/orbits';
@@ -26,7 +26,7 @@ import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFli
 import { Person, canWork, countSkill } from '../sim/people';
 import { advice } from '../sim/advice';
 import { STEPS, cannotYet, early, follow, readStep, stepOf } from '../sim/guide';
-import { neighbours, dist } from '../sim/hex';
+import { around, dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
 import { ICON } from './icons';
@@ -43,6 +43,8 @@ export class UI {
   g: Game; e: Economy;
   sheet: Sheet = 'title';
   private placing: BuildingId | null = null;
+  /** The size of dome to place. */
+  private domeSize = 1;
   private selected: Tile | null = null;
   private hovered: Tile | null = null;
   private plan = { depart: -1, months: 8 };
@@ -127,14 +129,14 @@ export class UI {
   private endGuide() { delete this.g.guide; this.guiding = false; this.prefs.guided = true; this.savePrefs(); this.save(); }
   private setPlacing(b: BuildingId | null) {
     this.placing = b;
-    this.scene.zone(b ? Object.values(this.g.tiles).filter(t => !canPlace(this.g, b, t.q, t.r)) : this.g.phase === 'landing' ? this.sites() : null);
+    this.scene.zone(b ? Object.values(this.g.tiles).filter(t => !canPlace(this.g, b, t.q, t.r, this.domeSize)) : this.g.phase === 'landing' ? this.sites() : null);
     this.showHover();
   }
   private sites() { return Object.values(this.g.tiles).filter(t => siteScore(this.g, t) >= 0); }
   private showHover() {
     const t = this.hovered, g = this.g;
     if (g.phase === 'landing') this.scene.hover(t, 'hub', !!t && siteScore(g, t) >= 0);
-    else this.scene.hover(t, this.placing, !!t && !!this.placing && !canPlace(g, this.placing, t.q, t.r));
+    else this.scene.hover(t, this.placing, !!t && !!this.placing && !canPlace(g, this.placing, t.q, t.r, this.domeSize), this.placing === 'dome' ? this.domeSize : 1);
     const tip = this.root.querySelector('#tip');
     if (tip) tip.innerHTML = this.tip();
   }
@@ -147,10 +149,10 @@ export class UI {
       this.touchdown(); return;
     }
     if (this.placing) {
-      const type = this.placing, why = canPlace(g, type, t.q, t.r) || canBuildType(g, type);
+      const type = this.placing, size = this.domeSize, why = canPlace(g, type, t.q, t.r, size) || canBuildType(g, type, size);
       if (why) { this.say(why + '.'); return; }
-      build(g, type, t.q, t.r); this.sound.play('place'); this.changed();
-      this.setPlacing(more && !canBuildType(g, type) ? type : null); this.draw();
+      build(g, type, t.q, t.r, size); this.sound.play('place'); this.changed();
+      this.setPlacing(more && !canBuildType(g, type, size) ? type : null); this.draw();
       return;
     }
     this.selected = t; this.scene.select(t); this.sound.play('click'); this.draw();
@@ -233,10 +235,15 @@ export class UI {
       case 'pick': {
         const why = canBuildType(g, arg as BuildingId);
         if (why) { this.say(why + '.'); break; }
-        this.sound.play('click'); this.setPlacing(this.placing === arg ? null : arg as BuildingId);
+        this.sound.play('click'); this.domeSize = 1; this.setPlacing(this.placing === arg ? null : arg as BuildingId);
         if (window.innerWidth <= 900 && this.placing) this.buildOpen = false;
-        if (this.placing && !Object.values(g.tiles).some(t => !canPlace(g, this.placing!, t.q, t.r))) { this.setPlacing(null); this.say(BUILDINGS[arg as BuildingId].indoor ? 'This stands inside an air dome, and no plot is free. Build an air dome first.' : arg === 'dome' ? 'No room for a dome in reach. It needs seven tiles without cliffs, caves or outdoor buildings.' : 'No free spot in reach. Build toward the right ground first.'); }
+        if (this.placing && !Object.values(g.tiles).some(t => !canPlace(g, this.placing!, t.q, t.r))) { this.setPlacing(null); this.say(BUILDINGS[arg as BuildingId].indoor ? 'This stands inside an air dome, and no plot is free. Build an air dome first.' : arg === 'dome' ? 'No room for a dome in reach. Even a small one needs seven tiles without cliffs or outdoor buildings.' : 'No free spot in reach. Build toward the right ground first.'); }
         this.draw(); break;
+      }
+      case 'size': {
+        const why = this.noSize(Number(arg));
+        if (why) { this.say(why + '.'); break; }
+        this.domeSize = Number(arg); this.sound.play('click'); this.setPlacing('dome'); this.draw(); break;
       }
       case 'month': this.month(); break;
       case 'skip': this.skip(); break;
@@ -364,7 +371,7 @@ export class UI {
   private tip(): string {
     const t = this.hovered, g = this.g;
     if (this.placing) {
-      const why = t ? canPlace(g, this.placing, t.q, t.r) : '';
+      const why = t ? canPlace(g, this.placing, t.q, t.r, this.domeSize) : '';
       return `<b>${BUILDINGS[this.placing].name}</b> ${t ? (why ? '<span class="bad">' + why + '</span>' : 'Click to build here' + this.yieldText(this.placing, t)) : 'Choose a highlighted tile'}. <i>Shift keeps building, Esc cancels.</i>`;
     }
     if (!t) return 'Drag to move, right-drag to turn, scroll to zoom.';
@@ -402,7 +409,7 @@ export class UI {
     const d = BUILDINGS[t], out: string[] = [];
     for (const s of Object.keys(d.makes || {}) as Stock[]) out.push('+' + d.makes![s] + ' ' + s);
     for (const s of Object.keys(d.uses || {}) as Stock[]) out.push('\u2212' + d.uses![s] + ' ' + s);
-    if (t === 'dome') out.push('six plots');
+    if (t === 'dome') out.push('6, 18 or 36 plots');
     if (d.power) out.push((d.power > 0 ? '+' : '\u2212') + Math.abs(d.power) + ' power');
     if (d.workers) out.push(d.workers + ' crew');
     if (d.housing) out.push('homes for ' + d.housing);
@@ -430,7 +437,7 @@ export class UI {
       const fit = canPlace(g, 'solar', t.q, t.r);
       return `<aside class="card side"><header><h2>${TERRAIN_NAME[t.terrain]}</h2>${x}</header><p>${TERRAIN_NOTE[t.terrain]}</p>${t.terrain === 'ice' || t.terrain === 'ore' ? `<p>Yield here is ${n0(t.rich * 100)}% of normal.</p>` : ''}${fit && t.terrain !== 'mountain' && t.terrain !== 'crater' ? `<p class="warn">${fit}.</p>` : ''}</aside>`;
     }
-    const d = { ...BUILDINGS[b.type], ...recipe(b), name: BUILDINGS[b.type].name }, run = this.e.run[b.id], live = running(b), upWhy = canUpgrade(g, b), up = b.level < MAX_LEVEL ? buildCost(b.type, b.level + 1) : null;
+    const d = { ...BUILDINGS[b.type], ...recipe(b), name: b.type === 'dome' ? DOMES[b.level]!.name + ' air dome' : BUILDINGS[b.type].name }, run = this.e.run[b.id], live = running(b), upWhy = canUpgrade(g, b), up = b.level < MAX_LEVEL ? upgradeCost(b) : null;
     const f = outputFactor(g, b) * (run?.rate ?? 0), crew = crewOf(b), p = powerOf(g, b), rows: string[] = [];
     const row = (k: string, v: string) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
     if (live) {
@@ -440,15 +447,15 @@ export class UI {
       const k = [0, 1, 2.1, 3.3][b.level];
       if (d.housing) row('Homes', n0(d.housing * k)); if (d.battery) row('Holds', n0(d.battery * k) + ' power'); if (d.storage) row('Storage', '+' + n0(d.storage * k)); if (d.science) row('Research', '+' + (d.science * k * (run?.boost ?? 1) * (run?.rate ? 1 : 0)).toFixed(1));
     }
-    if (b.type === 'dome') row('Free plots', String(neighbours(b).filter(h => !buildingAt(g, h.q, h.r)).length));
+    if (b.type === 'dome') row('Free plots', `${plotsIn(g, b)} of ${DOMES[b.level]!.plots}`);
     const leak = b.type === 'dome' && live && !run?.rate;
     const can = b.type !== 'dome' && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
     const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
-    return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? 'Level ' + b.level : 'Under construction'}</small></div>${x}</header>
-      <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? 'Upgrade' : 'Construction'}: ${Math.ceil(b.todo)} work left</span></div>` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${months(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0 ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}<div class="acts">
+    return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? (b.type === 'dome' ? around(b, b.level).length + ' tiles' : 'Level ' + b.level) : 'Under construction'}</small></div>${x}</header>
+      <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? (b.type === 'dome' ? 'Growing' : 'Upgrade') : 'Construction'}: ${Math.ceil(b.todo)} work left</span></div>` : ''}
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${months(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0 ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${b.type === 'dome' && up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${DOMES[b.level + 1]!.name.toLowerCase()} now: ${upWhy.toLowerCase()}.</p>` : ''}<div class="acts">
       ${b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
-      ${up && live && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'dome' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Upgrade <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
+      ${up && live && b.type !== 'hub' && b.type !== 'pad' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>${b.type === 'dome' ? `Enlarge to ${DOMES[b.level + 1]!.name.toLowerCase()}` : 'Upgrade'} <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
       ${b.type !== 'hub' ? `<button data-do="demolish" ${cannotRemove(g, b) ? `aria-disabled="true" title="${cannotRemove(g, b)}"` : ''}>${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : 'Take down, half refund'}</button>` : ''}</div></aside>`;
   }
@@ -461,10 +468,18 @@ export class UI {
     }).join('');
     return `<details class="crops" ${fresh || this.cropsOpen ? 'open' : ''}><summary data-do="crops">Grows ${CROPS[now].name.toLowerCase()} <small>Change</small></summary><p class="info">${fresh ? 'Free to change until it is built.' : `A new crop takes ${SOW} months to its first harvest.${back && back !== now ? ' Changed your mind? Going back this month costs nothing.' : ''}`} ${v > 1 ? `Your people eat ${v} crops.` : ''} Three or more lift spirits; just one wears people down.</p>${list}</details>`;
   }
+  /** Why a dome of this size cannot be built now, if so. */
+  private noSize(n: number) { return canBuildType(this.g, 'dome', n) || (Object.values(this.g.tiles).some(t => !canPlace(this.g, 'dome', t.q, t.r, n)) ? '' : 'No room in reach'); }
+  /** Which dome to build: small, medium or large. */
+  private sizes() {
+    if (this.placing !== 'dome') return '';
+    const price = (n: number) => { const c = buildCost('dome', n); return n === 1 && this.g.kits > 0 ? 'Free' : `${ICON.metals}${c.metals} ${ICON.mech}${c.mech} ${ICON.elec}${c.elec}`; };
+    return `<div class="sizes" role="group" aria-label="Size of the dome">${[1, 2, 3].map(n => { const why = this.noSize(n); return `<button data-do="size:${n}" aria-pressed="${this.domeSize === n}" class="${why ? 'off' : ''}"><b>${DOMES[n]!.name}</b><span>${DOMES[n]!.plots} plots</span><small>${price(n)}</small>${why ? `<small class="warn">${why}</small>` : ''}</button>`; }).join('')}</div>`;
+  }
   private dock() {
     const g = this.g, wait = monthsToWindow(g.turn), b = (go: string, icon: string, label: string, sub: string, on = false) => `<button data-do="${go}" class="${on ? 'hot' : ''}">${ICON[icon]}<span><b>${label}</b><small>${sub}</small></span></button>`;
     const site = this.placing || this.hovered;
-    return `<footer class="dock"><p id="tip" class="tip ${site ? '' : 'dim'}">${this.tip()}</p><div class="row">
+    return `<footer class="dock">${this.sizes()}<p id="tip" class="tip ${site ? '' : 'dim'}">${this.tip()}</p><div class="row">
       ${b('palette', 'build', 'Build', this.g.buildings.filter(x => x.todo > 0).length + ' under way')}
       ${b('open:research', 'research', 'Research', g.research ? n0(Math.min(99, 100 * g.science / TECHS[g.research].cost)) + '% done' : TECH_ORDER.every(t => has(g, t)) ? 'All done' : 'Choose', !g.research && !TECH_ORDER.every(t => has(g, t)))}
       ${b('open:people', 'people', 'People', g.people + ' on Mars')}
@@ -545,7 +560,7 @@ export class UI {
     return `<p>Grow a landing party of four into a colony of ${GOAL_PEOPLE} that needs nothing from Earth. Each turn is one month.</p>
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is next month's change.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so set up your air dome, and a habitat inside it, early on. An ore mine keeps you building.</p>
-      <h3>Air domes</h3><p>A dome covers seven tiles: a square in the middle and six plots around it. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take a plot. Your first dome is free. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
+      <h3>Air domes</h3><p>A dome has a square in the middle and plots around it: 6 in a small one, 18 in a medium one, 36 in a large one. Choose the size when you place it, or enlarge it later if the ground around it is free of cliffs and outdoor buildings. Passages join domes that stand near each other. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take a plot. Your first small dome is free. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
       <h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
       <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last. Anyone without a job helps with construction.</p>

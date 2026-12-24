@@ -169,7 +169,7 @@ export function economy(g: Game): Economy {
   now.water += hold;
   doType('electro', { oxygen: want.oxygen });
   eat('oxygen'); eat('food');
-  for (const b of g.buildings) if (b.type === 'dome' && running(b) && !run[b.id].rate) now.oxygen = Math.max(0, now.oxygen - LEAK);
+  for (const b of g.buildings) if (b.type === 'dome' && running(b) && !run[b.id].rate) now.oxygen = Math.max(0, now.oxygen - LEAK * b.level);
   for (const b of powered) if (!['ice', 'green', 'electro'].includes(b.type)) work1(b, {});
 
   const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);

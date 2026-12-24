@@ -21,8 +21,10 @@ import { Game, Tile, baseHeight, buildingAt, domeOver } from '../sim/state';
 import { DIRS, Hex, dist, key, roundHex } from '../sim/hex';
 import { fbm, hash2, noise2 } from '../sim/rng';
 
+/** How far out the plots of a dome are drawn, as a share of their tiles. */
+export const PLOT = 0.86;
 export const S = 2;                       // hex centre to corner
-const R3 = Math.sqrt(3), HALF = 150, CELLS = 380;
+const R3 = Math.sqrt(3), HALF = 150, CELLS = 480;
 export const hexX = (h: Hex) => S * R3 * (h.q + h.r / 2);
 export const hexZ = (h: Hex) => S * 1.5 * h.r;
 export const hexOf = (x: number, z: number): Hex => { const r = (2 / 3) * z / S; return roundHex(x / (S * R3) - r / 2, r); };
@@ -32,7 +34,8 @@ export const corner = (h: Hex, i: number, k = 1) => {
 };
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-export interface Floor { x: number; z: number; r: number; y: number }
+/** A levelled place: a dome with its middle tile and size, or the doorstep of its airlock. */
+export interface Floor { x: number; z: number; r: number; y: number; dome?: Hex & { size: number } }
 /** Width of the slope around a levelled place. */
 const BANK = 2.4;
 export class Terrain {
@@ -85,7 +88,7 @@ export class Terrain {
   private makeGround(): THREE.Mesh {
     const n = CELLS + 1, pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2);
     // Fine cells in the middle, coarse ones toward the horizon.
-    const warp = (i: number) => { const u = (i / CELLS) * 2 - 1; return Math.sign(u) * (30 * Math.min(1, Math.abs(u) / 0.8) + (Math.abs(u) > 0.8 ? (HALF - 30) * ((Math.abs(u) - 0.8) / 0.2) ** 2 : 0)); };
+    const fine = this.g.radius * S * R3 + 2.5, warp = (i: number) => { const u = (i / CELLS) * 2 - 1; return Math.sign(u) * (fine * Math.min(1, Math.abs(u) / 0.8) + (Math.abs(u) > 0.8 ? (HALF - fine) * ((Math.abs(u) - 0.8) / 0.2) ** 2 : 0)); };
     const dust = new THREE.Color(0xb98158), rust = new THREE.Color(0x96593c), basalt = new THREE.Color(0x5c4036), pale = new THREE.Color(0xd3a880);
     const ice = new THREE.Color(0xe4f0f6), ore = new THREE.Color(0x3f3536), hole = new THREE.Color(0x120a09), c = new THREE.Color();
     for (let j = 0, p = 0; j < n; j++) for (let i = 0; i < n; i++, p++) {
@@ -178,6 +181,7 @@ export class Terrain {
   floors: Floor[] = [];
   /** The ground as it is now: level under a dome, sloping back to its old height around it. */
   groundAt(x: number, z: number, y = this.heightAt(x, z)): number {
+    for (const f of this.floors) if (Math.hypot(x - f.x, z - f.z) < f.r) return f.y;
     for (const f of this.floors) { const d = Math.hypot(x - f.x, z - f.z) - f.r; if (d < BANK) y = f.y + (y - f.y) * smooth(0.15, BANK, d); }
     return y;
   }
@@ -197,7 +201,7 @@ export class Terrain {
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), z = p.getZ(i);
         if (!near.some(f => Math.hypot(x - f.x, z - f.z) < f.r + BANK)) continue;
-        const under = list.some(f => Math.hypot(x - f.x, z - f.z) < f.r - 0.4);
+        const under = list.some(f => f.dome && Math.hypot(x - f.x, z - f.z) < f.r - 0.4);
         p.setY(i, this.groundAt(x, z) + (under ? -0.2 : lift));
       }
       p.needsUpdate = true;
@@ -213,7 +217,10 @@ export class Terrain {
       if (p.y < this.groundAt(p.x, p.z)) {
         let a = last, b = d;
         for (let i = 0; i < 8; i++) { const m = (a + b) / 2; ray.at(m, p); if (p.y < this.groundAt(p.x, p.z)) b = m; else a = m; }
-        const h = hexOf(p.x, p.z);
+        // The plots of a dome are drawn a little closer to its middle than their tiles.
+        const f = this.floors.find(f => f.dome && Math.hypot(p.x - f.x, p.z - f.z) < f.r);
+        let h = f ? hexOf(f.x + (p.x - f.x) / PLOT, f.z + (p.z - f.z) / PLOT) : hexOf(p.x, p.z);
+        if (f && dist(h, f.dome!) > f.dome!.size) h = f.dome!;
         return this.g.tiles[key(h.q, h.r)] || null;
       }
       last = d;
@@ -224,11 +231,12 @@ export class Terrain {
   overlay(tiles: Hex[], from: number, to: number): THREE.BufferGeometry {
     const pts: number[] = [], idx: number[] = [], rings = 4, seg = 4;
     for (const t of tiles) {
-      const start = pts.length / 3, across = 6 * seg;
+      const roof = this.floors.find(f => f.dome && dist(t, f.dome) <= f.dome.size), start = pts.length / 3, across = 6 * seg;
       for (let k = 0; k <= rings; k++) for (let i = 0; i < across; i++) {
         const e = Math.floor(i / seg), f = (i % seg) / seg, m = from + (to - from) * k / rings, a = corner(t, e, m), b = corner(t, e + 1, m);
-        const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
-        pts.push(x, this.groundAt(x, z) + (this.floors.some(f => Math.hypot(x - f.x, z - f.z) < f.r) ? 0.22 : 0.08), z);
+        let x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
+        if (roof) { x = roof.x + (x - roof.x) * PLOT; z = roof.z + (z - roof.z) * PLOT; }
+        pts.push(x, this.groundAt(x, z) + (roof ? 0.22 : 0.08), z);
         if (k < rings) { const p = start + k * across + i, q = start + k * across + (i + 1) % across; idx.push(p, q, p + across, q, q + across, p + across); }
       }
     }

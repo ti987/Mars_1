@@ -71,6 +71,7 @@ button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
 #version{position:fixed;right:12px;bottom:3px;z-index:9;font-size:13px;line-height:16px;color:#fff;opacity:.8;text-shadow:0 1px 2px #000;pointer-events:none}
 .dock{position:absolute;left:12px;right:12px;bottom:22px;display:flex;flex-direction:column;align-items:center;gap:8px}
 .tip{background:var(--panel);border-radius:6px;padding:5px 14px;font-size:15px;max-width:100%}.tip.dim{opacity:.8}.tip b{margin-right:4px}.tip i{color:var(--soft)}
+.sizes{display:flex;gap:6px;background:var(--panel);border-radius:8px;padding:8px;max-width:100%}.sizes button{display:grid;gap:1px;min-width:120px;text-align:center;padding:6px 10px}.sizes button[aria-pressed=true]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}.sizes .off{opacity:.6}.sizes small svg{width:15px;height:15px;vertical-align:-2px}
 .dock .row{display:flex;gap:6px;width:100%;max-width:1230px}
 .dock .row>button{flex:1;display:flex;align-items:center;gap:10px;background:var(--panel);min-height:56px}.dock button svg{color:var(--blue)}.dock span b,.dock span small{display:block;line-height:1.2}
 .dock .row button{white-space:nowrap}
@@ -113,6 +114,7 @@ h1{font-size:clamp(72px,15vw,190px);line-height:.85;font-weight:600;letter-spaci
 @media(max-width:900px){
  .palette{left:0;right:0;width:auto;top:auto;bottom:0;height:62%;border-radius:12px 12px 0 0;z-index:2}.tiles{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
  .side{top:auto;bottom:132px;right:8px;left:8px;width:auto;max-height:33%}
+ .placing .side{display:none}.sizes{gap:4px;padding:5px;width:calc(100% - 16px)}.sizes button{min-width:0;flex:1;padding:5px}
  .dock{left:0;right:0;bottom:0;gap:4px}.dock .tip{display:none}.placing .dock .tip{display:block}.dock .row{flex-wrap:wrap;background:var(--panel);padding:6px 6px 20px;gap:4px}
  .dock .row>button{flex-direction:column;gap:1px;padding:5px 2px;min-height:50px;text-align:center;font-size:14px;border:0;background:none}.dock .row>button small{display:none}
  .turn{flex:1 0 100%;margin:0}.turn button{flex:1;justify-content:center;min-height:48px}

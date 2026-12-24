@@ -43,12 +43,16 @@ export function botTurn(g: Game) {
   const dark = g.stock.metals < 12 && full('mine').some(b => e.run[b.id].why === 'No power');
   for (const b of g.buildings) if (['lab', 'med', 'park', 'fab', 'shop'].includes(b.type)) { if (dark) b.on = false; else if (g.stock.metals > 30) b.on = true; }
   const add = (type: BuildingId): boolean => {
-    const spots = Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r));
-    const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough' || BUILDINGS[type].indoor);
+    let size = 1;
+    const room = (n: number) => Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r, n));
+    let spots = room(1);
+    // Bigger domes as the colony grows, where there is room for one.
+    if (type === 'dome') for (let n = g.people < 20 ? 1 : g.people < 45 ? 2 : 3; n > 1; n--) { const s = room(n); if (s.length) { spots = s; size = n; break; } }
+    const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough' || BUILDINGS[type].indoor || type === 'dome');
     flat.sort((a, b) => (type === 'green' ? Number(!!domeOver(g, a.q, a.r)) - Number(!!domeOver(g, b.q, b.r)) : 0) || b.rich - a.rich || (a.terrain === 'rough' ? 1 : 0) - (b.terrain === 'rough' ? 1 : 0));
     const ups = full(type).filter((b: Building) => !canUpgrade(g, b));
-    if (ups.length && (!flat.length || full(type).length >= 3)) return upgrade(g, ups[0]);
-    if (flat.length && !canBuildType(g, type)) return !!build(g, type, flat[0].q, flat[0].r);
+    if (ups.length && type !== 'dome' && (!flat.length || full(type).length >= 3)) return upgrade(g, ups[0]);
+    if (flat.length && !canBuildType(g, type, size)) return !!build(g, type, flat[0].q, flat[0].r, size);
     return false;
   };
   const busy = g.buildings.filter(b => b.todo > 0);
@@ -73,7 +77,7 @@ export function botTurn(g: Game) {
     [e.housing < people + 14 && monthsToWindow(g.turn) < 12, 'habitat'],
   ];
   for (const [want, type] of list) if (want && !add(type)) {
-    const c = canBuildType(g, type);
+    const c = canBuildType(g, type, 1) || (type === 'dome' && g.people >= 20 && plots(g) < 1 ? 'Needs' : '');
     if (c.startsWith('Needs')) break;             // save up for it
   }
   if (windowOpen(g.turn)) for (let n = 0; n < 6; n++) {

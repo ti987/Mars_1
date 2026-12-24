@@ -18,7 +18,7 @@
 import { CropId, BuildingId, CargoId, DIFFICULTY, SKILLS, SKILL_ORDER, SkillId, Stock, TechId, Terrain } from './data';
 import { Person, add, makePerson, mixedSkills, namesOf } from './people';
 import type { Path } from './transfer';
-import { DIRS, Hex, dist, key, neighbours } from './hex';
+import { DIRS, Hex, around, dist, key, neighbours } from './hex';
 import { chance, fbm, pick, rand, randInt } from './rng';
 
 export interface Tile extends Hex { terrain: Terrain; height: number; rich: number }
@@ -51,7 +51,7 @@ export interface Choice { event: string; building?: number; person?: number;
   /** For trouble on the way: the ship, and how far off its speed was (km/s). */
   ship?: number; slip?: number }
 export interface Game extends Record<string, unknown> {
-  version: 4; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
+  version: 5; seed: number; rng: number; difficulty: keyof typeof DIFFICULTY;
   phase: 'landing' | 'play' | 'won' | 'lost'; endless: boolean;
   turn: number; nextId: number;
   radius: number; tiles: Record<string, Tile>;
@@ -70,47 +70,53 @@ export interface Game extends Record<string, unknown> {
   history: { people: number[]; water: number[]; oxygen: number[]; food: number[] };
 }
 
-export const RADIUS = 8;
+export const RADIUS = 12;
 
 /** Smooth ground height 0..1 at any tile, also beyond the map edge. */
 export const baseHeight = (seed: number, q: number, r: number) => fbm((q + r / 2) * 0.16 + 40, r * 0.866 * 0.16 + 40, seed, 3);
 
-function makeTiles(g: { rng: number }, seed: number): Record<string, Tile> {
-  const tiles: Record<string, Tile> = {};
+/** The land. Tiles there already stay as they are, so an old map can grow outward. */
+function makeTiles(g: { rng: number }, seed: number, tiles: Record<string, Tile> = {}): Record<string, Tile> {
+  const all: Tile[] = [];                       // only the new ones
   for (let q = -RADIUS; q <= RADIUS; q++)
     for (let r = Math.max(-RADIUS, -q - RADIUS); r <= Math.min(RADIUS, -q + RADIUS); r++) {
+      if (tiles[key(q, r)]) continue;
       const x = q + r / 2, y = r * 0.866;
       const h = baseHeight(seed, q, r);
       const rough = fbm(x * 0.4 + 9, y * 0.4 + 9, seed + 7, 2);
-      tiles[key(q, r)] = { q, r, height: h, rich: 1, terrain: h > 0.66 ? 'mountain' : rough > 0.6 ? 'rough' : 'plain' };
+      all.push(tiles[key(q, r)] = { q, r, height: h, rich: 1, terrain: h > 0.66 ? 'mountain' : rough > 0.6 ? 'rough' : 'plain' });
     }
-  const all = Object.values(tiles);
+  const fresh = new Set(all), share = all.length / 217;
+  const nearSame = (t: Tile, terrain: Terrain) => Object.values(tiles).some(o => o.terrain === terrain && dist(o, t) < 4);
   const cluster = (terrain: Terrain, count: number, min: number, max: number) => {
-    for (let n = 0; n < count; n++) {
+    for (let n = 0; n < Math.round(count * share); n++) {
       let at = pick(g, all);
       for (let tries = 0; tries < 60 && (at.terrain === 'mountain' || nearSame(at, terrain) || dist(at, { q: 0, r: 0 }) > RADIUS - 1); tries++) at = pick(g, all);
       for (let size = randInt(g, min, max); size > 0; size--) {
         at.terrain = terrain;
         at.rich = Math.round((0.8 + rand(g) * 0.5) * 20) / 20;
         const next = tiles[key(at.q + pick(g, DIRS).q, at.r + pick(g, DIRS).r)];
-        const free = neighbours(at).map(h => tiles[key(h.q, h.r)]).filter(t => t && (t.terrain === 'plain' || t.terrain === 'rough'));
+        const free = neighbours(at).map(h => tiles[key(h.q, h.r)]).filter(t => t && fresh.has(t) && (t.terrain === 'plain' || t.terrain === 'rough'));
         if (!free.length) break;
         at = next && free.includes(next) ? next : pick(g, free);
       }
     }
   };
-  const nearSame = (t: Tile, terrain: Terrain) => all.some(o => o.terrain === terrain && dist(o, t) < 4);
   cluster('ice', 7, 2, 4); cluster('ore', 6, 2, 3); cluster('tube', 4, 2, 3); cluster('crater', 5, 1, 1);
   return tiles;
 }
 
-/** How good a landing site is; higher is better, below 0 is not allowed. */
-/** Is the ground good for an air dome here? Its seven tiles must be there, and none too steep. */
-export const domeGround = (g: Game, t: Tile) => (t.terrain === 'plain' || t.terrain === 'rough') && neighbours(t).every(h => { const o = g.tiles[key(h.q, h.r)]; return !!o && o.terrain !== 'mountain' && o.terrain !== 'crater' && o.terrain !== 'tube'; });
+/** Is the ground good for a dome of this size? All its tiles must be there, without cliffs. Craters and caves get filled in. */
+export const domeGround = (g: Game, t: Hex, size = 1) => around(t, size).every(h => { const o = g.tiles[key(h.q, h.r)]; return !!o && o.terrain !== 'mountain'; });
+/** Straight-line distance between tiles, in steps. */
+export const apart = (a: Hex, b: Hex) => Math.sqrt((a.q - b.q) ** 2 + (a.q - b.q) * (a.r - b.r) + (a.r - b.r) ** 2);
+/** How far a dome will reach, once it has finished growing. */
+export const domeSize = (b: Building) => b.level + (b.upgrading ? 1 : 0);
 /** The air dome over a tile, finished or not. */
-export const domeOver = (g: Game, q: number, r: number) => g.buildings.find(b => b.type === 'dome' && dist(b, { q, r }) <= 1);
-/** Inside a finished dome. */
+export const domeOver = (g: Game, q: number, r: number) => g.buildings.find(b => b.type === 'dome' && dist(b, { q, r }) <= b.level);
+/** Under a dome's roof, finished or not. */
 export const indoors = (g: Game, b: Building) => b.type !== 'dome' && !!domeOver(g, b.q, b.r);
+/** How good a landing site is; higher is better, below 0 is not allowed. */
 export function siteScore(g: Game, t: Tile): number {
   if (t.terrain !== 'plain') return -1;
   const near = (terrain: Terrain, d: number) => Object.values(g.tiles).filter(o => o.terrain === terrain && dist(o, t) <= d).length;
@@ -126,7 +132,7 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
     const h = { rng: seed };
     const tiles = makeTiles(h, seed);
     const g: Game = {
-      version: 4, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
+      version: 5, seed, rng: h.rng, difficulty, phase: 'landing', endless: false, turn: 0, nextId: 1,
       radius: RADIUS, tiles, buildings: [], ships: [],
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
@@ -165,7 +171,8 @@ export function migrate(data: unknown): Game | null {
   const g = data as Game;
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings) return null;
   const from = (data as { version: number }).version;
-  if (from === 4) return g;
+  if (from === 5) return g;
+  if (from === 4) return grow(g);
   if (from === 1) nameAll(g); else if (from !== 2 && from !== 3) return null;
   // Before version 3 there was only one kind of part.
   const halve = (o: Record<string, number>) => { if (o.parts !== undefined) { o.mech = Math.ceil(o.parts / 2); o.elec = o.parts - o.mech; delete o.parts; } };
@@ -174,7 +181,12 @@ export function migrate(data: unknown): Game | null {
   g.kits = 1;
   // The guide got a step for it. Early on, start over: whatever is done is passed at once.
   if (g.guide !== undefined) g.guide = g.guide < 10 ? 0 : g.guide + 1;
-  g.version = 4;
+  return grow(g);
+}
+/** Before version 5 the map was smaller. Survey the land around it; what was there stays. */
+function grow(g: Game) {
+  makeTiles({ rng: g.seed ^ 0x5bd1e995 }, g.seed, g.tiles);
+  g.radius = RADIUS; g.version = 5;
   return g;
 }
 function nameAll(g: Game) {

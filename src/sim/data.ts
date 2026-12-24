@@ -78,7 +78,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 12, mech: 0, elec: 0, work: 6, storage: 100, priority: 9 },
   pad: { name: 'Landing pad', desc: 'Ships land safely, and unload a fifth more cargo.', group: 'Industry',
     metals: 22, mech: 0, elec: 1, work: 12, pad: 1, priority: 9 },
-  dome: { name: 'Air dome', desc: 'A great bubble of air over seven tiles, with a square in the middle and six plots around it. Homes, clinics, laboratories and gardens stand inside.', group: 'People',
+  dome: { name: 'Air dome', desc: 'A great bubble of air with a square in the middle and plots around it. Homes, clinics, laboratories and gardens stand inside.', group: 'People',
     metals: 26, mech: 3, elec: 2, work: 16, power: -2, morale: 3, priority: 1 },
   habitat: { name: 'Habitat', desc: 'Homes for 8 people.', group: 'People', indoor: true,
     metals: 14, mech: 1, elec: 1, work: 8, power: -1, housing: 8, priority: 4 },
@@ -112,6 +112,11 @@ export const VARIETY = [0, -5, 0, 4, 6, 8];
 
 /** What goes wrong when a dome is broken or has no power: oxygen lost each month. */
 export const LEAK = 6;
+/** Air domes by size, which is also their level: how many steps they reach from the middle. */
+export const DOMES = [null, { name: 'Small', plots: 6, metals: 26, mech: 3, elec: 2, work: 16 },
+  { name: 'Medium', plots: 18, metals: 58, mech: 6, elec: 5, work: 32 }, { name: 'Large', plots: 36, metals: 95, mech: 11, elec: 9, work: 52 }] as const;
+/** Radius of a dome's wall, in steps between tiles. */
+export const domeWall = (size: number) => 0.468 + 0.86 * size;
 /** Crops in the open air of a dome do better than under their own glass. */
 export const FIELD = 1.15;
 export const MAX_LEVEL = 3;

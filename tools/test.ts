@@ -193,7 +193,7 @@ c.stock.elec = 20; const mast = spot(c, 'wind')!, w1 = build(c, 'wind', mast.q, 
 ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun) < 5);
 // A save from version 2 had one kind of part
 const v2 = JSON.parse(JSON.stringify(started(5))); v2.version = 2; v2.stock.parts = 31; delete v2.stock.mech; delete v2.stock.elec; v2.ships[0].cargo = { crew: 6, parts: 15 };
-const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 4 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
+const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 5 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
 }
 // Air domes
 {
@@ -214,10 +214,30 @@ top.broken = false; Object.assign(d.stock, { water: 80, oxygen: 60, food: 80 });
 ok('a broken dome leaks', Math.abs(fine - bad.delta.oxygen - 6) < 1e-6 && bad.short.oxygen === 0 && advice(d, bad).some(a => a.text.includes('escaping'))); top.broken = false;
 const inside = all.find(t => dist(t, top) === 1 && !canPlace(d, 'green', t.q, t.r))!, field = build(d, 'green', inside.q, inside.r)!; field.todo = 0;
 ok('fields in a dome yield more', Math.abs(outputFactor(d, field) - 1.15) < 1e-9);
+// Sizes
+{
+const e = [3, 4, 5, 6, 7, 8, 9].map(started).find(g => { Object.assign(g.stock, { metals: 900, mech: 90, elec: 90 }); return Object.values(g.tiles).some(t => [2, 3].every(s => !canPlace(g, 'dome', t.q, t.r, s))); })!; e.guide = undefined; Object.assign(e.stock, { metals: 900, mech: 90, elec: 90 });
+const T = Object.values(e.tiles), at = T.find(t => [2, 3].every(s => !canPlace(e, 'dome', t.q, t.r, s)))!, m = e.stock.metals;
+ok('there is room for every size', !!at && !!spot(e, 'dome') && T.length === 469);
+const b = build(e, 'dome', at.q, at.r, 2)!; b.todo = 0;
+ok('a medium dome is paid for and has 18 plots', b.level === 2 && e.kits === 1 && e.stock.metals === m - 58 && plots(e) === 18 && powerOf(e, b) < -3);
+ok('it can grow', !canUpgrade(e, b) && upgrade(e, b) && e.stock.metals === m - 95 && plots(e) === 18);
+ok('nothing gets in the way of growth', T.filter(t => dist(t, b) === 3).every(t => canPlace(e, 'solar', t.q, t.r) !== '' && canPlace(e, 'habitat', t.q, t.r) !== ''));
+b.todo = 0.5; endTurn(e); ok('grown', b.level === 3 && !b.upgrading && plots(e) === 36 && canUpgrade(e, b) !== '');
+ok('large domes stay clear of each other', T.every(t => canPlace(e, 'dome', t.q, t.r) !== '' || dist(t, b) >= 5));
+b.broken = true; e.stock.oxygen = 80; const l = economy(e).delta.oxygen; b.broken = false; ok('a large dome leaks more', Math.abs(economy(e).delta.oxygen - l - 18) < 1e-6);
+const f = started(3), h = f.buildings[0], s = build(f, 'dome', spot(f, 'dome')!.q, spot(f, 'dome')!.r)!; s.todo = 0; Object.assign(f.stock, { metals: 500, mech: 50, elec: 50 });
+const edge = Object.values(f.tiles).find(t => dist(t, s) === 2 && !canPlace(f, 'solar', t.q, t.r))!; build(f, 'solar', edge.q, edge.r);
+ok('a solar array stops it growing', !!h && canUpgrade(f, s).startsWith('Something in the way') || canUpgrade(f, s).startsWith('Needs 19'));
+// A version 4 save had the small map
+const o = JSON.parse(JSON.stringify(started(8))) as Game; (o as { version: number }).version = 4; o.radius = 8; for (const [k, t] of Object.entries(o.tiles)) if (dist(t, { q: 0, r: 0 }) > 8) delete o.tiles[k];
+const before = JSON.stringify(o.tiles), g5 = migrate(o)!;
+ok('an old map grows and keeps its land', Object.keys(g5.tiles).length === 469 && Object.entries(JSON.parse(before)).every(([k, t]) => JSON.stringify(g5.tiles[k]) === JSON.stringify(t)) && Object.values(g5.tiles).some(t => dist(t, { q: 0, r: 0 }) > 8 && t.terrain === 'ice'));
+}
 // A version 3 save with a home standing alone
 const v3 = JSON.parse(JSON.stringify(started(5))); v3.version = 3; delete v3.kits; const lone = Object.values(v3.tiles as Game['tiles']).find(t => t.terrain === 'plain' && dist(t, v3.buildings[0]) === 2)!;
 v3.buildings.push({ ...v3.buildings[0], id: 99, type: 'habitat', q: lone.q, r: lone.r });
-const v4 = migrate(v3)!; ok('old homes stand as they were, with a dome to start', v4.version === 4 && v4.kits === 1 && economy(v4).housing === 14);
+const v4 = migrate(v3)!; ok('old homes stand as they were, with a dome to start', v4.version === 5 && v4.kits === 1 && economy(v4).housing === 14);
 }
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');

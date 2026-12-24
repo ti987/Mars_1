@@ -15,7 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
+import { DOMES, CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS } from './data';
 import { domeOver, indoors, Building, Game, Ship, has, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
@@ -119,7 +119,7 @@ export function endTurn(g: Game): Report {
       b.todo = 0;
       if (b.upgrading) { b.upgrading = false; b.level++; }
       rep.built.push(b);
-      say(g, BUILDINGS[b.type].name + (b.level > 1 ? ' upgraded to level ' + b.level : ' finished') + '.', 'good');
+      say(g, b.type === 'dome' ? `${DOMES[b.level]!.name} air dome finished.` : BUILDINGS[b.type].name + (b.level > 1 ? ' upgraded to level ' + b.level : ' finished') + '.', 'good');
     }
   }
 
