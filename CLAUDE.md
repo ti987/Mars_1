@@ -43,7 +43,7 @@ GPL v3 or later, like Orbits: start each new source file with the same notice.
   ignored) from the chosen month and flight time; ship price is fixed, cargo comes from the
   burn (leave LEO + half of the Mars arrival speed over 2.5 km/s) with made-up ship
   constants SPEED/DRY/FULL, tuned for 50-55 t at best and ~25 t for a 6 month flight.
-  Slow flights carry about the same in every window; 6 month ones differ a lot (10 t in 2041,
+  Slow flights carry about the same in every window; 6 month ones differ a lot (4 t in 2041,
   53 t in 2050, real: Mars near perihelion). The Earth panel's table shows it.
   Between windows the cargo is 0, so nothing can be sent then, on purpose. `windowOpen` =
   best cargo >= 40 t (2-3 months). Ships can be booked ahead (paid at once, full refund
