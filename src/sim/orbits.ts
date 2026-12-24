@@ -33,6 +33,15 @@ export function daysAt(turn: number): number {
   const at = (t: number) => (Date.UTC(START_YEAR, START_MONTH + t, 1) - J2000) / 86400000;
   return at(whole) + (f ? f * (at(whole + 1) - at(whole)) : 0);
 }
+/** Days in a month: one step of the game is one day. */
+export const DAYS = 30;
+/** Months gone by, with the part of this one. */
+export const clock = (g: { turn: number; day: number }) => g.turn + g.day / DAYS;
+/** A date with its day, stretched to the real length of the month. */
+export function dayText(g: { turn: number; day: number }): string {
+  const m = START_MONTH + g.turn, long = new Date(Date.UTC(START_YEAR, m + 1, 0)).getUTCDate();
+  return Math.floor(g.day * long / DAYS) + 1 + ' ' + dateText(g.turn);
+}
 export function dateText(turn: number): string {
   const m = START_MONTH + turn;
   return MONTHS[((m % 12) + 12) % 12] + ' ' + (START_YEAR + Math.floor(m / 12));

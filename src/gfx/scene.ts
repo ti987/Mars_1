@@ -45,6 +45,7 @@ export class Scene {
   controls: MapControls;
   terrain!: Terrain;
   daylight = true;                   // false: always day
+  pace = 1;                          // 0: time stands still
   touring = true;                    // slow turn behind the title
   onLand: (stage: 'start' | 'down') => void = () => {};
   private g!: Game;
@@ -408,7 +409,8 @@ export class Scene {
   }
   render() {
     const dt = Math.min(0.1, this.clock.getDelta());
-    this.time += dt;
+    const go = dt * this.pace;           // the map moves with the game's clock
+    this.time += go;
     this.storm += ((this.g.storm ? this.g.storm.strength : 0) - this.storm) * Math.min(1, dt * 0.8);
     if (this.focus) { const d = this.focus.clone().sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3)); this.controls.target.add(d); this.camera.position.add(d); if (d.length() < 0.004) this.focus = null; }
     if (this.touring) { const o = this.camera.position.clone().sub(this.controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.035); this.camera.position.copy(this.controls.target).add(o); }
@@ -416,7 +418,7 @@ export class Scene {
     this.controls.update();
     const floor = this.terrain.heightAt(this.camera.position.x, this.camera.position.z) + 1.2;
     if (this.camera.position.y < floor) this.camera.position.y = floor;
-    this.moveRovers(dt); this.walkers.step(dt, this.time); this.moveShips(dt); this.light(dt);
+    this.moveRovers(go); this.walkers.step(go, this.time); this.moveShips(go); this.light(go);
     this.renderer.render(this.scene, this.camera);
   }
   /** Where the day stands, 0..1; 0.25 is noon. For tests and photos. */

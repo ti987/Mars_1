@@ -19,7 +19,7 @@
 import { advice } from '../src/sim/advice';
 import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship } from '../src/sim/state';
 import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
-import { dietMorale, endTurn } from '../src/sim/turn';
+import { dietMorale, endTurn, nextDay } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
 import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, STOCKS, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
@@ -70,9 +70,9 @@ for (let seed = 1; seed <= 12; seed++) {
   while (h.phase === 'play' && h.turn < 140) {
     if (h.choice) { const o = current(h)!.options; if (!choose(h, seed % 2)) choose(h, o.length - 1); }
     if (seed % 3) botTurn(h);
-    const e = economy(h), want = { ...h.stock }; STOCKS.forEach(k => { want[k] += e.delta[k]; });
+    const e = economy(h), want = { ...h.stock }; STOCKS.forEach(k => { want[k] += e.delta[k] / 30; });
     const quiet = JSON.parse(JSON.stringify(h)) as Game; quiet.ships = []; quiet.autoRepair = false;
-    endTurn(quiet);
+    nextDay(quiet);
     if (STOCKS.some(k => Math.abs(quiet.stock[k] - Math.max(0, want[k])) > 1e-6)) { ok('forecast matches, seed ' + seed + ' month ' + h.turn, false); break; }
     endTurn(h);
     if (STOCKS.some(k => !(h.stock[k] >= 0)) || h.people !== h.crew.length || h.ships.some(s => s.aboard.length !== (s.cargo.crew || 0)) || !(h.health >= 0 && h.health <= 100) || !Number.isFinite(h.funds)) { ok('sane numbers, seed ' + seed, false, h.stock); break; }
@@ -165,13 +165,13 @@ for (const d of ['easy', 'normal', 'hard'] as const) for (let i = 0; i < 12; i++
   const z = newGame(9000 + i * 7, d), near = (t: { q: number; r: number }, k: string) => Object.values(z.tiles).some(o => o.terrain === k && dist(o, t) <= 4);
   const spot = Object.values(z.tiles).filter(t => siteScore(z, t) >= 0 && near(t, 'ice') && near(t, 'ore')).sort((a, b) => siteScore(z, a) - siteScore(z, b))[0];
   land(z, spot.q, spot.r); z.guide = 0;
-  for (let n = 0; n < 100 && stepOf(z) && z.phase === 'play'; n++) {
+  for (let n = 0; n < 600 && stepOf(z) && z.phase === 'play'; n++) {
     const s = stepOf(z)!, said = s.text(z) + (s.inside?.(z) || '');
     if (!said || /undefined|NaN/.test(said)) trips.push(s.id + ': ' + said);
     if (s.build && !cannotYet(z, s)) { const size = STEP_SIZE[s.build], kind = BUILDINGS[s.build].terrain, free = places(z, s.build, size).filter(t => !kind || share(z, fit(z, s.build!, t.q, t.r, size).tiles, kind) > 0).sort((a, b) => (kind ? share(z, fit(z, s.build!, b.q, b.r, size).tiles, kind) - share(z, fit(z, s.build!, a.q, a.r, size).tiles, kind) : 0)); const t = free[n % (kind ? Math.min(3, free.length) : free.length)]; if (!t || !build(z, s.build, t.q, t.r, size)) { trips.push(`${d} ${i}: no place for ${s.build}`); break; } follow(z); }
     else if (s.id === 'research') { setResearch(z, 'recycling'); follow(z); }
     else if (!s.done) readStep(z);
-    else { endTurn(z); if (z.choice) choose(z, current(z)!.options.findIndex(o => o.can)); follow(z); }
+    else { nextDay(z); if (z.choice) choose(z, current(z)!.options.findIndex(o => o.can)); follow(z); }
   }
   if (z.guide === undefined && z.turn <= 8 && z.people === 10 && economy(z).housing >= 10 && !z.deaths && Math.min(z.stock.water, z.stock.oxygen, z.stock.food) > 5) calm++; else trips.push(`${d} ${i}: step ${stepOf(z)?.id}, month ${z.turn}`);
 }
@@ -184,7 +184,7 @@ const f1 = farm(), plain = economy(c).delta;
 ok('a new greenhouse grows potatoes', cropOf(f1) === 'potato' && economy(c).variety.join() === 'potato');
 ok('sowing again means no harvest yet', setCrop(c, f1, 'wheat') && f1.grow === 2 && economy(c).delta.food < plain.food - 3 && economy(c).delta.water <= plain.water);
 ok('changing back the same month is free', setCrop(c, f1, 'potato') && !f1.grow && Math.abs(economy(c).delta.food - plain.food) < 1e-9);
-setCrop(c, f1, 'wheat'); endTurn(c); c.choice = null; ok('young plants grow month by month', f1.grow === 1); endTurn(c); c.choice = null;
+const hush = (x: Game) => { x.choice = null; }; setCrop(c, f1, 'wheat'); endTurn(c, hush); ok('young plants grow day by day', Math.abs(f1.grow! - 1) < 1e-6, f1.grow); endTurn(c, hush);
 ok('then the harvest starts', !f1.grow && economy(c).variety.join() === 'wheat');
 const f2 = farm('soy'), f3 = farm('mushroom');
 for (let i = 0; i < 4; i++) { const at = spot(c, 'solar')!; build(c, 'solar', at.q, at.r)!.todo = 0; }

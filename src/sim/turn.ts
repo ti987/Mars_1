@@ -19,14 +19,14 @@ import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOA
 import { domeOver, indoors, Building, Game, Ship, has, nameOf, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
-import { stormSeason } from './orbits';
+import { DAYS, stormSeason } from './orbits';
 import { landingHealth, windowOpen } from './transfer';
 import { add, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
 import { maybeTrouble } from './trouble';
 import { finish, repair, repairCost } from './actions';
 
-/** What happened in a month, for sounds, animations and the skip button. */
+/** What happened in a day, for sounds, animations and to stop the clock. */
 export interface Report {
   built: Building[]; landed: Ship[]; broke: Building[]; tech: TechId[];
   stormStart: boolean; stormEnd: boolean; windowOpened: boolean;
@@ -65,34 +65,36 @@ export function selfSufficient(g: Game, e: Economy): { food: boolean; power: boo
 export const dietMorale = (g: Game, e: Economy) => (g.turn < 15 ? Math.max(0, VARIETY[e.variety.length]) : VARIETY[e.variety.length]);
 export const income = (g: Game) => (7 + g.people * 0.13 + g.milestones.length * 0.4) * DIFFICULTY[g.difficulty].funds;
 
-export function endTurn(g: Game): Report {
-  const rep: Report = { built: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] };
+/** One day goes by. */
+export function nextDay(g: Game): Report {
+  const part = 1 / DAYS, rep: Report = { built: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] };
   if (g.phase !== 'play' || g.choice) return rep;
   const e = economy(g), trouble = DIFFICULTY[g.difficulty].trouble;
 
-  for (const s of STOCKS) g.stock[s] = Math.max(0, g.stock[s] + e.delta[s]);
+  for (const s of STOCKS) g.stock[s] = Math.max(0, g.stock[s] + e.delta[s] * part);
   g.charge = e.charge;
-  g.funds += income(g);
+  g.funds += income(g) * part;
 
   // People
   const { water, oxygen, food } = e.short;
   for (const s of ['water', 'oxygen', 'food'] as const) if (e.short[s] > 0.01) rep.shortage.push(s);
   const crowd = Math.max(0, g.people - e.housing) / Math.max(1, g.people);
-  g.health += (oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0) + (has(g, 'gravity') ? 1.5 : 0)
-    - oxygen * 65 - water * 40 - food * 22 - crowd * 9;
+  g.health += part * ((oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0) + (has(g, 'gravity') ? 1.5 : 0)
+    - oxygen * 65 - water * 40 - food * 22 - crowd * 9);
   g.health = Math.max(0, Math.min(100, g.health));
   const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) + dietMorale(g, e) + (has(g, 'biosphere') ? 5 : 0) - crowd * 45 - (g.storm ? 8 : 0)
     - (food + water + oxygen > 0.01 ? 25 : 0) - (g.health < 50 ? 12 : 0);
-  g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * 0.18;
-  if (g.health < 30) {
-    rep.died = Math.min(g.people, Math.max(1, Math.round(g.people * (0.08 + (30 - g.health) / 30 * 0.3))));
+  g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * (1 - 0.82 ** part);
+  g.dying = g.health < 30 ? (g.dying || 0) + part * Math.max(1, g.people * (0.08 + (30 - g.health) / 30 * 0.3)) : 0;
+  if (g.dying >= 1) {
+    rep.died = Math.min(g.people, Math.floor(g.dying)); g.dying -= rep.died;
     const gone = lose(g, rep.died);
     g.deaths += rep.died; g.morale = Math.max(0, g.morale - 8);
     const why = oxygen > 0.01 ? 'There was not enough air.' : water > 0.01 ? 'There was not enough water.' : food > 0.01 ? 'There was not enough food.' : 'Their health was too poor.';
     say(g, namesOf(gone) + (rep.died === 1 ? ' has' : ' have') + ' died. ' + why, 'bad');
   }
   if (g.people >= 8 && g.people < e.housing && g.health > 60 && g.morale > 55 && g.buildings.some(b => b.type === 'med' && e.run[b.id]?.rate > 0)) {
-    g.birthPool += g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1) * (has(g, 'gravity') ? 1.5 : 1);
+    g.birthPool += part * g.people * 0.0035 * (has(g, 'medicine') ? 2 : 1) * (has(g, 'gravity') ? 1.5 : 1);
     while (g.birthPool >= 1) {
       g.birthPool--; g.births++; rep.born++;
       const child = { ...makePerson(g, null), born: true, home: 'Mars' };
@@ -101,32 +103,34 @@ export function endTurn(g: Game): Report {
     }
   }
 
-  // Experience: working in your own field teaches; builders learn while they supervise.
+  // Experience: working in your own field at the end of the month teaches; builders learn while they supervise.
+  if (g.day === DAYS - 1) {
   for (const b of g.buildings) for (const p of e.jobs[b.id] || []) if (fits(p, b) && e.run[b.id].rate > 0) learn(g, p);
   for (const p of new Set(Object.values(e.bosses).flat())) if (p.skill === 'builder') learn(g, p);
+  }
 
-  for (const b of g.buildings) if (b.grow && e.run[b.id]?.why === 'New crop growing' && !--b.grow) say(g, `The ${CROPS[cropOf(b)].name.toLowerCase()} are ready to harvest.`, 'good');
+  for (const b of g.buildings) if (b.grow && e.run[b.id]?.why === 'New crop growing' && (b.grow = b.grow - part < 1e-6 ? 0 : b.grow - part) === 0) say(g, `The ${CROPS[cropOf(b)].name.toLowerCase()} are ready to harvest.`, 'good');
 
   // Construction: finish things in the order they were started.
-  let work = e.work;
-  const each = ROBOT_WORK * e.productivity;
+  let work = e.work * part;
+  const each = ROBOT_WORK * e.productivity * part;
   for (const b of g.buildings) {
     if (b.todo <= 0 || work <= 0) continue;
     if (indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0) continue;      // the dome comes first
     const put = Math.min(work, b.todo, roomFor(b.type, b.level) * each);
     b.todo -= put; work -= put;
-    if (b.todo < 0.01) {
+    if (b.todo < 0.001) {
       finish(g, b);
       rep.built.push(b);
       say(g, nameOf(b) + ' finished.', 'good');
     }
   }
 
-  g.making += e.robots;
+  g.making += e.robots * part;
   while (g.making >= 1) { g.making--; g.robots++; say(g, 'The factory has finished a new robot. You have ' + g.robots + '.', 'good'); }
 
   // Research
-  g.science += e.science;
+  g.science += e.science * part;
   if (g.research && g.science >= TECHS[g.research].cost) {
     g.science -= TECHS[g.research].cost;
     g.techs.push(g.research); rep.tech.push(g.research);
@@ -134,15 +138,17 @@ export function endTurn(g: Game): Report {
     g.research = null;
   }
 
-  g.turn++;
+  const month = ++g.day >= DAYS;
+  if (month) { g.day = 0; g.turn++; }
 
   // Weather
   if (g.storm) {
-    if (--g.storm.left <= 0) {
+    g.storm.left -= part;
+    if (g.storm.left < 1e-6) {
       g.storm = null; rep.stormEnd = true; g.stormsPassed = ((g.stormsPassed as number) || 0) + 1;
       say(g, 'The dust has settled.', 'good');
     }
-  } else if (g.turn > 5 && chance(g, (stormSeason(g.turn) ? 0.13 : 0.012) * trouble)) {
+  } else if (g.turn > 5 && chance(g, (stormSeason(g.turn) ? 0.13 : 0.012) * trouble * part)) {
     g.storm = { left: randInt(g, 1, trouble > 1 ? 4 : 3), strength: Math.min(0.92, 0.45 + rand(g) * 0.35 + (trouble > 1 ? 0.12 : 0)) };
     rep.stormStart = true;
     say(g, 'A dust storm rolls in. Solar power drops by ' + Math.round(g.storm.strength * 100) + '%.', 'bad');
@@ -153,7 +159,7 @@ export function endTurn(g: Game): Report {
   for (const b of g.buildings) {
     const wear = b.level === 1 && b.type !== 'dome' ? 0.5 : 1;       // half the machinery
     if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot') continue;
-    if (chance(g, 0.016 * wear * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
+    if (chance(g, part * 0.016 * wear * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
       const d = BUILDINGS[b.type];
       b.broken = true; b.fault = rand(g) * (d.mech + d.elec) < d.mech ? 'mech' : 'elec';
       const need = repairCost(b), kind = CARGO[b.fault].name.toLowerCase();
@@ -167,7 +173,7 @@ export function endTurn(g: Game): Report {
   // Ships
   const pad = g.buildings.some(b => b.type === 'pad' && !b.todo);
   for (const s of g.ships) {
-    if (s.left === g.turn && s.due > g.turn) say(g, s.name + ' has left Earth.');
+    if (month && s.left === g.turn && s.due > g.turn) say(g, s.name + ' has left Earth.');
     if (s.landed || g.turn < s.due) continue;
     s.landed = true; rep.landed.push(s);
     let k = pad ? 1.2 : 1;
@@ -195,7 +201,7 @@ export function endTurn(g: Game): Report {
   }
   g.ships = g.ships.filter(s => !s.landed);
 
-  if (windowOpen(g.turn) && !windowOpen(g.turn - 1)) {
+  if (month && windowOpen(g.turn) && !windowOpen(g.turn - 1)) {
     rep.windowOpened = true;
     say(g, 'Earth and Mars line up well now. Ships can carry the most.', 'info');
   }
@@ -206,13 +212,15 @@ export function endTurn(g: Game): Report {
       g.milestones.push(m.id); g.funds += m.funds; rep.milestone.push(m.text);
       say(g, m.text + '. Earth sends ' + m.funds + ' M.', 'good');
     }
-  maybeTrouble(g, 0.07 * trouble);
-  if (g.people > 0 && g.turn > 3) maybeEvent(g, (0.085 + 0.002 * g.techs.length) * (0.6 + 0.4 * trouble));
+  maybeTrouble(g, 0.07 * trouble * part);
+  if (g.people > 0 && g.turn > 3) maybeEvent(g, (0.085 + 0.002 * g.techs.length) * (0.6 + 0.4 * trouble) * part);
 
+  if (month) {
   const ok = selfSufficient(g, e2);
   if (g.people >= GOAL_PEOPLE && ok.food && ok.power && ok.parts) g.selfStreak++;
   else if (!g.storm) g.selfStreak = 0;       // a storm only pauses the count
   for (const k of ['people', 'water', 'oxygen', 'food'] as const) g.history[k].push(Math.round(k === 'people' ? g.people : g.stock[k]));
+  }
 
   if (g.people <= 0) { g.phase = 'lost'; g.choice = null; say(g, 'The colony has fallen silent.', 'bad'); }
   else if (g.selfStreak >= GOAL_MONTHS && !g.endless) {
@@ -220,4 +228,14 @@ export function endTurn(g: Game): Report {
     say(g, 'The colony no longer needs Earth. Mars is home.', 'good');
   }
   return rep;
+}
+/** A whole month, for tests and the bot. `ask` answers what comes up on the way; without it, time stops there. */
+export function endTurn(g: Game, ask?: (g: Game) => void): Report {
+  const all = nextDay(g);
+  while (g.day && g.phase === 'play') {
+    if (g.choice) { if (!ask) break; ask(g); if (g.choice) break; }
+    const r = nextDay(g) as unknown as Record<string, unknown>, sum = all as unknown as Record<string, unknown>;
+    for (const k of Object.keys(sum)) sum[k] = Array.isArray(sum[k]) ? (sum[k] as unknown[]).concat(r[k]) : typeof sum[k] === 'number' ? (sum[k] as number) + (r[k] as number) : sum[k] || r[k];
+  }
+  return all;
 }

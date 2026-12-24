@@ -19,7 +19,7 @@
 declare const process: { argv: string[] };
 import { newGame } from '../src/sim/state';
 import { botLand, botTurn } from '../src/sim/bot';
-import { endTurn } from '../src/sim/turn';
+import { nextDay } from '../src/sim/turn';
 import { economy } from '../src/sim/economy';
 import { DIFFICULTY } from '../src/sim/data';
 const games = Number(process.argv[2]) || 60, trace = process.argv.includes('--trace');
@@ -31,8 +31,9 @@ for (const d of Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]) {
       const g = newGame(1000 + i * 77, d);
       botLand(g);
       while (g.phase === 'play' && g.turn < 300) {
-        if (!idle) botTurn(g); else g.choice = null;
-        endTurn(g);
+        // The bot looks at the colony every ten days, and whenever it is asked something.
+        const was = g.turn;
+        do { if (idle) g.choice = null; else if (g.choice || g.day % 10 === 0) botTurn(g); nextDay(g); } while (g.turn === was && g.phase === 'play');
         if (trace && i === 0 && !idle && d === 'normal' && g.turn % 6 === 0) {
           const e = economy(g), s = g.stock;
           console.log(g.turn, 'people', g.people + '/' + e.housing, 'W', s.water | 0, 'O', s.oxygen | 0, 'F', s.food | 0, 'M', s.metals | 0, 'P', s.mech | 0, s.elec | 0, 'crops', e.variety.length,
