@@ -15,10 +15,10 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
-import { Building, Game, Tile, buildingAt, has, land, migrate, newGame, running, siteScore } from '../sim/state';
+import { LEAK, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, MAX_LEVEL, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
+import { Building, Game, Tile, buildingAt, domeOver, has, indoors, land, migrate, newGame, running, siteScore } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, outputFactor, powerOf } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, faultOf, upgrade } from '../sim/actions';
+import { AHEAD, Manifest, SPARE_PRICE, Team, build, buildCost, canBuildType, canLaunch, canPlace, canResearch, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, cannotRemove, faultOf, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, endTurn, income, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { dateText } from '../sim/orbits';
@@ -26,7 +26,7 @@ import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFli
 import { Person, canWork, countSkill } from '../sim/people';
 import { advice } from '../sim/advice';
 import { STEPS, cannotYet, early, follow, readStep, stepOf } from '../sim/guide';
-import { dist } from '../sim/hex';
+import { neighbours, dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
 import { ICON } from './icons';
@@ -235,7 +235,7 @@ export class UI {
         if (why) { this.say(why + '.'); break; }
         this.sound.play('click'); this.setPlacing(this.placing === arg ? null : arg as BuildingId);
         if (window.innerWidth <= 900 && this.placing) this.buildOpen = false;
-        if (this.placing && !Object.values(g.tiles).some(t => !canPlace(g, this.placing!, t.q, t.r))) { this.setPlacing(null); this.say('No free spot in reach. Build toward the right ground first.'); }
+        if (this.placing && !Object.values(g.tiles).some(t => !canPlace(g, this.placing!, t.q, t.r))) { this.setPlacing(null); this.say(BUILDINGS[arg as BuildingId].indoor ? 'This stands inside an air dome, and no plot is free. Build an air dome first.' : arg === 'dome' ? 'No room for a dome in reach. It needs seven tiles without cliffs, caves or outdoor buildings.' : 'No free spot in reach. Build toward the right ground first.'); }
         this.draw(); break;
       }
       case 'month': this.month(); break;
@@ -393,8 +393,8 @@ export class UI {
     if (!this.buildOpen) return '';
     const g = this.g, groups = ['Life support', 'Power', 'People', 'Industry'];
     return `<nav class="card palette" aria-label="Build"><header><h2>Build</h2><button class="x" data-do="palette" aria-label="Close">${ICON.close}</button></header><div class="scroll" data-scroll="build">${groups.map(k => `<h3>${k}</h3><div class="tiles">${BUILD_ORDER.filter(b => BUILDINGS[b].group === k).map(b => {
-      const d = BUILDINGS[b], locked = !!d.tech && !has(g, d.tech), why = canBuildType(g, b);
-      return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : `<span class="${g.stock.metals < d.metals ? 'bad' : ''}">${ICON.metals}${d.metals}</span>${d.mech ? `<span class="${g.stock.mech < d.mech ? 'bad' : ''}">${ICON.mech}${d.mech}</span>` : ''}${d.elec ? `<span class="${g.stock.elec < d.elec ? 'bad' : ''}">${ICON.elec}${d.elec}</span>` : ''}`}</small></button>`;
+      const d = BUILDINGS[b], kit = b === 'dome' && g.kits > 0, locked = !!d.tech && !has(g, d.tech), why = canBuildType(g, b);
+      return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : kit ? 'One free, ready' : `<span class="${g.stock.metals < d.metals ? 'bad' : ''}">${ICON.metals}${d.metals}</span>${d.mech ? `<span class="${g.stock.mech < d.mech ? 'bad' : ''}">${ICON.mech}${d.mech}</span>` : ''}${d.elec ? `<span class="${g.stock.elec < d.elec ? 'bad' : ''}">${ICON.elec}${d.elec}</span>` : ''}`}</small></button>`;
     }).join('')}</div>`).join('')}</div></nav>`;
   }
   /** One line of numbers for a new building. */
@@ -402,13 +402,14 @@ export class UI {
     const d = BUILDINGS[t], out: string[] = [];
     for (const s of Object.keys(d.makes || {}) as Stock[]) out.push('+' + d.makes![s] + ' ' + s);
     for (const s of Object.keys(d.uses || {}) as Stock[]) out.push('\u2212' + d.uses![s] + ' ' + s);
+    if (t === 'dome') out.push('six plots');
     if (d.power) out.push((d.power > 0 ? '+' : '\u2212') + Math.abs(d.power) + ' power');
     if (d.workers) out.push(d.workers + ' crew');
     if (d.housing) out.push('homes for ' + d.housing);
     if (d.battery) out.push('stores ' + d.battery + ' power');
     if (d.storage) out.push('+' + d.storage + ' storage');
     if (d.science) out.push('+' + d.science + ' research');
-    return out.join(', ') + '.';
+    return out.join(', ') + '.' + (d.indoor ? ' Stands inside an air dome.' : '');
   }
   private side() {
     const g = this.g, t = this.selected;
@@ -424,6 +425,8 @@ export class UI {
   private tileCard(t: Tile) {
     const g = this.g, b = buildingAt(g, t.q, t.r), x = `<button class="x" data-do="unselect" aria-label="Close">${ICON.close}</button>`;
     if (!b) {
+      const dome = domeOver(g, t.q, t.r);
+      if (dome) return `<aside class="card side"><header><h2>Free plot</h2>${x}</header><p>Inside an air dome${dome.todo ? ', still going up' : ''}. A habitat, laboratory, clinic, garden, electronics shop or open field can stand here.</p></aside>`;
       const fit = canPlace(g, 'solar', t.q, t.r);
       return `<aside class="card side"><header><h2>${TERRAIN_NAME[t.terrain]}</h2>${x}</header><p>${TERRAIN_NOTE[t.terrain]}</p>${t.terrain === 'ice' || t.terrain === 'ore' ? `<p>Yield here is ${n0(t.rich * 100)}% of normal.</p>` : ''}${fit && t.terrain !== 'mountain' && t.terrain !== 'crater' ? `<p class="warn">${fit}.</p>` : ''}</aside>`;
     }
@@ -437,15 +440,17 @@ export class UI {
       const k = [0, 1, 2.1, 3.3][b.level];
       if (d.housing) row('Homes', n0(d.housing * k)); if (d.battery) row('Holds', n0(d.battery * k) + ' power'); if (d.storage) row('Storage', '+' + n0(d.storage * k)); if (d.science) row('Research', '+' + (d.science * k * (run?.boost ?? 1) * (run?.rate ? 1 : 0)).toFixed(1));
     }
-    const can = b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
+    if (b.type === 'dome') row('Free plots', String(neighbours(b).filter(h => !buildingAt(g, h.q, h.r)).length));
+    const leak = b.type === 'dome' && live && !run?.rate;
+    const can = b.type !== 'dome' && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
     const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
     return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? 'Level ' + b.level : 'Under construction'}</small></div>${x}</header>
       <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? 'Upgrade' : 'Construction'}: ${Math.ceil(b.todo)} work left</span></div>` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${months(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${crewList}<div class="acts">
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${months(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0 ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}<div class="acts">
       ${b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
-      ${up && live && b.type !== 'hub' && b.type !== 'pad' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Upgrade <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
+      ${up && live && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'dome' && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Upgrade <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
-      ${b.type !== 'hub' ? `<button data-do="demolish">${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : 'Take down, half refund'}</button>` : ''}</div></aside>`;
+      ${b.type !== 'hub' ? `<button data-do="demolish" ${cannotRemove(g, b) ? `aria-disabled="true" title="${cannotRemove(g, b)}"` : ''}>${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : 'Take down, half refund'}</button>` : ''}</div></aside>`;
   }
   /** Pictures of what this greenhouse could grow. */
   private crops(b: Building) {
@@ -539,7 +544,8 @@ export class UI {
   private help() {
     return `<p>Grow a landing party of four into a colony of ${GOAL_PEOPLE} that needs nothing from Earth. Each turn is one month.</p>
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is next month's change.</p>
-      <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so add a habitat before then. An ore mine keeps you building.</p>
+      <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so set up your air dome, and a habitat inside it, early on. An ore mine keeps you building.</p>
+      <h3>Air domes</h3><p>A dome covers seven tiles: a square in the middle and six plots around it. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take a plot. Your first dome is free. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
       <h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
       <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last. Anyone without a job helps with construction.</p>

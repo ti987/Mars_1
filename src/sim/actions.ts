@@ -26,7 +26,7 @@ import { mixedSkills, recruit } from './people';
 
 export const REACH = 2;
 /** Work to blow up a dome that came as a kit. */
-const KIT_WORK = 8;
+const KIT_WORK = 4;
 /** Free plots inside the domes. */
 export const plots = (g: Game) => g.buildings.filter(b => b.type === 'dome').reduce((n, b) => n + neighbours(b).filter(h => !buildingAt(g, h.q, h.r)).length, 0);
 export function buildCost(type: BuildingId, level = 1) {

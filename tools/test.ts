@@ -16,12 +16,13 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Rule checks: npm test
+import { advice } from '../src/sim/advice';
 import { newGame, land, siteScore, Game, Ship } from '../src/sim/state';
-import { setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
+import { plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
 import { dietMorale, endTurn } from '../src/sim/turn';
-import { cropOf, powerOf, economy } from '../src/sim/economy';
+import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
-import { CropId, STOCKS, TECHS, TechId } from '../src/sim/data';
+import { BuildingId, CropId, STOCKS, TECHS, TechId } from '../src/sim/data';
 import { EVENTS, choose, current } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
@@ -107,7 +108,7 @@ const cash = k.funds;
 ok('book ahead and call off', launch(k, k.turn + 1, 8, { elec: 2 }) && cancelShip(k, k.ships[2].id) && k.funds === cash && !cancelShip(k, k.ships[1].id));
 
 // People
-const v = started(9); for (let i = 0; i < 60; i++) { botTurn(v); endTurn(v); }
+const v = started(10); for (let i = 0; i < 60; i++) { botTurn(v); endTurn(v); }
 const all = v.crew.map(p => p.name), jobs = economy(v).jobs, busy = Object.values(jobs).reduce<number[]>((l, x) => l.concat(x.map(p => p.id)), []);
 ok('names differ', new Set(all).size === all.length, all.length);
 ok('nobody has two jobs, children have none', new Set(busy).size === busy.length && !v.crew.some(p => p.born && busy.includes(p.id)));
@@ -164,7 +165,7 @@ for (const d of ['easy', 'normal', 'hard'] as const) for (let i = 0; i < 12; i++
     else if (!s.done) readStep(z);
     else { endTurn(z); if (z.choice) choose(z, current(z)!.options.findIndex(o => o.can)); follow(z); }
   }
-  if (z.guide === undefined && z.turn <= 8 && z.people === 10 && !z.deaths && Math.min(z.stock.water, z.stock.oxygen, z.stock.food) > 5) calm++; else trips.push(`${d} ${i}: step ${stepOf(z)?.id}, month ${z.turn}`);
+  if (z.guide === undefined && z.turn <= 8 && z.people === 10 && economy(z).housing >= 10 && !z.deaths && Math.min(z.stock.water, z.stock.oxygen, z.stock.food) > 5) calm++; else trips.push(`${d} ${i}: step ${stepOf(z)?.id}, month ${z.turn}`);
 }
 ok('following the guide always works out', calm === 36 && !trips.length, trips);
 // Crops
@@ -193,6 +194,30 @@ ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun)
 // A save from version 2 had one kind of part
 const v2 = JSON.parse(JSON.stringify(started(5))); v2.version = 2; v2.stock.parts = 31; delete v2.stock.mech; delete v2.stock.elec; v2.ships[0].cargo = { crew: 6, parts: 15 };
 const v3 = migrate(v2)!; ok('a version 2 save still loads', v3.version === 4 && v3.stock.mech + v3.stock.elec === 31 && v3.ships[0].cargo.mech! + v3.ships[0].cargo.elec! === 15 && STOCKS.every(k => isFinite(economy(v3).delta[k])));
+}
+// Air domes
+{
+const d = started(3); d.guide = undefined; Object.assign(d.stock, { metals: 200, mech: 90, elec: 90, water: 80, oxygen: 80, food: 80 });
+const put = (type: BuildingId) => { const at = spot(d, type)!; return build(d, type, at.q, at.r)!; };
+ok('homes need a dome', !spot(d, 'habitat') && !spot(d, 'lab') && !spot(d, 'park'));
+const kits = d.kits, metals = d.stock.metals, dome = put('dome');
+ok('the first dome is free', kits === 1 && d.kits === 0 && d.stock.metals === metals && plots(d) === 6);
+ok('taking back the kit', demolish(d, dome) && d.kits === 1); const top = put('dome');
+const all = Object.values(d.tiles);
+ok('outdoor buildings stay outside', all.filter(t => !canPlace(d, 'solar', t.q, t.r)).every(t => dist(t, top) > 1));
+ok('homes go only inside', all.filter(t => !canPlace(d, 'habitat', t.q, t.r)).length === 6 && all.filter(t => !canPlace(d, 'habitat', t.q, t.r)).every(t => dist(t, top) === 1));
+ok('domes keep their distance', all.every(t => canPlace(d, 'dome', t.q, t.r) !== '' || dist(t, top) >= 3));
+const home = put('habitat'), left = home.todo; ok('a dome in use cannot go', !demolish(d, top));
+endTurn(d); d.choice = null; ok('the dome goes up before what is in it', home.todo === left || top.todo === 0);
+for (let i = 0; i < 8; i++) { endTurn(d); d.choice = null; } ok('then the home is built', !home.todo && economy(d).housing === 14);
+top.broken = false; Object.assign(d.stock, { water: 80, oxygen: 60, food: 80 }); const fine = economy(d).delta.oxygen; top.broken = true; const bad = economy(d);
+ok('a broken dome leaks', Math.abs(fine - bad.delta.oxygen - 6) < 1e-6 && bad.short.oxygen === 0 && advice(d, bad).some(a => a.text.includes('escaping'))); top.broken = false;
+const inside = all.find(t => dist(t, top) === 1 && !canPlace(d, 'green', t.q, t.r))!, field = build(d, 'green', inside.q, inside.r)!; field.todo = 0;
+ok('fields in a dome yield more', Math.abs(outputFactor(d, field) - 1.15) < 1e-9);
+// A version 3 save with a home standing alone
+const v3 = JSON.parse(JSON.stringify(started(5))); v3.version = 3; delete v3.kits; const lone = Object.values(v3.tiles as Game['tiles']).find(t => t.terrain === 'plain' && dist(t, v3.buildings[0]) === 2)!;
+v3.buildings.push({ ...v3.buildings[0], id: 99, type: 'habitat', q: lone.q, r: lone.r });
+const v4 = migrate(v3)!; ok('old homes stand as they were, with a dome to start', v4.version === 4 && v4.kits === 1 && economy(v4).housing === 14);
 }
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can));
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');

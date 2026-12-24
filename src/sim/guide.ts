@@ -37,23 +37,24 @@ export interface Step {
 const placed = (t: BuildingId) => (g: Game) => g.buildings.some(b => b.type === t) || !Object.values(g.tiles).some(x => !canPlace(g, t, x.q, x.r));
 const ready = (g: Game, t: BuildingId) => g.buildings.some(b => b.type === t && b.todo <= 0) || !g.buildings.some(b => b.type === t);
 const build = (t: BuildingId, title: string, text: (g: Game) => string): Step => ({ id: t, title, text, build: t, point: 'pick:' + t, done: placed(t) });
-const FIRST: BuildingId[] = ['solar', 'ice', 'mine', 'electro', 'green'];
+const FIRST: BuildingId[] = ['solar', 'ice', 'mine', 'electro', 'dome', 'habitat', 'green'];
 const waiting = (g: Game) => g.ships.find(s => s.name === 'Ares 2');
 
-// The order matters: the stores at the start pay for it, even on Harsh.
+// The order matters: the stores at the start pay for it, even on Harsh, and the homes come
+// before food because Ares 2 lands within months, while the food on board lasts longer.
 export const STEPS: Step[] = [
   build('solar', 'Power comes first', () => 'Everything here runs on electricity. In the Build list, select the Solar array, then click a lit tile.'),
   build('ice', 'Water from the ground', () => 'Ice mines go on white ice. Every person drinks 1 water a month, and your air and food are made from it too.'),
   build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on dark ore, keeps you building.'),
   build('electro', 'Air to breathe', () => 'An oxygen plant splits water into air. It can stand on any open ground.'),
+  build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. It covers seven tiles, and people can walk about inside without a suit. Select Air dome, then a lit tile for its middle.'),
+  build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a habitat inside your dome.`; }),
   build('green', 'Food', () => 'A greenhouse turns water into food. It starts with potatoes. Later, click it on the map to grow something else.'),
   { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,
     text: () => 'Your scientist needs a project. Open Research.', inside: () => 'Pick one. Better water recycling helps every colony early on. You can change your mind at any time.' },
   { id: 'month', title: 'Let a month pass', point: 'month', done: g => g.buildings.some(b => b.type !== 'hub' && b.todo <= 0),
     text: () => 'Robots, and people without a job, do the building. Click Next month until the first building is finished.' },
   { id: 'numbers', title: 'Read the numbers', text: () => 'At the top are your stores. The small number beside each is how much it will change next month. If water, oxygen or food turns red, you have under three months left: act at once.' },
-  build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. It covers seven tiles, and people can walk about inside without a suit. Select Air dome, then a lit tile for its middle.'),
-  build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a habitat inside your dome.`; }),
   { id: 'life', title: 'Finish the essentials', point: 'month', done: g => FIRST.every(t => ready(g, t)),
     text: g => 'Still to finish: ' + FIRST.filter(t => !ready(g, t)).map(t => BUILDINGS[t].name.toLowerCase()).join(', ') + '. Click a building on the map to see how it is doing.' },
   { id: 'ares', title: 'Wait for Ares 2', point: 'skip', done: g => !waiting(g),
@@ -63,7 +64,7 @@ export const STEPS: Step[] = [
   { id: 'earth', title: 'Look at the way to Earth', point: 'open:earth', sheet: 'earth',
     text: () => 'More people and parts come by ship. Open Earth to see when.',
     inside: g => { const n = monthsToWindow(g.turn); return `Each square is a flight: lighter ones carry more. ${n ? `The next good time to leave is ${dateText(g.turn + n)}, so save money until then.` : 'Now is a good time to leave.'} A ship costs 50 M plus its load, and a few tonnes of spare fuel are wise. Close this when you have looked around.`; } },
-  { id: 'end', title: 'The rest is up to you', text: () => 'Grow to 100 people who need nothing from Earth. Soon you will want a laboratory, a second ice mine, a greenhouse with another crop, and fuel cells before the first dust storm. "Needs attention" tells you what is missing, and How to play is in the menu.' },
+  { id: 'end', title: 'The rest is up to you', text: () => 'Grow to 100 people who need nothing from Earth. Soon you will want a laboratory in your dome, a second ice mine, a greenhouse with another crop, and fuel cells before the first dust storm. "Needs attention" tells you what is missing, and How to play is in the menu.' },
 ];
 export const stepOf = (g: Game): Step | null => (g.guide === undefined || g.phase !== 'play' ? null : STEPS[g.guide] || null);
 /** The first steps, when other advice would only distract. */

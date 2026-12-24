@@ -36,7 +36,9 @@ export function advice(g: Game, e: Economy): Advice[] {
   }
   const run = g.buildings.map(b => ({ b, why: e.run[b.id]?.why || '' }));
   const broken = run.filter(x => x.b.broken), dark = run.filter(x => x.why === 'No power'), empty = run.filter(x => x.why.startsWith('Needs'));
-  if (dark.length) out.push({ tone: 'bad', text: plural(dark.length, 'building') + ' without power. Add solar arrays or switch something off.', tile: dark[0].b });
+  const stuck = g.stock.metals < BUILDINGS.solar.metals && e.delta.metals <= 0 && dark.some(x => x.b.type === 'mine');
+  if (stuck) out.push({ tone: 'bad', text: 'No metals for a solar array, and the ore mines have no power. Switch off a laboratory, clinic or garden until they run again.', tile: dark.find(x => x.b.type === 'mine')!.b });
+  else if (dark.length) out.push({ tone: 'bad', text: plural(dark.length, 'building') + ' without power. Add solar arrays or switch something off.', tile: dark[0].b });
   if (broken.length) out.push({ tone: 'warn', text: BUILDINGS[broken[0].b.type].name + (broken.length > 1 ? ' and ' + (broken.length - 1) + ' more need' : ' needs') + ' repair.', tile: broken[0].b });
   if (empty.length) out.push({ tone: 'warn', text: plural(empty.length, 'building') + ' without crew. Bring more people, or switch off what you need least.', tile: empty[0].b });
   if (e.powerUsed > e.powerMade + 0.01 && !dark.length) out.push({ tone: 'warn', text: 'Using more power than you make. Fuel cells last ' + plural(Math.floor(g.charge / (e.powerUsed - e.powerMade)), 'month') + '.' });

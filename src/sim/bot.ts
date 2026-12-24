@@ -39,9 +39,12 @@ export function botTurn(g: Game) {
   const e = economy(g), grown = (c: CropId) => full('green').filter(b => b.crop === c || !b.crop && c === 'potato').length;
   // Vary the diet: a new greenhouse gets the crop grown least.
   for (const b of g.buildings) if (b.type === 'green' && b.todo > 0 && !b.crop && full('green').length > 1) setCrop(g, b, [...CROP_ORDER].sort((x, y) => grown(x) - grown(y))[0]);
+  // Out of metals with the mines in the dark: leave the comforts off until they dig again.
+  const dark = g.stock.metals < 12 && full('mine').some(b => e.run[b.id].why === 'No power');
+  for (const b of g.buildings) if (['lab', 'med', 'park', 'fab', 'shop'].includes(b.type)) { if (dark) b.on = false; else if (g.stock.metals > 30) b.on = true; }
   const add = (type: BuildingId): boolean => {
     const spots = Object.values(g.tiles).filter(t => !canPlace(g, type, t.q, t.r));
-    const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough');
+    const flat = spots.filter(t => BUILDINGS[type].terrain || t.terrain === 'plain' || t.terrain === 'rough' || BUILDINGS[type].indoor);
     flat.sort((a, b) => (type === 'green' ? Number(!!domeOver(g, a.q, a.r)) - Number(!!domeOver(g, b.q, b.r)) : 0) || b.rich - a.rich || (a.terrain === 'rough' ? 1 : 0) - (b.terrain === 'rough' ? 1 : 0));
     const ups = full(type).filter((b: Building) => !canUpgrade(g, b));
     if (ups.length && (!flat.length || full(type).length >= 3)) return upgrade(g, ups[0]);
@@ -58,7 +61,7 @@ export function botTurn(g: Game) {
   const list: [boolean, BuildingId][] = [
     [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && Math.min(g.stock.mech, g.stock.elec) > 10 ? 'reactor' : units('solar') > 3 * units('wind') + 3 ? 'wind' : 'solar'],
     [units('ice') < wantWater, 'ice'], [units('electro') < wantAir, 'electro'], [units('mine') < 1, 'mine'], [greens < wantFood, 'green'],
-    [!pending('dome') && plots(g) < 1 && (g.turn > 1 || g.kits > 0), 'dome'],
+    [!pending('dome') && plots(g) < 1 + Math.min(2, Math.floor(g.people / 20)), 'dome'],
     [e.housing < people && !pending('habitat') && !pending('tube'), g.techs.includes('tubes') && Object.values(g.tiles).some(t => !canPlace(g, 'tube', t.q, t.r)) ? 'tube' : 'habitat'],
     [units('lab') < 1 + Math.floor(g.people / 14), 'lab'],
     [units('mine') < 1 + Math.floor(g.people / 9), 'mine'],

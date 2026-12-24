@@ -71,8 +71,24 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   follows it literally on 36 starts (nobody dies, ends by month 8), so run it after any
   balance change. Offered on the title screen until finished or ended once
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
-- Saves: `version` 3. `migrate()` gives people to version 1 saves and splits `parts` in
-  version 1 and 2 saves; keep both working.
+- Saves: `version` 4. `migrate()` gives people to version 1 saves, splits `parts` in
+  version 1 and 2 saves, and gives a dome kit to anything older than 4; keep all working.
+- Air domes (0.6.0, the user wanted homes and some facilities inside domes, not each
+  standing alone, and approved the look from pictures):
+  - A `dome` building sits on the middle tile and covers its six neighbours (`domeOver`,
+    `indoors` in `state.ts`). `indoor: true` types stand only inside; `green` either way (an
+    open field inside, x FIELD); everything else outside. Homes from older saves stay alone.
+  - `domeGround`: seven tiles, no mountain, crater or lava tube. Centres at least 3 steps
+    apart in a straight line. A landing site needs 3 such places within reach.
+  - `g.kits` = free domes (one at the start). What is inside waits until the dome is up.
+  - Broken or without power, a dome loses LEAK oxygen a month from the stores, after everyone
+    has breathed. Dome 2 power and habitat 1: with 3 and 2 the ore mines went dark early and
+    colonies got stuck without metals. `advice.ts` explains the way out of that trap.
+  - Guide order: solar, ice, mine, electro, dome, habitat, green. Homes are then ready about a
+    month after Ares 2; homes before the oxygen plant ran Harsh out of air.
+  - Drawing: `terrain.setFloors()` levels the ground around each dome; use `groundAt()`, not
+    `heightAt()`, for anything standing on it. `INSIDE` in `models.ts` has the indoor models.
+- Balance with 0.6.0, same runs: Calm 24 (month 85), Standard 24 (108), Harsh 24 (133).
 - Variety (0.5.0, the user found food and parts too simple):
   - Crops (`CROPS` in `data.ts`): one food store, but each greenhouse grows `b.crop` (absent =
     potato, the old numbers). Always read a building's inputs and outputs with `recipe(b)`,

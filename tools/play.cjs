@@ -60,7 +60,7 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   const step = () => state(() => mars.ui.g.guide), shown = () => p.textContent('.guide h2');
   ok('guide starts with power', await step() === 0 && (await shown()) === 'Power comes first' && !!await p.$('.palette .point[data-do="pick:solar"]'));
   if (shots) await p.screenshot({ path: shots + '/guide1.png' });
-  for (const type of ['solar', 'ice', 'mine', 'electro', 'green']) {
+  for (const type of ['solar', 'ice', 'mine', 'electro', 'dome', 'habitat', 'green']) {
     if (!await p.$(`[data-do="pick:${type}"]`)) await on('palette');
     await on('pick:' + type);
     // Bring a good tile into view first, as a player would.
@@ -75,11 +75,12 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await on('crop:salad'); ok('crop chosen from the pictures', tile && await state(() => mars.ui.g.buildings.find(x => x.type === 'green').crop === 'salad') && (await p.textContent('.crops summary')).includes('salad'));
   if (shots) await p.screenshot({ path: shots + '/crops.png' });
   await on('unselect');
-  ok('guide moves on to research', await step() === 5 && !!await p.$('.point[data-do="open:research"]'));
+  ok('the home stands in the dome', await state(() => { const b = mars.ui.g.buildings, d = b.find(x => x.type === 'dome'), h = b.find(x => x.type === 'habitat'); return Math.max(Math.abs(d.q - h.q), Math.abs(d.r - h.r)) === 1; }));
+  ok('guide moves on to research', await step() === 7 && !!await p.$('.point[data-do="open:research"]'));
   await on('open:research'); ok('guide speaks inside the panel', !!await p.$('.hint') && !await p.$('.guide')); if (shots) await p.screenshot({ path: shots + '/research.png' });
   await on('tech:recycling'); await on('close');
   ok('researching', await state(() => mars.ui.g.research === 'recycling'));
-  ok('guide asks for a month', await step() === 6 && !!await p.$('.point[data-do="month"]'));
+  ok('guide asks for a month', await step() === 8 && !!await p.$('.point[data-do="month"]'));
   for (let i = 0; i < 7; i++) { if (await p.$('[data-do="choose:1"]')) await on('choose:1'); await p.keyboard.press(' '); }
   ok('months pass, Ares 2 lands', await state(() => mars.ui.g.turn >= 6 && mars.ui.g.people === 10), await state(() => [mars.ui.g.turn, mars.ui.g.people]));
   await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 18; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });
@@ -94,12 +95,12 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   if (shots) await p.screenshot({ path: shots + '/course.png' });
   await on('choose:0'); ok('course corrected with spare fuel', await state(() => !mars.ui.g.choice && mars.ui.g.ships[0].spare < 9 && mars.ui.g.ships[0].legs.length === 2));
   await state(() => { mars.ui.g.turn = window.keep[0]; mars.ui.changed(); mars.ui.draw(); });
-  await on('close'); await state(() => { mars.ui.g.guide = 11; mars.ui.draw(); }); await on('open:people');
+  await on('close'); await state(() => { mars.ui.g.guide = 12; mars.ui.draw(); }); await on('open:people');
   const who = await state(() => mars.ui.g.crew.find(c => c.skill === 'geologist').id); await on('person:' + who);
-  const place = await state(() => mars.ui.g.buildings.find(b => b.type === 'green').id); await p.selectOption('#job', String(place));
-  ok('sent someone to the greenhouse', await state(`mars.ui.e.jobs[${place}].some(x => x.id === ${who})`));
+  const place = await state(() => mars.ui.g.buildings.find(b => b.type === 'ice').id); await p.selectOption('#job', String(place));
+  ok('sent someone to the ice mine', await state(`mars.ui.e.jobs[${place}].some(x => x.id === ${who})`));
   if (shots) await p.screenshot({ path: shots + '/people.png' });
-  await on('close'); ok('closing the panel finishes the step', await step() === 12);
+  await on('close'); ok('closing the panel finishes the step', await step() === 13);
   if (shots) await p.screenshot({ path: shots + '/guide2.png' });
   await on('open:earth'); await on('close'); await on('guide:next');
   ok('guide ends and is not offered again', await state(() => mars.ui.g.guide === undefined && JSON.parse(localStorage['mars1.prefs']).guided) && !await p.$('.guide'));

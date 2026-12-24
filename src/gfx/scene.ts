@@ -239,7 +239,13 @@ export class Scene {
     }
   }
   select(t: Hex | null) { this.over(this.selectMesh, t && [t], 0.9, 1); }
-  zone(tiles: Hex[] | null) { this.over(this.zoneMesh, tiles, 0.04, 0.9); this.terrain.setGrid(!!tiles); }
+  zone(tiles: Hex[] | null) {
+    this.over(this.zoneMesh, tiles, 0.04, 0.9);
+    // Pale green is lost on the lawn of a dome.
+    const lawn = !!tiles?.some(t => domeOver(this.g, t.q, t.r)), m = this.zoneMesh.material as THREE.MeshBasicMaterial;
+    m.color.set(lawn ? 0xfff2b0 : 0x7fe0ff); m.opacity = lawn ? 0.6 : 0.3;
+    this.terrain.setGrid(!!tiles);
+  }
 
   /** Play a ship coming down on the pad, or on open ground by the lander. */
   land() {

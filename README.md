@@ -8,6 +8,7 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
 - Real flights: choose when a ship leaves and how long it flies. The fuel, and so the
   cargo it can carry, is worked out from the orbits of Earth and Mars, and no two
   launch windows are alike
+- Air domes, with homes, gardens, laboratories and open fields inside
 - Five crops with different strengths, and a varied diet that keeps people happy
 - Mechanical and electrical parts, each with its own workshop
 - A guide through the first months, for new players

@@ -172,6 +172,8 @@ export function migrate(data: unknown): Game | null {
   halve(g.stock); for (const s of g.ships) halve(s.cargo as Record<string, number>);
   // Before version 4 every home stood alone. Those stay as they are; a kit lets the colony start its first dome.
   g.kits = 1;
+  // The guide got a step for it. Early on, start over: whatever is done is passed at once.
+  if (g.guide !== undefined) g.guide = g.guide < 10 ? 0 : g.guide + 1;
   g.version = 4;
   return g;
 }

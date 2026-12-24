@@ -197,7 +197,7 @@ export class Terrain {
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), z = p.getZ(i);
         if (!near.some(f => Math.hypot(x - f.x, z - f.z) < f.r + BANK)) continue;
-        const under = list.some(f => Math.hypot(x - f.x, z - f.z) < f.r);
+        const under = list.some(f => Math.hypot(x - f.x, z - f.z) < f.r - 0.4);
         p.setY(i, this.groundAt(x, z) + (under ? -0.2 : lift));
       }
       p.needsUpdate = true;
@@ -228,7 +228,7 @@ export class Terrain {
       for (let k = 0; k <= rings; k++) for (let i = 0; i < across; i++) {
         const e = Math.floor(i / seg), f = (i % seg) / seg, m = from + (to - from) * k / rings, a = corner(t, e, m), b = corner(t, e + 1, m);
         const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
-        pts.push(x, this.groundAt(x, z) + 0.08, z);
+        pts.push(x, this.groundAt(x, z) + (this.floors.some(f => Math.hypot(x - f.x, z - f.z) < f.r) ? 0.22 : 0.08), z);
         if (k < rings) { const p = start + k * across + i, q = start + k * across + (i + 1) % across; idx.push(p, q, p + across, q, q + across, p + across); }
       }
     }
