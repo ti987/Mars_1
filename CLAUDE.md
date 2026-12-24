@@ -23,9 +23,9 @@ GPL v3 or later, like Orbits: start each new source file with the same notice.
 - `src/sim/`: all rules. No DOM and no three.js, so Node can run it. The state is one
   plain JSON object (`Game`), including the random number state: a save replays exactly.
   - `data.ts`: every number for buildings, technology, cargo, difficulty. Balance here.
-  - `economy.ts`: one month worked out without changing anything. Both the forecast on
-    screen and `endTurn()` use it, so they must never be split.
-  - `turn.ts`: `endTurn()`, milestones, win and loss. `actions.ts`: what the player can
+  - `economy.ts`: a month at today's pace, worked out without changing anything. Both the
+    screen and `nextDay()` use it, so they must never be split.
+  - `turn.ts`: `nextDay()`, milestones, win and loss; `endTurn()` is a whole month, for tests. `actions.ts`: what the player can
     do; each `can...()` returns '' or the reason why not.
   - `trouble.ts`: choices on ships in flight. `events.ts`: choices on Mars. Every event needs one option without `can`.
   - `orbits.ts`: Kepler positions. Turn 0 is February 2036. The cheapest flights
@@ -73,6 +73,17 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   (`mars1.prefs.guided`), and in the menu. The UI marks the button with `.point`.
 - Saves: `version` 6. `migrate()` refuses anything older: the user said (0.8.0) that old colonies need
   not be kept at this early stage. Raise the version when the state changes shape.
+- Real time (0.13.0, the user wanted an RTS: slow, normal, fast, extra fast or pause, and to choose what
+  to build while paused with nothing happening until time starts):
+  - A step is one day, `g.day` 0 to 29; `g.turn` is still the month. All rates, prices and chances stay per
+    month, and `nextDay()` applies a thirtieth. Ships, experience, history and the goal streak go by whole
+    months. `clock(g)` is the time in months with its fraction.
+  - `economy(g)` counts the stores 30 times as full, so that a day is limited by what is there that day.
+  - `ui.tick(dt)` runs the clock (`SPEEDS`: 40, 20, 8, 3 seconds a month). Time waits (`held()`) behind panels
+    and questions. `scene.pace` slows or stops the map with it. A colony always opens paused.
+  - `alarm()` pauses for important news, the same news once in three months (menu setting, on at first).
+  - `draw()` patches the page (`src/ui/patch.ts`) and never replaces it, or clicks would get lost while
+    time runs. While running, the screen is brought up to date about three times a second.
 - Robots (0.12.0, the user's rules): only robots build (`ROBOT_WORK` each a month), and only as many as
   people without a job can supervise (`LEADS`: anyone 2, builders 4/6/8, +2 with `robots`). 4 at the
   start, more from Earth (cargo `robot`) or, late on purpose, the `robofab`. `economy()` hands them out:

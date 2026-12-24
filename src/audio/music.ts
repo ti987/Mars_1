@@ -149,13 +149,12 @@ export class Sound {
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + len * 0.7); g.gain.linearRampToValueAtTime(0, t + len);
     s.connect(f).connect(g).connect(this.sfx); s.start(t);
   }
-  play(what: 'click' | 'place' | 'done' | 'bad' | 'month' | 'tech' | 'rocket' | 'thud' | 'no' | 'storm' | 'win') {
+  play(what: 'click' | 'place' | 'done' | 'bad' | 'tech' | 'rocket' | 'thud' | 'no' | 'storm' | 'win') {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const T = this.tone.bind(this);
     switch (what) {
       case 'click': T('sine', 900, 700, 0, 0.06, 0.12); break;
       case 'no': T('square', 170, 120, 0, 0.14, 0.06); break;
-      case 'month': T('sine', 330, 330, 0, 0.25, 0.08); T('sine', 495, 495, 0.05, 0.3, 0.05); break;
       case 'place': T('triangle', 130, 70, 0, 0.22, 0.35); T('sine', 520, 520, 0.05, 0.12, 0.07); break;
       case 'done': T('triangle', 523, 523, 0, 0.3, 0.12); T('triangle', 784, 784, 0.11, 0.5, 0.12); break;
       case 'tech': [523, 659, 784, 1047].forEach((f, i) => T('sine', f, f, i * 0.09, 0.6, 0.11)); break;

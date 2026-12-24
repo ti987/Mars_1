@@ -71,6 +71,10 @@ export interface Game extends Record<string, unknown> {
   kits: number;
   /** Construction robots, and how far the next one is (0..1). */
   robots: number; making: number;
+  /** Day of this month, 0 to 29. */
+  day: number;
+  /** People close to death, while health is under 30. */
+  dying?: number;
   /** How often each event has happened. */
   seen?: Record<string, number>;
   selfStreak: number; milestones: string[];
@@ -195,7 +199,7 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
       funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
-      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0,
+      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0, day: 0,
       history: { people: [], water: [], oxygen: [], food: [] },
     };
     const good = Object.values(tiles).filter(t => siteScore(g, t) > 7).length;
@@ -228,7 +232,7 @@ export function migrate(data: unknown): Game | null {
   const g = data as Game;
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings || g.version !== 6) return null;
   // Colonies from before 0.12.0 had no robots to count.
-  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0;
+  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0; g.day ??= 0;
   return g;
 }
 /** What to call a building, with its size where there is a choice. */

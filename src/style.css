@@ -162,3 +162,7 @@ h1{font-size:clamp(64px,min(15vw,20vh),190px);line-height:.85;font-weight:600;le
 @media(max-width:760px){.bar{grid-template-columns:repeat(6,1fr)}.cell{padding:3px 2px;column-gap:3px}.cell svg{width:14px;height:14px}.cell b{font-size:15px}.cell small{font-size:11px}}
 .bots{display:flex;gap:8px;align-items:center;margin:6px 0}.bots svg{width:20px;height:20px;flex:none;color:var(--warn)}#ui .link{display:inline;padding:0;min-height:0;background:none;border:0;text-decoration:underline;font:inherit;color:inherit}
 .folk>li>button{display:flex;align-items:center;gap:10px;text-align:left}.folk>li>button>span{min-width:0}#ui .face{width:44px;height:44px;flex:none;border-radius:50%;color:inherit}#ui .folk .open .face{width:72px;height:72px}
+.turn{gap:0;border-radius:8px;overflow:hidden;background:var(--panel)}#ui .turn button{flex-direction:column;gap:2px;justify-content:center;min-width:62px;padding:5px 6px;font-size:14px;line-height:1.1;border:0;border-radius:0;background:none}#ui .turn button[aria-pressed=true]{background:var(--go);color:#1c0f08}#ui .turn button[aria-pressed=true] svg{color:inherit}
+@media(max-width:900px){#ui .turn button{min-width:0;min-height:48px}}
+#ui #toast:empty,#toast:empty{display:none}
+@media(min-width:901px) and (max-width:1200px){.dock .row>button{gap:7px;padding-inline:8px;min-width:0}.dock .row>button small{display:none}#ui .turn button{min-width:56px}}

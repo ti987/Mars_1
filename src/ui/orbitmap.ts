@@ -18,7 +18,7 @@
 // Earth, Mars and the ships between them, seen from above the Sun's north pole,
 // and the chart of what a ship can carry for each month and length of flight.
 import { Game } from '../sim/state';
-import { EARTH, MARS, dateText, daysAt, position } from '../sim/orbits';
+import { clock, EARTH, MARS, dateText, daysAt, position } from '../sim/orbits';
 import { drift, legsOf, shipAt } from '../sim/trouble';
 import { FLIGHT_MAX, FLIGHT_MIN, Flight, Path, along, bestFlight, flight, windowOpen } from '../sim/transfer';
 import { AHEAD } from '../sim/actions';
@@ -32,11 +32,11 @@ const line = (n: number, at: (f: number) => { lon: number; r: number }) => {
 const lengthOf = (f: Flight) => daysAt(f.depart + f.months) - daysAt(f.depart);
 
 export function orbitMap(g: Game, plan: Flight | null): string {
-  const now = daysAt(g.turn), [ex, ey] = xy(position(EARTH, now)), [mx, my] = xy(position(MARS, now));
+  const now = daysAt(clock(g)), [ex, ey] = xy(position(EARTH, now)), [mx, my] = xy(position(MARS, now));
   const route = (p: Path, days: number, kind: string) => `<path class="${kind}" d="${line(48, k => along(p, k * days))}"/>`;
   const ships = g.ships.filter(s => s.left <= g.turn && (!g.choice?.slip || s.id === g.choice.ship)).map(s => {
     const legs = legsOf(s), slip = g.choice?.ship === s.id ? g.choice.slip : 0, off = slip ? drift(s, slip) : null;
-    const [x, y] = xy(off ? along(off, now - daysAt(s.left)) : shipAt(s, Math.min(g.turn, s.due)));
+    const [x, y] = xy(off ? along(off, now - daysAt(s.left)) : shipAt(s, Math.min(clock(g), s.due)));
     return legs.map((l, i) => route(l, daysAt(legs[i + 1]?.from ?? s.due) - daysAt(l.from), 'route')).join('') + (off ? route(off, daysAt(s.due) - daysAt(s.left), 'off') : '') + `<circle class="ship" cx="${x}" cy="${y}" r="3.500"/>${g.turn > s.left ? `<text x="${Number(x) + 7}" y="${Number(y) - 5}">${s.name}</text>` : ''}`;
   }).join('');
   let ghost = '';

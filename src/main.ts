@@ -23,8 +23,9 @@ import { UI } from './ui/ui';
 const canvas = document.getElementById('view') as HTMLCanvasElement, root = document.getElementById('ui')!;
 try {
   const scene = new Scene(canvas), ui = new UI(root, canvas, scene, new Sound());
-  const frame = () => { scene.render(); requestAnimationFrame(frame); };
-  frame();
+  let last = 0;
+  const frame = (now: number) => { ui.tick(last ? (now - last) / 1000 : 0); last = now; scene.render(); requestAnimationFrame(frame); };
+  frame(0);
   // For tests and for poking about in the console.
   (window as unknown as { mars: unknown }).mars = { ui, scene, canPlace, build, Music };
 } catch (err) {

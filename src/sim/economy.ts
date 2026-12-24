@@ -15,12 +15,12 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-// One month of the colony, worked out without changing anything. The screen
-// uses it as the forecast and endTurn() applies it, so the two always agree.
+// A month of the colony at today's pace, worked out without changing anything. The screen
+// shows it and nextDay() applies a thirtieth of it, so the two always agree.
 import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEADS, LEAK, RANK_WORK, ROBOT_MAX, ROBOT_WORK, roomFor, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
 import { Building, Game, domeOver, has, indoors, running, share, tilesOf } from './state';
 import { Person, canWork } from './people';
-import { sunlight } from './orbits';
+import { DAYS, sunlight } from './orbits';
 
 /** `boost`: how much the crew's spirits and skills change the output. */
 export interface RunState { rate: number; why: string; boost: number }
@@ -91,7 +91,10 @@ function assign(able: Person[], staffed: Building[]): { jobs: Record<number, Per
   return { jobs, rest: [...left] };
 }
 
-export function economy(g: Game): Economy {
+/** Everything a month brings at today's pace. `span` is how much of a month the stores have to last for:
+ *  they count as that much fuller, so what is made and used in a day is limited by what is there that day. */
+export function economy(g: Game, span = 1 / DAYS): Economy {
+  const k = 1 / span;
   const run: Record<number, RunState> = {};
   const live: Building[] = [];
   let made = 0, chargeMax = 0, housing = 0, storage = 0, care = 0, morale = 0, science = 1, robots = 0;
@@ -121,7 +124,7 @@ export function economy(g: Game): Economy {
     if (crew > free) { run[b.id] = { rate: 0, why: 'Needs ' + crew + ' crew', boost: 1 }; continue; }
     if (crew && BUILDINGS[b.type].priority > 3 && crew > free - keep) { run[b.id] = { rate: 0, why: 'Its crew is supervising robots', boost: 1 }; continue; }
     const need = -Math.min(0, powerOf(g, b));
-    if (used + need > made + g.charge + 1e-9) { run[b.id] = { rate: 0, why: 'No power', boost: 1 }; continue; }
+    if (used + need > made + g.charge * k + 1e-9) { run[b.id] = { rate: 0, why: 'No power', boost: 1 }; continue; }
     free -= crew; used += need; powered.push(b);
   }
 
@@ -132,7 +135,7 @@ export function economy(g: Game): Economy {
   };
 
   const cap = {} as Record<Stock, number>, now = {} as Record<Stock, number>;
-  for (const s of STOCKS) { cap[s] = storage; now[s] = g.stock[s]; }
+  for (const s of STOCKS) { cap[s] = storage * k; now[s] = g.stock[s] * k; }
   const want = needs(g);
   const short = { water: 0, oxygen: 0, food: 0 };
   const eat = (s: 'water' | 'oxygen' | 'food') => {
@@ -191,15 +194,15 @@ export function economy(g: Game): Economy {
   const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = ROBOT_WORK * productivity;
   const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}; let left = led, who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
   for (const b of openSites(g)) {
-    let n = Math.min(left, roomFor(b.type, b.level), Math.ceil(b.todo / each - 1e-9));
+    let n = Math.min(left, roomFor(b.type, b.level), Math.ceil(b.todo * k / each - 1e-9));
     if (n <= 0) break;
     sites[b.id] = n; bosses[b.id] = []; left -= n;
     while (n > 0) { if (!spare) spare = leads(g, able2[++who]); bosses[b.id].push(able2[who]); const k = Math.min(n, spare); n -= k; spare -= k; }
   }
   const delta = {} as Record<Stock, number>;
-  for (const s of STOCKS) delta[s] = Math.min(Math.max(now[s], 0), Math.max(cap[s], g.stock[s])) - g.stock[s];
+  for (const s of STOCKS) { delta[s] = Math.min(Math.max(now[s], 0), Math.max(cap[s], g.stock[s] * k)) - g.stock[s] * k; cap[s] = storage; }
   return {
-    powerMade: made, powerUsed: used, charge: Math.max(0, Math.min(chargeMax, g.charge + made - used)), chargeMax,
+    powerMade: made, powerUsed: used, charge: Math.max(0, Math.min(chargeMax, g.charge + (made - used) * span)), chargeMax,
     crewNeeded, crewUsed: able.length - free, idle: free, cap, delta, short,
     variety, housing, science, morale, care, productivity,
     work: led * each, sites, bosses, led, robots, run,
