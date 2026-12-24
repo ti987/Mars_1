@@ -35,6 +35,9 @@ GPL v3 or later, like Orbits: start each new source file with the same notice.
 - `src/audio/music.ts`: generated music (moods calm, tense, hope) and sound effects.
 - `src/ui/ui.ts`: all panels, redrawn as HTML from the state; buttons carry `data-do`.
 
+The version number is `version` in `package.json`; the build puts it in the bottom right
+corner of the page. Bump it on each release (and in `package-lock.json`).
+
 ## Design decisions
 
 - The user wants: strategy, some graphics, background music, colonizing Mars.

@@ -54,6 +54,7 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   let at = null;
   for (let i = 0; i < 6 && !at; i++) { at = await spot('(t, ui) => { const n = (k, d) => Object.values(ui.g.tiles).filter(o => o.terrain === k && Math.max(Math.abs(o.q-t.q),Math.abs(o.r-t.r),Math.abs(o.q+o.r-t.q-t.r)) <= d).length; return ui.sites().includes(t) && n("ice", 2) && n("ore", 2); }'); if (!at) await on('map'); }
   await p.mouse.click(...at); await on('land');
+  ok('version shown', (await p.textContent('#version')) === 'v' + require('../package.json').version);
   ok('landed', await state(() => mars.ui.g.phase === 'play' && mars.ui.g.buildings.length === 1));
   await p.waitForTimeout(2500);
   for (const type of ['solar', 'ice', 'electro', 'green']) {

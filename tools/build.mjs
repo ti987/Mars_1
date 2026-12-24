@@ -23,6 +23,7 @@ let css = fs.readFileSync('src/style.css', 'utf8');
 const font = w => fs.readFileSync(`node_modules/@fontsource/saira-semi-condensed/files/saira-semi-condensed-latin-${w}-normal.woff2`).toString('base64');
 css = [400, 600].map(w => `@font-face{font-family:Saira;font-weight:${w};src:url(data:font/woff2;base64,${font(w)}) format("woff2")}`).join('') + css;
 const html = fs.readFileSync('src/index.html', 'utf8')
+  .replace('/*VERSION*/', JSON.parse(fs.readFileSync('package.json', 'utf8')).version)
   .replace('/*CSS*/', () => css)
   .replace('/*JS*/', () => js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'));
 fs.mkdirSync('dist', { recursive: true });
