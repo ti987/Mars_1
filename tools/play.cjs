@@ -109,6 +109,10 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await p.evaluate(() => { document.querySelector('[data-do="speed:0"]').kept = true; });
   await p.keyboard.press(' '); ok('Space starts time at normal speed', await state(() => mars.ui.speed) === 2);
   await on('speed:1'); await p.waitForTimeout(3500); const d1 = await day() - 8; ok('hours go by and the robots set off', d1 >= 2 && d1 <= 6 && await todo() === left && await poses() !== pose && await state(() => mars.ui.g.bots.some(r => r.to || r.load)), d1);
+  { const r = await (await p.$('#speed')).boundingBox(), at = n => r.x + 11 + (r.width - 22) * n / 4, y = r.y + r.height / 2, bar = () => state(() => [mars.ui.speed, Number(document.querySelector('#speed').value)]);
+    await p.mouse.move(at(1), y); await p.mouse.down(); await p.mouse.move(at(2.5), y, { steps: 5 }); await p.waitForTimeout(700); const held = await bar(); await p.mouse.move(at(3.05), y, { steps: 3 }); await p.mouse.up(); const drop = await bar();
+    await p.keyboard.press(' '); const stop = await bar(); await p.keyboard.press(' '); const again = await bar(); await p.keyboard.press('ArrowLeft'); const down = await bar(); await p.mouse.click(at(0.3), y); const off = await bar();
+    ok('the bar sets the speed', Math.abs(held[0] - 2.5) < 0.11 && drop.join() === '3,3' && stop.join() === '0,0' && again.join() === '3,3' && down.join() === '2,2' && off.join() === '0,0', JSON.stringify([held, drop, stop, again, down, off])); }
   ok('buttons stay the same buttons', await state(() => document.querySelector('[data-do="speed:0"]').kept === true));
   await on('speed:4'); await p.waitForTimeout(2000); const d2 = await day() - 8; ok('extra fast is faster', d2 - d1 >= 15, d2 - d1); if (shots) await p.screenshot({ path: shots + '/running.png' });
   await on('open:log'); const d3 = await day(); await p.waitForTimeout(600); ok('time waits behind a panel', await day() === d3); await on('close');

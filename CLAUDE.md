@@ -93,7 +93,8 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   being built, except from life support. Old saves get robots in `migrate()`.
 - Physical delays (0.15.0, the user's rules, `src/sim/robots.ts`): the step is now an hour, `nextHour()`; `dayEnds()`
   does everything that is not robots. Slow is 1 second an hour, normal 1/4, fast 1/16, extra fast 1/64 (0.18.0, the user
-  found the 0.15.0 speeds, one step slower each, too slow).
+  found the 0.15.0 speeds, one step slower each, too slow). Since 0.19.0 a bar sets it (the user's wish), also in between:
+  `ui.speed` is 0 (pause) or 1 to 4 with fractions, `secsOf()` the seconds an hour. Never use it as an index.
   - `g.bots[i]`: at a building, or `gone` of `far` hours on the way `to` another, with a `load`. `WALK` tiles an hour,
     `CARRY` cubes of `CUBE` units. A trip is never broken off. `assign()` shares robots out along the queue.
   - Building pays at once, but `b.need` lies in the stores (`lying()`) until fetched, then `b.got` at the site. Work

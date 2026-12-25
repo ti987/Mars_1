@@ -41,11 +41,14 @@ const PREF = 'mars1.prefs';
 const n0 = (v: number) => String(Math.round(v));
 const signed = (v: number) => (v > 0.05 ? '+' : v < -0.05 ? '\u2212' : '\u00b1') + (Math.abs(v) < 9.95 ? Math.abs(v).toFixed(1).replace(/\.0$/, '') : Math.round(Math.abs(v)));
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-/** The speeds of time: seconds for an hour on Mars, and how lively the map is. */
-const SPEEDS = [
-  { name: 'Pause', icon: 'pause', secs: 0, pace: 0 }, { name: 'Slow', icon: 'speed1', secs: 1, pace: 1 }, { name: 'Normal', icon: 'speed2', secs: 0.25, pace: 1.8 },
-  { name: 'Fast', icon: 'speed3', secs: 0.0625, pace: 3 }, { name: 'Extra fast', icon: 'speed4', secs: 0.015625, pace: 4 },
-];
+/** The named stops on the bar for the speed of time, and how lively the map is there. Any speed in between will do, too. */
+const SPEEDS = [{ name: 'Pause', pace: 0 }, { name: 'Slow', pace: 1 }, { name: 'Normal', pace: 1.8 }, { name: 'Fast', pace: 3 }, { name: 'Extra fast', pace: 4 }];
+/** Seconds for an hour on Mars: each stop is four times as fast as the one before. */
+const secsOf = (n: number) => 4 ** (1 - n);
+const paceOf = (n: number) => { const a = Math.floor(n), b = Math.min(4, a + 1); return SPEEDS[a].pace + (SPEEDS[b].pace - SPEEDS[a].pace) * (n - a); };
+const speedText = (n: number) => { if (!n) return 'Pause'; const near = SPEEDS[Math.round(n)].name, s = secsOf(n) * 720; return `${n === Math.round(n) ? near : 'About ' + near.toLowerCase()}: a month in ${s < 60 ? Math.round(s) + ' seconds' : Math.round(s / 6) / 10 + ' minutes'}`; };
+/** From a place on the bar to a speed: it holds on to the named stops, and there is nothing slower than slow but standing still. */
+const speedAt = (v: number) => (v < 0.5 ? 0 : v < 1 ? 1 : Math.abs(v - Math.round(v)) < 0.13 ? Math.round(v) : v);
 const plural = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's');
 /** A stretch of time, in days when it is short. */
 const span = (m: number) => (m < 1.95 ? plural(Math.max(1, Math.ceil(m * DAYS - 0.01)), 'day') : Math.round(m) + ' months');
@@ -68,7 +71,7 @@ export class UI {
   private cargo: Manifest = {};
   private buildOpen = window.innerWidth > 900;
   /** 0 is paused, then slow to extra fast; the part of an hour gone by, and seconds since the screen and the save were brought up to date. */
-  speed = 0; private part = 0; private stale = 0; private unsaved = 0;
+  speed = 0; private sliding = false; private part = 0; private stale = 0; private unsaved = 0;
   /** News that stopped the clock, and when, so that it does not do so again and again. */
   private told = new Map<string, number>();
   private level: keyof typeof DIFFICULTY = 'normal';
@@ -100,7 +103,7 @@ export class UI {
     root.addEventListener('click', ev => this.click(ev));
     root.addEventListener('change', ev => this.pickJob(ev));
     root.addEventListener('input', ev => this.input(ev));
-    this.mouse(); this.keys(); this.reorder(); this.draw();
+    this.mouse(); this.keys(); this.reorder(); this.slider(); this.draw();
   }
   private seed() { return Math.floor(Math.random() * 2 ** 31); }
   /** Saved colonies, the one last played first. */
@@ -158,7 +161,7 @@ export class UI {
   }
   private keys() {
     window.addEventListener('keydown', ev => {
-      if (ev.ctrlKey || ev.metaKey || ev.altKey || (ev.target as HTMLElement).tagName.match(/INPUT|SELECT/) && ev.key !== 'Escape') return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || (ev.target as HTMLElement).tagName.match(/INPUT|SELECT/) && (ev.target as HTMLElement).id !== 'speed' && ev.key !== 'Escape') return;
       const k = ev.key.toLowerCase();
       if (k === 'escape') { this.cancel(); return; }
       if (this.sheet === 'title' || this.g.choice) return;
@@ -257,19 +260,31 @@ export class UI {
   // ---- time ----
   /** Time waits while something covers the map or asks for an answer. */
   private held() { return !!this.sheet || !!this.g.choice || this.g.phase !== 'play'; }
-  setSpeed(n: number) {
+  setSpeed(n: number, quiet = false) {
     if (this.g.phase !== 'play') return;
-    this.speed = n; if (n) { this.prefs.speed = n; this.savePrefs(); this.troubles().forEach(([k]) => this.told.set(k, clock(this.g))); } else this.save();
-    this.sound.play('click'); this.draw();
+    this.speed = n; if (n) { this.prefs.speed = n; this.savePrefs(); this.troubles().forEach(([k]) => this.told.set(k, clock(this.g))); } else if (!quiet) this.save();
+    if (!quiet) this.sound.play('click'); this.draw();
+  }
+  /** The bar for the speed: time follows while it is dragged, and it settles where the speed is when let go. */
+  private slider() {
+    const bar = (ev: Event) => ((ev.target as HTMLElement).id === 'speed' ? ev.target as HTMLInputElement : null);
+    this.root.addEventListener('pointerdown', ev => { if (bar(ev)) this.sliding = true; });
+    this.root.addEventListener('input', ev => { const b = bar(ev); if (b) { const n = speedAt(Number(b.value)); if (n !== this.speed) this.setSpeed(n, true); } });
+    this.root.addEventListener('keydown', ev => {
+      const b = bar(ev), by = ['ArrowRight', 'ArrowUp'].includes(ev.key) ? 1 : ['ArrowLeft', 'ArrowDown'].includes(ev.key) ? -1 : 0; if (!b || !by) return;
+      ev.preventDefault(); this.setSpeed(Math.max(0, Math.min(4, by > 0 ? Math.floor(this.speed) + 1 : Math.ceil(this.speed) - 1)));
+    });
+    const drop = () => { if (!this.sliding) return; this.sliding = false; this.setSpeed(this.speed); };
+    window.addEventListener('pointerup', drop); window.addEventListener('pointercancel', drop);
   }
   /** Called for every picture drawn, with the seconds since the last one. */
   tick(dt: number) {
     const on = this.g.phase === 'play' && this.sheet !== 'title', go = on && this.speed > 0 && !this.held();
     // The sun follows the clock, unless days pass so fast that it would flicker.
     this.scene.hour = !on ? undefined : this.speed > 1 ? null : this.g.hour + Math.min(1, this.part);
-    this.scene.pace = !on ? 1 : go ? SPEEDS[this.speed].pace : 0;
+    this.scene.pace = !on ? 1 : go ? paceOf(this.speed) : 0;
     if (!go) return;
-    dt = Math.min(dt, 0.5); this.part += dt / SPEEDS[this.speed].secs; this.stale += dt; this.unsaved += dt;
+    dt = Math.min(dt, 0.5); this.part += dt / secsOf(this.speed); this.stale += dt; this.unsaved += dt;
     let fresh = false;
     while (this.part >= 1 && this.speed && !this.held()) { this.part--; fresh = this.hour() || fresh; }
     this.scene.walkers.part = Math.min(1, this.part);
@@ -454,6 +469,7 @@ export class UI {
     else if (g.phase === 'landing') html = this.landing();
     else html = this.top() + this.palette() + this.side() + this.guide() + this.dock() + (this.found && !this.sheet && !g.choice && g.phase === 'play' ? discovery(g, this.found.tech, this.root.querySelector('.found') ? this.found.from : (this.found.from = (performance.now() - this.found.at) / 1000), this.pictures()) : '') + this.overlay();
     patch(this.root, html + `<div id="toast" role="status" class="${this.toast ? 'on' : ''}">${esc(this.toast)}</div>`);
+    const bar = this.root.querySelector<HTMLInputElement>('#speed'); if (bar && !this.sliding) bar.value = String(this.speed);
     document.body.classList.toggle('placing', !!this.placing);
     document.body.classList.toggle('guided', early(g));
     keep.forEach(([id, y, left]) => { const x = this.root.querySelector(`[data-scroll="${id}"]`); if (x) { x.scrollTop = y; x.scrollLeft = left; } });
@@ -655,7 +671,7 @@ export class UI {
       ${b('open:earth', 'earth', 'Earth', wait ? 'Window in ' + wait + ' mo' : 'Good time now', !wait)}
       ${b('open:log', 'log', 'Log', g.ships.length ? 'Ship in ' + span(Math.min(...g.ships.map(s => s.due)) - clock(g)) : 'Goals too')}
       ${b('open:menu', 'menu', 'Menu', 'Sound, help')}
-      <div class="turn" role="group" aria-label="Speed of time">${SPEEDS.map((s, i) => `<button data-do="speed:${i}" aria-pressed="${this.speed === i}" title="${s.name} (${i || 'Space'})${i ? `: a month in ${s.secs < 0.1 ? n0(s.secs * 720) + ' seconds' : n0(s.secs * 12) + ' minutes'}` : ''}">${ICON[s.icon]}<span>${s.name}</span></button>`).join('')}</div></div></footer>`;
+      <div class="turn" role="group" aria-label="Speed of time"><input type="range" id="speed" min="0" max="4" step="0.05" value="2" aria-label="Speed of time" aria-valuetext="${speedText(this.speed)}" title="${speedText(this.speed)}">${SPEEDS.map((s, i) => `<button data-do="speed:${i}" aria-pressed="${Math.round(this.speed) === i}" title="${speedText(i)} (${i || 'Space'})">${s.name}</button>`).join('')}</div></div></footer>`;
   }
   private frame(title: string, body: string, wide = false) {
     const step = stepOf(this.g);
@@ -734,7 +750,7 @@ export class UI {
   }
   private help() {
     return `<p>Grow a landing party of four into a colony of ${GOAL_PEOPLE} that needs nothing from Earth. </p>
-      <h3>Time</h3><p>Time runs while you play, in four speeds: a month on Mars takes 12 minutes at <b>slow</b>, 3 minutes at <b>normal</b>, 45 seconds at <b>fast</b> and 11 seconds at <b>extra fast</b>. While it is <b>paused</b> you can look around, place buildings and give orders, but nothing happens until time starts again. Time also waits while a panel or a question fills the screen, and it pauses by itself for important news. You can switch that off in the menu.</p>
+      <h3>Time</h3><p>Time runs while you play. Slide the bar at the bottom to set how fast, or click a word below it: a month on Mars takes 12 minutes at <b>slow</b>, 3 minutes at <b>normal</b>, 45 seconds at <b>fast</b> and 11 seconds at <b>extra fast</b>. Anything in between works too. While it is <b>paused</b> you can look around, place buildings and give orders, but nothing happens until time starts again. Time also waits while a panel or a question fills the screen, and it pauses by itself for important news. You can switch that off in the menu.</p>
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is how much it changes in a month at today's pace.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so set up your air dome, and a habitat inside it, early on. An ore mine keeps you building.</p>
       <h3>Air domes</h3><p>A dome has a square in the middle and free ground around it: 6 tiles in a small one, 18 in a medium one, 54 in a large one, over 100 in an extra large one. Passages join domes that stand near each other. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take room. Your first small dome is free. Large, extra large and huge ones each need research. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
