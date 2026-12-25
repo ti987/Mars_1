@@ -16,13 +16,13 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What the player can do. Each check returns '' when allowed, else the reason.
-import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor, usual } from './data';
+import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DIFFICULTY, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor, usual } from './data';
 import { crewOf, cropOf } from './economy';
 import { Building, Game, REACH, Ship, Tile, buildingAt, cover, domeGround, domeOver, domeSize, has, layout, running, say, share, tilesOf, touch, lastInLine, queue } from './state';
 import { fixing, muster, pour, units } from './robots';
 import { Hex, apart, around, cheapest, footprint, key, neighbours, within } from './hex';
 import { dateText } from './orbits';
-import { flight } from './transfer';
+import { Flight, flight } from './transfer';
 import { mixedSkills, recruit } from './people';
 
 /** Work to blow up a dome that came as a kit. */
@@ -266,14 +266,18 @@ export const teamSize = (t: Team) => SKILL_ORDER.reduce((n, s) => n + (t[s] || 0
 export const SPARE_PRICE = 1;
 /** How far ahead a ship can be booked. */
 export const AHEAD = 30;
+/** What a ship can carry on this flight, on this level. */
+export const loadOf = (g: Game, f: Flight) => Math.floor(f.cargo * DIFFICULTY[g.difficulty].load);
+/** What one lot costs on this level. */
+export const priceOf = (g: Game, c: CargoId) => Math.max(1, Math.round(CARGO[c].price * DIFFICULTY[g.difficulty].prices));
 export function shipCost(g: Game, m: Manifest, spare = 0) {
-  let mass = spare, price = SHIP_PRICE * (has(g, 'fuel') ? 0.67 : 1) + spare * SPARE_PRICE;
-  for (const c of Object.keys(m) as CargoId[]) { mass += CARGO[c].mass * m[c]!; price += CARGO[c].price * m[c]!; }
+  let mass = spare, price = SHIP_PRICE * DIFFICULTY[g.difficulty].prices * (has(g, 'fuel') ? 0.67 : 1) + spare * SPARE_PRICE;
+  for (const c of Object.keys(m) as CargoId[]) { mass += CARGO[c].mass * m[c]!; price += priceOf(g, c) * m[c]!; }
   return { mass, price: Math.round(price) };
 }
 export function canLaunch(g: Game, depart: number, months: number, m: Manifest, spare = 0): string {
   if (depart < g.turn || depart > g.turn + AHEAD) return 'Pick a month from now on';
-  const c = shipCost(g, m, spare), most = flight(depart, months).cargo;
+  const c = shipCost(g, m, spare), most = loadOf(g, flight(depart, months));
   if (most <= 0) return 'No ship can make that flight';
   if (c.mass <= spare) return 'The ship is empty';
   if (c.mass > most) return 'Too heavy for this flight';

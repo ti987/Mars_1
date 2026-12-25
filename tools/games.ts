@@ -26,7 +26,7 @@ import { choose, current } from '../src/sim/events';
 declare const process: { exitCode: number; argv: string[] };
 let bad = 0, n = 0;
 const ok = (name: string, pass: boolean, got?: unknown) => { if (!pass) { bad++; console.log('FAIL', name, got ?? ''); } };
-const started = (seed: number) => { const g = newGame(seed); botLand(g); return g; };
+const started = (seed: number) => { const g = newGame(seed, seed % 2 ? 'normal' : 'easy'); botLand(g); return g; };
 
 // Forecast equals result, and no store leaves its limits, over whole games with random play
 for (const seed of process.argv.slice(2).map(Number)) {

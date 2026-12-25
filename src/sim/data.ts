@@ -242,10 +242,18 @@ export const roomFor = (t: BuildingId, size: number) => (t === 'dome' ? 4 : 2) +
 /** Months of work in their own field to reach ranks 2 and 3. */
 export const RANK_MONTHS = [0, 0, 18, 48];
 
-export interface Difficulty { name: string; desc: string; trouble: number; funds: number; stores: number }
+/** What makes a level easier or harder: all of them factors. Tuned with tools/sweep.mjs, see CLAUDE.md. */
+export interface Difficulty {
+  name: string; desc: string;
+  trouble: number;          // storms, breakdowns, bad events
+  funds: number;            // the first money, and what comes in each month
+  stores: number;           // what the lander brings
+  load: number;             // what a ship can carry
+  prices: number;           // ships and what they carry
+}
 export const DIFFICULTY: Record<'easy' | 'normal' | 'hard', Difficulty> = {
-  easy: { name: 'Calm', desc: 'More money and stores, fewer accidents.', trouble: 0.5, funds: 1.3, stores: 1.4 },
-  normal: { name: 'Standard', desc: 'The intended challenge.', trouble: 1, funds: 1, stores: 1 },
-  hard: { name: 'Harsh', desc: 'Thin budgets, long storms, frequent breakdowns.', trouble: 1.9, funds: 0.75, stores: 0.75 },
+  easy: { name: 'Calm', desc: 'More money and stores, cheaper ships that carry more, fewer accidents.', trouble: 0.5, funds: 1.3, stores: 1.4, load: 1, prices: 1 },
+  normal: { name: 'Standard', desc: 'The intended challenge.', trouble: 1, funds: 0.92, stores: 0.85, load: 0.85, prices: 1.2 },
+  hard: { name: 'Harsh', desc: 'Dear ships that carry little, thin budgets, long storms, frequent breakdowns.', trouble: 1.9, funds: 0.85, stores: 0.7, load: 0.75, prices: 1.25 },
 };
 export const GOAL_PEOPLE = 100, GOAL_MONTHS = 6;

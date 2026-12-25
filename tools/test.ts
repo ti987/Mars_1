@@ -19,11 +19,11 @@
 import { cubes, homes, lying, materials, stepCost, units, vigour, walk, watched, pour, BATTERY } from '../src/sim/robots';
 import { advice } from '../src/sim/advice';
 import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
-import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, keep, buildRoad, routeRoad, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine } from '../src/sim/actions';
+import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, keep, buildRoad, routeRoad, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine, loadOf, shipCost } from '../src/sim/actions';
 import { dietMorale, endTurn, nextDay, nextHour } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
-import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
+import { DIFFICULTY, BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
 import { EVENTS, choose, current, maybeEvent } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
@@ -37,7 +37,7 @@ declare const process: { exitCode: number };
 let bad = 0, n = 0;
 const ok = (name: string, pass: boolean, got?: unknown) => { n++; if (!pass) { bad++; console.log('FAIL', name, got ?? ''); } };
 const spot = (g: Game, t: BuildingId, size?: number) => { const kind = BUILDINGS[t].terrain, all = places(g, t, size), rich = (x: { q: number; r: number }) => share(g, fit(g, t, x.q, x.r, size).tiles, kind!); return kind ? all.sort((a, b) => rich(b) - rich(a))[0] : all[0]; };
-const started = (seed = 4242) => { const g = newGame(seed); botLand(g); return g; };
+const started = (seed = 4242, level: keyof typeof DIFFICULTY = 'normal') => { const g = newGame(seed, level); botLand(g); return g; };
 
 // Orbits: windows about 26 months apart, sunlight swinging about 0.83 to 1.21
 const opens = [...Array(200).keys()].filter(t => windowOpen(t) && !windowOpen(t - 1)), gaps = opens.slice(1).map((t, i) => t - opens[i]);
@@ -66,7 +66,7 @@ for (let i = 0; i < 4 && s.todo; i++) endTurn(g);
 ok('medium', s.level === 2 && !s.upgrading);
 
 // A saved game carries on exactly like the original
-const a = started(7); for (let i = 0; i < 40; i++) { botTurn(a); endTurn(a); }
+const a = started(7, 'easy'); for (let i = 0; i < 40; i++) { botTurn(a); endTurn(a); }
 const c = JSON.parse(JSON.stringify(a)) as Game;
 for (let i = 0; i < 30; i++) for (const x of [a, c]) { botTurn(x); endTurn(x); }
 ok('save replays exactly', JSON.stringify(a) === JSON.stringify(c));
@@ -94,7 +94,7 @@ const cash = k.funds;
 ok('book ahead and call off', launch(k, k.turn + 1, 8, { elec: 2 }) && cancelShip(k, k.ships[2].id) && k.funds === cash && !cancelShip(k, k.ships[1].id));
 
 // People
-const v = started(10); for (let i = 0; i < 60; i++) { botTurn(v); endTurn(v); }
+const v = started(10, 'easy'); for (let i = 0; i < 60; i++) { botTurn(v); endTurn(v); }
 const all = v.crew.map(p => p.name), jobs = economy(v).jobs, busy = Object.values(jobs).reduce<number[]>((l, x) => l.concat(x.map(p => p.id)), []);
 ok('names differ', new Set(all).size === all.length, all.length);
 ok('nobody has two jobs, children have none', new Set(busy).size === busy.length && !v.crew.some(p => p.born && busy.includes(p.id)));
@@ -145,6 +145,11 @@ for (const id of Object.keys(TROUBLES)) for (const spare of [0, 9]) for (const c
   const c = current(z)!;
   ok('trouble ' + id + ' always has a way out', c.options.some(o => o.can) && !/undefined|NaN/.test(c.text + c.options.map(o => o.label + o.note).join()) && choose(z, c.options.findIndex(o => o.can)) && !z.choice);
 }
+// Levels: ships carry less and cost more on the harder ones
+{ const at = (l: keyof typeof DIFFICULTY) => started(4, l), f = bestFlight(windowsAhead(0, 1)[0].from), [x, y, z] = (['easy', 'normal', 'hard'] as const).map(at);
+  ok('harder ships carry less', loadOf(x, f) === f.cargo && loadOf(x, f) > loadOf(y, f) && loadOf(y, f) > loadOf(z, f), [x, y, z].map(g => loadOf(g, f)));
+  ok('and cost more', shipCost(x, { crew: 5, mech: 2 }).price < shipCost(y, { crew: 5, mech: 2 }).price && shipCost(y, { crew: 5, mech: 2 }).price < shipCost(z, { crew: 5, mech: 2 }).price); z.funds = 999;
+  const extra = loadOf(z, f) + 1; ok('the limit counts at launch', !canLaunch(z, f.depart, f.months, { mech: 1 }, loadOf(z, f) - 2) && canLaunch(z, f.depart, f.months, { mech: 1 }, extra - 2).startsWith('Too heavy')); }
 // The guide: someone who does just what it says, on ordinary sites with ice and ore near
 let calm = 0; const trips: string[] = [];
 for (const d of ['easy', 'normal', 'hard'] as const) for (let i = 0; i < 12; i++) {

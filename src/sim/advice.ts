@@ -20,7 +20,7 @@ import { BUILDINGS, CARGO, CROPS, ROBOT_MAX, TECH_ORDER, roomFor } from './data'
 import { Game, running } from './state';
 import { Economy, fits } from './economy';
 import { fixing, openSites } from './robots';
-import { buildCost, canResearch, plots } from './actions';
+import { buildCost, canResearch, loadOf, plots } from './actions';
 import { stormSeason } from './orbits';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
 
@@ -58,7 +58,7 @@ export function advice(g: Game, e: Economy): Advice[] {
     const later = g.buildings.filter(b => b.todo > 0 && BUILDINGS[b.type].housing).length;
     out.push({ tone: 'warn', text: coming + ' people arrive in ' + plural(soon, 'month') + ', but there is room for ' + room + (later ? ' until the new homes are done.' : '. ' + home), open: 'build' });
   }
-  if (windowOpen(g.turn)) out.push({ tone: 'info', text: 'A good time to launch: ships leaving now carry up to ' + bestFlight(g.turn).cargo + ' t.', open: 'earth' });
+  if (windowOpen(g.turn)) out.push({ tone: 'info', text: 'A good time to launch: ships leaving now carry up to ' + loadOf(g, bestFlight(g.turn)) + ' t.', open: 'earth' });
   else if (monthsToWindow(g.turn) <= 3) out.push({ tone: 'info', text: 'The next good launch window opens in ' + plural(monthsToWindow(g.turn), 'month') + '.', open: 'earth' });
   const off = Object.entries(e.jobs).reduce((n, [id, list]) => { const b = g.buildings.find(x => x.id === Number(id))!; return n + list.filter(p => !fits(p, b)).length; }, 0);
   if (off >= 3 && off * 3 > e.crewUsed) out.push({ tone: 'info', text: plural(off, 'person').replace('persons', 'people') + ' working outside their field. See which skills are missing.', open: 'people' });

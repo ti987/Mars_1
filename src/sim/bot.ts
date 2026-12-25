@@ -20,6 +20,7 @@ import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TechI
 import { key } from './hex';
 import { domeOver, Building, Game, land, share, siteScore } from './state';
 import { anyPlace, fit, places, plots, setCrop, build, canBuildType, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade, moveInLine } from './actions';
+import { loadOf } from './actions';
 import { economy, needs, techLift } from './economy';
 import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -95,12 +96,13 @@ export function botTurn(g: Game) {
     if (c.startsWith('Needs')) break;             // save up for it
   }
   if (windowOpen(g.turn)) for (let n = 0; n < 6; n++) {
-    const way = bestFlight(g.turn), room = economy(g).housing - g.people - g.ships.reduce((k, s) => k + (s.cargo.crew || 0), 0) + 10;
+    const way = bestFlight(g.turn), most = loadOf(g, way), room = economy(g).housing - g.people - g.ships.reduce((k, s) => k + (s.cargo.crew || 0), 0) + 10;
     const m: Manifest = { crew: Math.max(0, Math.min(15, room)), mech: 0, elec: 0 };
-    const lots = Math.min(5, Math.floor((way.cargo - SPARE - m.crew! * 2) / 3));
+    const lots = Math.min(5, Math.floor((most - SPARE - m.crew! * 2) / 3));
     m.robot = Math.max(0, Math.min(4, 4 + Math.floor((g.people + m.crew!) / 5) - g.robots - g.ships.reduce((k, s) => k + (s.cargo.robot || 0), 0)));
     m.mech = m.elec = Math.max(0, lots - m.robot);
-    while (shipCost(g, m, SPARE).mass > way.cargo && m.robot) m.robot--;
+    while (shipCost(g, m, SPARE).mass > most && m.robot) m.robot--;
+    while (shipCost(g, m, SPARE).mass > most && m.crew) m.crew--;
     while (shipCost(g, m, SPARE).price > g.funds && m.mech! > 1) { m.mech!--; m.elec!--; }
     while (shipCost(g, m, SPARE).price > g.funds && m.robot) m.robot--;
     // Send first the skills that are short, then a mix.

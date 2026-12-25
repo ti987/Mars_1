@@ -10,6 +10,8 @@ GPL v3 or later, like Orbits: start each new source file with the same notice.
 - `npm test`: rule checks in Node, `test.ts` and twelve whole games (`games.ts`) side by side (about a minute).
 - `npm run balance [games] [easy|normal|hard]`: a rule-following bot plays whole
   games. Add `-- --trace` to print one. Run the three levels in parallel.
+- `node tools/sweep.mjs LEVEL 0-20 ['{"now":{},"x":{"prices":1.3}}']`: win rates, four games at a time, also with other
+  settings of `DIFFICULTY`. Use 20 games or more: five say little.
 - `npm run play-test [-- FOLDER]`: plays the built game in headless Chromium with
   real clicks, checks the music signal, saves screenshots in FOLDER. Needs
   Playwright, which is not a dependency (set `NODE_PATH` to where it is). About 1 minute.
@@ -189,12 +191,16 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     cost. Shops: `shop` (Machining) and `fab` (Electronics, needs Machining); the goal needs both.
   - Wind turbine: 5 power, 2-2.5 times that in a storm.
 - Parts come only from Earth until Machining and Electronics: that is the dependence to escape.
+- Balance goal (0.17.0, the user's): the bot wins 5 of 5 on Calm, 3 of 5 on Standard, 1 of 5 on Harsh. Measured: Calm 10 of 10,
+  Standard 28 of 50, Harsh 12 of 50 (30 of each 50 on seeds not used for tuning). `load` and `prices` are factors per level:
+  always go through `loadOf()`, `priceOf()` and `shipCost()`. `prices` against `funds` decides nearly everything, with a sharp
+  edge: Standard goes from 9 to 3 wins in 10 between `funds` 0.93 and 0.90, as the bot then lands 14 people it cannot feed around
+  month 26. `load` and `stores` hardly matter to it. `trouble` also changes storms, which the user wants as they are.
 - Balance with 0.5.0, same runs: Calm 24 (month 84), Standard 24 (107), Harsh 24 (133).
 - Ares 2 (6 people) always lands in month 6, to give the opening a deadline.
 - Life support is staffed and powered first (`priority` in `data.ts`).
 - Balance with 0.3.0, same runs: Calm 24 (month 85), Standard 24 (87), Harsh 23 (117).
 - Balance with 0.2.0, same runs: Calm won 24 (month 85), Standard 24 (95), Harsh 23 (110).
-  The user has put balance off until later.
 - Balance when 0.1.0 was made (24 bot games per level): Calm won 24, median month 83;
   Standard won 24, month 97; Harsh won 21, month 119. Doing nothing loses by month 15.
 

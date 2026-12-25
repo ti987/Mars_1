@@ -18,7 +18,7 @@
 import { LEAK, SIZE, SIZE_CREW, SIZE_OUT, SIZE_POWER, TILES, sizesOf, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, queue, running, waitsForDome, share, siteScore, sizedName, tilesOf } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, leads, outputFactor, powerOf, techLift } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, moveInLine, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade, buildRoad, routeRoad, keep } from '../sim/actions';
+import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, moveInLine, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade, buildRoad, routeRoad, keep, loadOf, priceOf } from '../sim/actions';
 import { MILESTONE_LIST, Report, income, nextHour, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { DAYS, clock, dateText, dayText } from '../sim/orbits';
@@ -408,7 +408,7 @@ export class UI {
     }
   }
   private tooHeavy(m: Manifest, spare: number): boolean {
-    if (shipCost(this.g, m, spare).mass <= flight(this.plan.depart, this.plan.months).cargo) return false;
+    if (shipCost(this.g, m, spare).mass <= loadOf(this.g, flight(this.plan.depart, this.plan.months))) return false;
     this.say('That would be too heavy for this flight.'); return true;
   }
   private lots(c: CargoId, d: number) {
@@ -700,22 +700,22 @@ export class UI {
       ${g.lost.length ? `<h3>Remembered</h3><p>${g.lost.map(p => esc(p.name) + ' (' + dateText(p.turn) + ')').join(', ')}</p>` : ''}`;
   }
   private earth() {
-    const g = this.g, { depart, months: len } = this.plan, f = flight(depart, len), best = bestFlight(depart), c = shipCost(g, this.cargo, this.spare), now = depart === g.turn, why = canLaunch(g, depart, len, this.cargo, this.spare);
+    const g = this.g, { depart, months: len } = this.plan, f = flight(depart, len), best = bestFlight(depart), most = loadOf(g, f), c = shipCost(g, this.cargo, this.spare), now = depart === g.turn, why = canLaunch(g, depart, len, this.cargo, this.spare);
     const step = (go: string, label: string, value: string, a: boolean, z: boolean) => `<div class="step"><span>${label}</span><button data-do="${go}:-1" aria-label="${label}: earlier or shorter" ${a ? '' : 'aria-disabled="true"'}>−</button><b>${value}</b><button data-do="${go}:1" aria-label="${label}: later or longer" ${z ? '' : 'aria-disabled="true"'}>+</button></div>`;
     const count = (less: string, more: string, name: string, sub: string, n: number) => `<tr><th>${name}<small>${sub}</small></th><td><button data-do="${less}" aria-label="Fewer ${name}">−</button><b>${n}</b><button data-do="${more}" aria-label="More ${name}">+</button></td></tr>`;
     const going = g.ships.map(s => `<li><b>${s.name}</b> ${(Object.keys(s.cargo) as CargoId[]).map(k => s.cargo[k] + ' ' + CARGO[k].name.toLowerCase()).concat(s.spare ? s.spare + ' t spare fuel' : []).join(', ')}<small>${s.left > g.turn ? `leaves ${dateText(s.left)}, lands ${dateText(s.due)} <button data-do="calloff:${s.id}">Call off, ${s.paid} M back</button>` : 'lands ' + dateText(s.due) + ', in ' + span(s.due - clock(g)) + (s.due === s.left + s.months ? '' : s.due > s.left + s.months ? ', later than planned' : ', earlier than planned') + (s.hard ? ', with little fuel to land' : '')}</small>${s.aboard.length ? `<small>${s.aboard.map(p => esc(p.name) + ', ' + SKILLS[p.skill!].name.toLowerCase()).join('; ')}</small>` : ''}</li>`).join('');
     const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0), onWay = (s: SkillId) => g.ships.reduce((n, x) => n + countSkill(x.aboard, s), 0);
     return `<div class="earth"><div><h3>1. Choose a flight</h3>${flightChart(g, depart, len)}
       <div class="steps">${step('when', 'Leave', now ? 'Now' : dateText(depart), depart > g.turn, depart < g.turn + AHEAD)}${step('long', 'Flight', months(len), len > FLIGHT_MIN, len < FLIGHT_MAX)}</div>
-      ${f.cargo ? `<p class="flight"><b>${f.cargo} t</b> of cargo, landing ${dateText(depart + len)}. It leaves Earth ${f.out.toFixed(1)} km/s faster than it needs to escape, and meets Mars at ${f.arrive.toFixed(1)} km/s. Passengers land at ${landingHealth(len)}% health.</p>` : '<p class="flight warn">No ship has the fuel for this one. Pick a lit square.</p>'}
-      ${best.cargo && best.months !== len ? `<button data-do="best">Most cargo this month: ${best.cargo} t in ${best.months} months</button>` : ''}
+      ${f.cargo ? `<p class="flight"><b>${most} t</b> of cargo, landing ${dateText(depart + len)}. It leaves Earth ${f.out.toFixed(1)} km/s faster than it needs to escape, and meets Mars at ${f.arrive.toFixed(1)} km/s. Passengers land at ${landingHealth(len)}% health.</p>` : '<p class="flight warn">No ship has the fuel for this one. Pick a lit square.</p>'}
+      ${best.cargo && best.months !== len ? `<button data-do="best">Most cargo this month: ${loadOf(g, best)} t in ${best.months} months</button>` : ''}
       ${orbitMap(g, f)}
-      <h3>Good windows ahead</h3><table class="ahead"><tr><th>Leave</th><th>Most cargo</th><th>In ${QUICK} months or less</th></tr>${windowsAhead(g.turn, 5).map(w => `<tr><td>${w.from === g.turn ? 'Now' : dateText(w.from)}${w.to > w.from ? ' to ' + dateText(w.to) : ''}</td><td>${w.most} t</td><td>${w.quick ? w.quick + ' t' : 'none'}</td></tr>`).join('')}</table>
+      <h3>Good windows ahead</h3><table class="ahead"><tr><th>Leave</th><th>Most cargo</th><th>In ${QUICK} months or less</th></tr>${windowsAhead(g.turn, 5).map(w => ({ ...w, most: Math.floor(w.most * DIFFICULTY[g.difficulty].load), quick: Math.floor(w.quick * DIFFICULTY[g.difficulty].load) })).map(w => `<tr><td>${w.from === g.turn ? 'Now' : dateText(w.from)}${w.to > w.from ? ' to ' + dateText(w.to) : ''}</td><td>${w.most} t</td><td>${w.quick ? w.quick + ' t' : 'none'}</td></tr>`).join('')}</table>
       <p>Mars' orbit is a stretched circle. Quick flights carry far more in the years when Mars is on the near side of it.</p>${going ? `<h3>Ships</h3><ul class="going">${going}</ul>` : ''}</div>
-      <div><h3>2. Load the ship</h3><div class="work ${c.mass > f.cargo ? 'bad' : ''}"><i style="width:${f.cargo ? Math.min(100, 100 * c.mass / f.cargo) : 0}%"></i><span>${c.mass} of ${f.cargo} t</span></div>
-      <p>Colonists, ${CARGO.crew.price} M and ${CARGO.crew.mass} t each. Homes: ${this.e.housing}, people here or coming: ${g.people + coming}.</p>
+      <div><h3>2. Load the ship</h3><div class="work ${c.mass > most ? 'bad' : ''}"><i style="width:${most ? Math.min(100, 100 * c.mass / most) : 0}%"></i><span>${c.mass} of ${most} t</span></div>
+      <p>Colonists, ${priceOf(g, 'crew')} M and ${CARGO.crew.mass} t each. Homes: ${this.e.housing}, people here or coming: ${g.people + coming}.</p>
       <table>${SKILL_ORDER.map(k => { const have = countSkill(g.crew, k) + onWay(k), jobs = jobsFor(g, k); return count('drop:' + k, 'hire:' + k, SKILLS[k].many, SKILLS[k].at.length ? `${have} here or coming, ${jobs} ${jobs === 1 ? 'job' : 'jobs'}` : `${have} here or coming`, this.team[k] || 0); }).join('')}
-      ${CARGO_ORDER.filter(k => k !== 'crew').map(k => count('less:' + k, 'more:' + k, CARGO[k].name, `${k === 'robot' ? g.robots + g.ships.reduce((n, s) => n + (s.cargo.robot || 0), 0) + ' here or coming, ' : ''}${CARGO[k].lot} for ${CARGO[k].price} M, ${CARGO[k].mass} t`, (this.cargo[k] || 0) * CARGO[k].lot)).join('')}${count('spare:-1', 'spare:1', 'Spare fuel', `1 t for ${SPARE_PRICE} M, for trouble on the way`, this.spare)}</table>
+      ${CARGO_ORDER.filter(k => k !== 'crew').map(k => count('less:' + k, 'more:' + k, CARGO[k].name, `${k === 'robot' ? g.robots + g.ships.reduce((n, s) => n + (s.cargo.robot || 0), 0) + ' here or coming, ' : ''}${CARGO[k].lot} for ${priceOf(g, k)} M, ${CARGO[k].mass} t`, (this.cargo[k] || 0) * CARGO[k].lot)).join('')}${count('spare:-1', 'spare:1', 'Spare fuel', `1 t for ${SPARE_PRICE} M, for trouble on the way`, this.spare)}</table>
       ${this.spare < 3 && c.mass > this.spare ? '<p class="info">Three or four tonnes of spare fuel fix most trouble. What is left on landing becomes oxygen.</p>' : ''}
       <button class="go" data-do="launch" ${why ? `aria-disabled="true" title="${why}"` : ''}>${now ? 'Launch' : 'Book'} for ${c.price} M <small>of ${n0(g.funds)} M</small></button>${why ? `<p class="info">${why}.</p>` : now ? '' : '<p class="info">You pay now, and can call it off until it leaves.</p>'}</div></div>`;
   }

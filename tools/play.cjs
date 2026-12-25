@@ -200,6 +200,8 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await on('demolish'); ok('taking down can be stopped', await state(() => mars.ui.g.buildings.some(b => b.down)) && !!await p.$('[data-do="keep"]')); await on('keep'); ok('and it stays', await state(() => !mars.ui.g.buildings.some(b => b.down)));
   await state(() => { const u = mars.ui, g = u.g, t = Object.values(g.tiles).find(t => !mars.canPlace(g, 'solar', t.q, t.r, 1)); g.heaps.push({ id: 9999, q: t.q, r: t.r, out: { metals: 12, food: 7 } }); u.selected = t; u.changed(); u.draw(); });
   ok('goods on the ground have a card', (await p.textContent('.card.side')).includes('Goods on the ground')); if (shots) await p.screenshot({ path: shots + '/heap390.png' });
+  await state(() => { mars.ui.selected = null; mars.ui.draw(); }); await on('open:earth');
+  ok('the flight chart says what ships carry on this level', await state(() => { const load = Number(document.querySelector('.flight b').textContent.split(' ')[0]), at = document.querySelector(`[data-do="flight:${mars.ui.plan.depart}_${mars.ui.plan.months}"] title`); return load > 0 && at.textContent.endsWith(`: ${load} t`); })); await on('close');
   const levels = await music;
   ok('music is heard and does not clip', Object.values(levels).every(l => l.peak < 1 && l.rms > 0.02 && l.silentSec < 1), levels);
   ok('no errors', !errors.length, errors);

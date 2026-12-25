@@ -17,6 +17,7 @@
 
 // Earth, Mars and the ships between them, seen from above the Sun's north pole,
 // and the chart of what a ship can carry for each month and length of flight.
+import { loadOf } from '../sim/actions';
 import { Game } from '../sim/state';
 import { clock, EARTH, MARS, dateText, daysAt, position } from '../sim/orbits';
 import { drift, legsOf, shipAt } from '../sim/trouble';
@@ -63,12 +64,12 @@ export function flightChart(g: Game, depart: number, months: number): string {
     const t = g.turn + c;
     for (let r = 0; r < rows; r++) {
       const f = flight(t, FLIGHT_MIN + r), x = X + c * W, y = Y + r * H;
-      if (f.cargo) cells.push(`<rect data-do="flight:${t}_${f.months}" x="${x}" y="${y}" width="${W - 2}" height="${H - 2}" rx="2" fill="${shade(f.cargo)}"><title>Leave ${dateText(t)}, ${f.months} months: ${f.cargo} t</title></rect>`);
+      if (loadOf(g, f)) cells.push(`<rect data-do="flight:${t}_${f.months}" x="${x}" y="${y}" width="${W - 2}" height="${H - 2}" rx="2" fill="${shade(loadOf(g, f))}"><title>Leave ${dateText(t)}, ${f.months} months: ${loadOf(g, f)} t</title></rect>`);
       else cells.push(`<rect class="none" x="${x}" y="${y}" width="${W - 2}" height="${H - 2}" rx="2"/>`);
     }
     // Name the best month of each window.
     if (windowOpen(t) && [-2, -1, 1, 2].every(d => !windowOpen(t + d) || t + d < g.turn || bestFlight(t + d).cargo < bestFlight(t).cargo || (bestFlight(t + d).cargo === bestFlight(t).cargo && d > 0)))
-      top.push(`<text x="${Math.max(X + 16, Math.min(X + cols * W - 34, x0(c)))}" y="12" text-anchor="middle">${bestFlight(t).cargo} t</text>`);
+      top.push(`<text x="${Math.max(X + 16, Math.min(X + cols * W - 34, x0(c)))}" y="12" text-anchor="middle">${loadOf(g, bestFlight(t))} t</text>`);
   }
   function x0(c: number) { return X + c * W + W / 2 - 1; }
   const month = (c: number, anchor: string) => `<text x="${x0(c)}" y="${Y + rows * H + 14}" text-anchor="${anchor}">${c ? dateText(g.turn + c) : 'Now'}</text>`;
