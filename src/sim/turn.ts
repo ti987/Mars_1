@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, ROBOT_WORK, STOCKS, Stock, roomFor, TECHS, TechId } from './data';
-import { domeOver, indoors, Building, Game, Ship, has, nameOf, running, say } from './state';
+import { Building, Game, Ship, has, nameOf, queue, running, say, waitsForDome } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { DAYS, stormSeason } from './orbits';
@@ -111,12 +111,12 @@ export function nextDay(g: Game): Report {
 
   for (const b of g.buildings) if (b.grow && e.run[b.id]?.why === 'New crop growing' && (b.grow = b.grow - part < 1e-6 ? 0 : b.grow - part) === 0) say(g, `The ${CROPS[cropOf(b)].name.toLowerCase()} are ready to harvest.`, 'good');
 
-  // Construction: finish things in the order they were started.
+  // Construction, in the order of the queue.
   let work = e.work * part;
   const each = ROBOT_WORK * e.productivity * part;
-  for (const b of g.buildings) {
-    if (b.todo <= 0 || work <= 0) continue;
-    if (indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0) continue;      // the dome comes first
+  for (const b of queue(g)) {
+    if (work <= 0) break;
+    if (waitsForDome(g, b)) continue;
     const put = Math.min(work, b.todo, roomFor(b.type, b.level) * each);
     b.todo -= put; work -= put;
     if (b.todo < 0.001) {

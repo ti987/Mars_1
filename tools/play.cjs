@@ -113,6 +113,12 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await on('speed:4'); await p.waitForTimeout(2000); const d2 = await day(); ok('extra fast is faster', d2 - d1 >= 10, d2 - d1); if (shots) await p.screenshot({ path: shots + '/running.png' });
   await on('open:log'); const d3 = await day(); await p.waitForTimeout(600); ok('time waits behind a panel', await day() === d3); await on('close');
   await on('speed:0'); const d4 = await day(); await p.waitForTimeout(600); ok('pause stops it', await day() === d4);
+  { const line = () => p.$$eval('.queue [data-grip]', l => l.map(x => x.dataset.grip)), before = await line();
+    const box = async i => (await (await p.$$('.queue li'))[i].boundingBox()), from = await box(2), to = await box(0);
+    await p.mouse.move(from.x + 14, from.y + 14); await p.mouse.down(); await p.mouse.move(to.x + 14, to.y + 20, { steps: 4 }); await p.mouse.move(to.x + 14, to.y + 3, { steps: 3 }); if (shots) await p.screenshot({ path: shots + '/queue.png' }); await p.mouse.up();
+    ok('dragging changes the order', (await line()).join() === [before[2], before[0], before[1], ...before.slice(3)].join(), before + ' > ' + await line());
+    await p.focus(`[data-grip="${before[2]}"]`); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); ok('so do the arrow keys', (await line()).join() === before.join());
+    ok('every site has a bar', await state(() => { const s = mars.scene, g = mars.ui.g; return g.buildings.every(b => !!s.shown.get(b.id).bar === b.todo > 0) && g.buildings.some(b => b.todo > 0); })); }
   await days(210 - d4);
   ok('months pass, Ares 2 lands', await state(() => mars.ui.g.turn >= 6 && mars.ui.g.people === 10), await state(() => [mars.ui.g.turn, mars.ui.g.people]));
   await state(() => { mars.ui.g.choice = null; mars.ui.g.turn = 18; mars.ui.g.funds = 200; mars.ui.changed(); mars.ui.draw(); });

@@ -89,6 +89,10 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   start, more from Earth (cargo `robot`) or, late on purpose, the `robofab`. `economy()` hands them out:
   `sites` (robots per building site) and `bosses`. One person is kept free for it while something is
   being built, except from life support. Old saves get robots in `migrate()`.
+- Building queue (0.14.0): `b.line` is the place in line while `b.todo > 0`; read it through `queue(g)`, change it
+  with `moveInLine()`. New sites and extensions join the end; a room waits for its dome whatever its place.
+  Screen: `queueList()` in the side panel (drag, or arrow keys on the grip) and "Build this first" on the card.
+  Bars over the sites: `progress()` in `scene.ts`, sprites of fixed screen size.
 - `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
   domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
 - `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and

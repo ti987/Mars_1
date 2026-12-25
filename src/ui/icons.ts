@@ -34,6 +34,7 @@ export const ICON: Record<string, string> = {
   log: svg('<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>'),
   menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
   turn: svg('<path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v5h-5"/>'),
+  grip: svg('<path d="M5 8h14M5 12h14M5 16h14"/>'),
   pause: svg('<path d="M8 5v14M16 5v14" stroke-width="3"/>'),
   speed1: svg('<path d="M8 6l8 6-8 6z"/>'),
   speed2: svg('<path d="M8 5l9 7-9 7z" fill="currentColor"/>'),
