@@ -215,9 +215,10 @@ const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
     k.box('grey', 1.2, 0.1, 0.4, [-0.4, 0, 0.62]); robot(k, -0.15, 0.1, 0.62, 0.9); robot(k, -0.7, 0.1, 0.62, 0.9);
   },
   depot(k) {
-    for (const [x, z] of [[-0.6, -0.5], [0.6, -0.5]]) k.cyl('hull', 0.48, 0.48, 1.0, [x, 0, z]).dome('hull', 0.48, [x, 1.0, z], 0.45).ring('trim', 0.485, 0.03, [x, 0.75, z]);
-    for (const [x, y, z, m] of [[-0.8, 0, 0.55, 'trim'], [-0.15, 0, 0.6, 'grey'], [0.55, 0, 0.6, 'hull'], [-0.5, 0.36, 0.57, 'hull'], [0.2, 0.36, 0.6, 'trim']] as [number, number, number, Mat][])
-      k.box(m, 0.58, 0.35, 0.45, [x, y, z]);
+    // An open yard with lights at its corners; what lies in it are the cubes of scene.ts.
+    k.box('slab', 2.5, 0.05, 1.8, [0, 0, 0]);
+    for (const x of [-1.22, 1.22]) for (const z of [-0.87, 0.87]) k.cyl('hull', 0.05, 0.06, 1.0, [x, 0, z], undefined, 8).ball('glow', 0.08, [x, 1.04, z]).box('trim', 0.16, 0.12, 0.16, [x, 0, z]);
+    for (const z of [-0.87, 0.87]) k.box('trim', 2.44, 0.05, 0.05, [0, 0.3, z]);
   },
   pad(k) {
     k.cyl('grey', 1.5, 1.6, 0.12, [0, 0, 0], undefined, 6).cyl('dark', 1.35, 1.35, 0.03, [0, 0.12, 0], undefined, 40).ring('trim', 1.05, 0.04, [0, 0.16, 0]).ring('hull', 0.55, 0.03, [0, 0.16, 0]);
@@ -276,7 +277,7 @@ const ONE: Record<number, Spot[]> = {
 /** These are many of the same instead. */
 const MANY: Partial<Record<BuildingId, Record<number, Spot[]>>> = {
   green: { 7: [[-1.02, -0.62, 0.78, 0], [1.02, -0.62, 0.78, 0], [0, 1.15, 0.78, 0]], 10: [[-1.7, -0.95, 0.8, 0], [0.75, -1.0, 0.8, 0], [-0.75, 1.0, 0.8, 0], [1.7, 0.95, 0.8, 0]] },
-  depot: { 7: [[-1.02, -0.62, 0.78, 0], [1.02, -0.62, 0.78, 0], [0, 1.15, 0.78, 0]] },
+  depot: { 5: [[0, 0, 1.1, 0]], 7: [[0, 0, 1.4, 0]] },
   robofab: { 7: [[-0.95, 0, 0.95, Math.PI / 2], [0.95, 0, 0.95, Math.PI / 2]] },
   shop: { 7: [[-0.95, 0, 0.95, Math.PI / 2], [0.95, 0, 0.95, Math.PI / 2]] },
 };

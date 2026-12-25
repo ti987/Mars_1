@@ -18,7 +18,8 @@
 // What needs the player's attention, most urgent first.
 import { BUILDINGS, CARGO, CROPS, ROBOT_MAX, TECH_ORDER, roomFor } from './data';
 import { Game, running } from './state';
-import { Economy, fits, openSites } from './economy';
+import { Economy, fits } from './economy';
+import { openSites } from './robots';
 import { buildCost, canResearch, plots } from './actions';
 import { stormSeason } from './orbits';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';

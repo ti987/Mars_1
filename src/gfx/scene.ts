@@ -23,6 +23,8 @@ import { cropOf, Economy, economy } from '../sim/economy';
 import { Hex, around, key, middle, neighbours } from '../sim/hex';
 import { topOf, airlockModel, domeR, passageModel, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
 import { Walkers } from './walkers';
+import { cubes, lying, materials, roomIn, stores } from '../sim/robots';
+import { EDGE, GOODS } from './looks';
 import { Floor, S, Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; bar?: THREE.Sprite[]; why: string }
@@ -207,23 +209,63 @@ export class Scene {
     }
     this.shown.forEach((s, id) => { if (!live.has(id)) { this.world.remove(s.group); this.shown.delete(id); changed = true; } });
     if (changed) { this.terrain.clear(); this.makeLinks(); }
+    this.goods();
     this.walkers.sync(g, e, this.terrain, this.walks, this.doors);
     const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
     while (this.rovers.length < want) { const mesh = roverModel(); mesh.scale.setScalar(0.8); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
   }
+  private pile = new THREE.InstancedMesh(new THREE.BoxGeometry(EDGE, EDGE, EDGE).translate(0, EDGE / 2, 0), new THREE.MeshStandardMaterial({ roughness: 0.55 }), 4000);
+  private piled = '';
+  /** Cubes in the lander's yard and the depots, and at the building sites. One is 5 units, a flat one less. */
+  private goods() {
+    const g = this.g, all = lying(g), kinds = Object.keys(GOODS) as (keyof typeof GOODS)[], yards = stores(g), room = yards.reduce((n, b) => n + roomIn(b), 0) || 1;
+    // Only when the picture changes: a fifth of a cube is the least that shows.
+    const sig = kinds.map(k => Math.round(all[k]!)).join() + '|' + g.buildings.map(b => (b.type === 'hub' || b.type === 'depot' || b.got ? [b.id, b.q, b.r, b.level, b.turn, b.todo && b.got ? cubes(b.got).length + '/' + Math.ceil(b.todo / b.total * 20) : ''].join() : '')).join(';');
+    if (sig === this.piled) return;
+    this.piled = sig;
+    if (!this.pile.parent) { this.pile.castShadow = this.pile.receiveShadow = true; this.pile.frustumCulled = false; }
+    this.world.add(this.pile);
+    let n = 0; const m = new THREE.Matrix4(), c = new THREE.Color(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), STEP = EDGE + 0.02;
+    const put = (at: THREE.Object3D, x: number, y: number, z: number, kind: keyof typeof GOODS, full: number) => {
+      if (n >= 4000) return;
+      at.getWorldQuaternion(q); m.compose(at.localToWorld(p.set(x, y, z)), q, s.set(1, Math.max(0.08, full / 5), 1)); this.pile.setMatrixAt(n, m); this.pile.setColorAt(n++, c.setHex(GOODS[kind]));
+    };
+    /** A block of cubes, `wide` by `wide` on the ground. */
+    const block = (at: THREE.Object3D, x: number, y: number, z: number, wide: number, list: { kind: keyof typeof GOODS; n: number }[]) => list.forEach((u, i) => {
+      const flat = i % (wide * wide); put(at, x + (flat % wide - (wide - 1) / 2) * STEP, y + Math.floor(i / (wide * wide)) * STEP, z + (Math.floor(flat / wide) - (wide - 1) / 2) * STEP, u.kind, u.n);
+    });
+    for (const b of yards) {
+      const at = this.shown.get(b.id)?.group; if (!at) continue; at.updateWorldMatrix(true, false);
+      const part = roomIn(b) / room, wide = Math.max(2, Math.ceil(Math.sqrt(roomIn(b) / 5 / 5)));
+      kinds.forEach((k, i) => {
+        const list = cubes({ [k]: Math.round(all[k]! * part * 5) / 5 });
+        if (b.type === 'hub') { const a = Math.PI * (0.76 + i * 0.296); block(at, Math.cos(a) * 1.78, 0.06, Math.sin(a) * 1.78, 2, list); }
+        else { const gap = wide * STEP + 0.12; block(at, (i % 3 - 1) * gap, 0.1, (Math.floor(i / 3) - 0.5) * gap, wide, list); }
+      });
+    }
+    for (const b of g.buildings) if (b.todo > 0 && b.got) {
+      const at = this.shown.get(b.id)?.group; if (!at) continue; at.updateWorldMatrix(true, false);
+      // Used up while the building goes up, from the top of the pile.
+      const list = cubes(b.got), left = list.slice(0, Math.ceil(list.length * b.todo / b.total)), wide = Math.max(2, Math.ceil(Math.sqrt(list.length / 4)));
+      let x = -0.5, z = 0.3;
+      if (b.type !== 'dome') { const own = cover(b.type, { q: 0, r: 0 }, b.level, 0), mid = middle(own), far = own.map(h => ({ x: hexX(h) - hexX(mid), z: hexZ(h) - hexZ(mid) })).sort((u, v) => Math.hypot(v.x, v.z) - Math.hypot(u.x, u.z))[0], d = Math.hypot(far.x, far.z); if (d > 0.1) { x = far.x * (d + 0.4) / d; z = far.z * (d + 0.4) / d; } else { x = -0.55; z = 0.2; } }
+      block(at, x, 0.05, z, wide, left);
+    }
+    this.pile.count = n; this.pile.instanceMatrix.needsUpdate = true; if (this.pile.instanceColor) this.pile.instanceColor.needsUpdate = true;
+  }
   /** The bar over a building site: how far it is, and whether anyone is working on it. */
   private progress(s: Shown, b: Building, busy: boolean) {
     if (b.todo <= 0) { if (s.bar) { s.group.remove(...s.bar); s.bar = undefined; } return; }
-    const W = 0.062, H = 0.0085, EDGE = 0.0025, done = Math.max(0.001, 1 - b.todo / b.total);
-    // Three plain rectangles of a fixed size on the screen, just below where a warning sign goes.
+    const W = 0.062, H = 0.0085, EDGE = 0.0025, m = materials(this.g, b), done = Math.max(0.001, m.ready ? 1 - b.todo / b.total : m.here / m.all);
+    // Orange while materials come in, then blue. Three plain rectangles of a fixed size on the screen, just below where a warning sign goes.
     s.bar ||= [0xffffff, 0x10222b, 0x6db9ee].map((color, i) => {
       const x = new THREE.Sprite(new THREE.SpriteMaterial({ color, depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
       x.position.y = topOf(b.type, b.level); x.renderOrder = 6 + i; s.group.add(x); return x;
     });
     const drop = 0.03, put = (x: THREE.Sprite, w: number, h: number) => { x.scale.set(w, h, 1); x.center.set((W / 2 + (w > W ? EDGE / 2 : 0)) / w, 0.5 + drop / h); };
     put(s.bar[0], W + EDGE, H + EDGE); put(s.bar[1], W, H); put(s.bar[2], W * done, H);
-    s.bar[2].material.color.set(busy ? 0x6db9ee : 0x8d9aa1); s.bar[0].material.color.set(busy ? 0xffffff : 0xb5bec2);
+    s.bar[2].material.color.set(!m.ready ? 0xf0a63c : busy ? 0x6db9ee : 0x8d9aa1); s.bar[0].material.color.set(busy ? 0xffffff : 0xb5bec2);
   }
   /** Where a building stands: in the middle of its tiles, on level ground. */
   private spot(b: Hex & { type: BuildingId; level: number; turn: number }): THREE.Vector3 {

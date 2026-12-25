@@ -79,7 +79,7 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     month, and `nextDay()` applies a thirtieth. Ships, experience, history and the goal streak go by whole
     months. `clock(g)` is the time in months with its fraction.
   - `economy(g)` counts the stores 30 times as full, so that a day is limited by what is there that day.
-  - `ui.tick(dt)` runs the clock (`SPEEDS`: 40, 20, 8, 3 seconds a month). Time waits (`held()`) behind panels
+  - `ui.tick(dt)` runs the clock (`SPEEDS`). Time waits (`held()`) behind panels
     and questions. `scene.pace` slows or stops the map with it. A colony always opens paused.
   - `alarm()` pauses for important news, the same news once in three months (menu setting, on at first).
   - `draw()` patches the page (`src/ui/patch.ts`) and never replaces it, or clicks would get lost while
@@ -89,6 +89,15 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   start, more from Earth (cargo `robot`) or, late on purpose, the `robofab`. `economy()` hands them out:
   `sites` (robots per building site) and `bosses`. One person is kept free for it while something is
   being built, except from life support. Old saves get robots in `migrate()`.
+- Physical delays (0.15.0, the user's rules, `src/sim/robots.ts`): the step is now an hour, `nextHour()`; `dayEnds()`
+  does everything that is not robots. Normal speed is 1 second an hour (slow 2, fast 1/4, extra fast 1/16): the user
+  wants a slow game and is fine with many hours of play.
+  - `g.bots[i]`: at a building, or `gone` of `far` hours on the way `to` another, with a `load`. `WALK` tiles an hour,
+    `CARRY` cubes of `CUBE` units. A trip is never broken off. `assign()` shares robots out along the queue.
+  - Building pays at once, but `b.need` lies in the stores (`lying()`) until fetched, then `b.got` at the site. Work
+    starts when `materials().ready`, and only robots standing there count.
+  - `Walkers.follow()` draws robots from `g.bots` alone. `goods()` in `scene.ts` draws the cubes; colours are `GOODS`
+    in `looks.ts` and `--kind` in the CSS, keep them alike. `ROBOT_WORK` 2.5 is about the pace before 0.12.0.
 - Building queue (0.14.0): `b.line` is the place in line while `b.todo > 0`; read it through `queue(g)`, change it
   with `moveInLine()`. New sites and extensions join the end; a room waits for its dome whatever its place.
   Screen: `queueList()` in the side panel (drag, or arrow keys on the grip) and "Build this first" on the card.

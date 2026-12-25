@@ -77,7 +77,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 18, mech: 3, elec: 7, work: 16, power: -7, workers: 2, uses: { metals: 3 }, makes: { elec: 2.5 }, tech: 'electronics', priority: 7 },
   robofab: { name: 'Robot factory', desc: 'Builds construction robots, slowly and with great care.', group: 'Industry',
     metals: 36, mech: 10, elec: 10, work: 26, power: -8, workers: 2, uses: { metals: 4, mech: 0.5, elec: 0.5 }, robots: 0.25, tech: 'robofab', priority: 8 },
-  depot: { name: 'Depot', desc: 'Adds room for every kind of store.', group: 'Industry',
+  depot: { name: 'Depot', desc: 'Adds room for every kind of store. Robots fetch materials from the nearest one, so put it where you build.', group: 'Industry',
     metals: 12, mech: 0, elec: 0, work: 6, storage: 100, priority: 9 },
   pad: { name: 'Landing pad', desc: 'Ships land safely, and unload a fifth more cargo.', group: 'Industry',
     metals: 22, mech: 0, elec: 1, work: 12, pad: 1, priority: 9 },
@@ -232,7 +232,7 @@ export const RANK_WORK = [0.9, 1.1, 1.2, 1.3];
 /** Robots one person can supervise: anyone but a builder, then builders by rank. */
 export const LEADS = [2, 4, 6, 8];
 /** Construction work of one robot in a month, robots at the start, and the most a colony can use. */
-export const ROBOT_WORK = 1.8, ROBOTS = 4, ROBOT_MAX = 40;
+export const ROBOT_WORK = 2.5, ROBOTS = 4, ROBOT_MAX = 40;
 /** How many robots find room at one site. */
 export const roomFor = (t: BuildingId, size: number) => (t === 'dome' ? 4 : 2) + 2 * size;
 /** Months of work in their own field to reach ranks 2 and 3. */

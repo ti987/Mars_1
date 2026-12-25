@@ -15,6 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
+import type { Bot, Load } from './robots';
 import { BUILDINGS, BuildingId, CargoId, CropId, DIFFICULTY, DOMES, ROBOTS, SIZE, SkillId, Stock, TILES, TechId, Terrain, domeWall, sizesOf } from './data';
 import { Person, add, makePerson, namesOf } from './people';
 import type { Path } from './transfer';
@@ -38,6 +39,8 @@ export interface Building extends Hex {
   /** The kind of part that failed. */
   fault?: 'mech' | 'elec';
   todo: number; total: number; upgrading: boolean;
+  /** Materials still to be fetched from the stores, and those brought to the site. */
+  need?: Load; got?: Load;
   /** Place in line while it is being built; the lowest comes first. */
   line?: number;
   on: boolean; broken: boolean;
@@ -73,8 +76,10 @@ export interface Game extends Record<string, unknown> {
   kits: number;
   /** Construction robots, and how far the next one is (0..1). */
   robots: number; making: number;
-  /** Day of this month, 0 to 29. */
-  day: number;
+  /** Where each robot is and what it carries. */
+  bots: Bot[];
+  /** Day of this month, 0 to 29, and hour of the day. */
+  day: number; hour: number;
   /** People close to death, while health is under 30. */
   dying?: number;
   /** How often each event has happened. */
@@ -201,7 +206,7 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
       funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
-      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0, day: 0,
+      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0, day: 0, hour: 0, bots: [],
       history: { people: [], water: [], oxygen: [], food: [] },
     };
     const good = Object.values(tiles).filter(t => siteScore(g, t) > 7).length;
@@ -234,7 +239,7 @@ export function migrate(data: unknown): Game | null {
   const g = data as Game;
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings || g.version !== 6) return null;
   // Colonies from before 0.12.0 had no robots to count.
-  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0; g.day ??= 0;
+  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0; g.day ??= 0; g.hour ??= 0; g.bots ??= [];
   // Before 0.14.0 the robots simply went down the list.
   if (g.buildings.some(b => b.todo > 0 && b.line === undefined)) g.buildings.filter(b => b.todo > 0).forEach((b, i) => { b.line = i; });
   return g;

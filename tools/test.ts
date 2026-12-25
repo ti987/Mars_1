@@ -16,10 +16,11 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Rule checks: npm test
+import { cubes, lying, materials, walk } from '../src/sim/robots';
 import { advice } from '../src/sim/advice';
 import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
 import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine } from '../src/sim/actions';
-import { dietMorale, endTurn, nextDay } from '../src/sim/turn';
+import { dietMorale, endTurn, nextDay, nextHour } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
 import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, STOCKS, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
@@ -70,10 +71,12 @@ for (let seed = 1; seed <= 12; seed++) {
   while (h.phase === 'play' && h.turn < 140) {
     if (h.choice) { const o = current(h)!.options; if (!choose(h, seed % 2)) choose(h, o.length - 1); }
     if (seed % 3) botTurn(h);
-    const e = economy(h), want = { ...h.stock }; STOCKS.forEach(k => { want[k] += e.delta[k] / 30; });
+    const want = { ...h.stock };
     const quiet = JSON.parse(JSON.stringify(h)) as Game; quiet.ships = []; quiet.autoRepair = false;
-    nextDay(quiet);
-    if (STOCKS.some(k => Math.abs(quiet.stock[k] - Math.max(0, want[k])) > 1e-6)) { ok('forecast matches, seed ' + seed + ' month ' + h.turn, false); break; }
+    // A building finished on the way changes the sums, so look just before the day ends.
+    while (quiet.hour < 23) nextHour(quiet);
+    const e = economy(quiet); STOCKS.forEach(k => { want[k] = quiet.stock[k] + e.delta[k] / 30; });
+    if (!nextHour(quiet).built.length && STOCKS.some(k => Math.abs(quiet.stock[k] - Math.max(0, want[k])) > 1e-6)) { ok('forecast matches, seed ' + seed + ' month ' + h.turn, false); break; }
     endTurn(h);
     if (STOCKS.some(k => !(h.stock[k] >= 0)) || h.people !== h.crew.length || h.ships.some(s => s.aboard.length !== (s.cargo.crew || 0)) || !(h.health >= 0 && h.health <= 100) || !Number.isFinite(h.funds)) { ok('sane numbers, seed ' + seed, false, h.stock); break; }
   }
@@ -272,7 +275,7 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   ok('supervisors by skill', leads(g, { ...g.crew[0], skill: 'botanist', rank: 3 }) === 2 && [1, 2, 3].every(r => leads(g, { ...g.crew[0], skill: 'builder', rank: r }) === 2 + 2 * r));
   const a = spot(g, 'solar', 2)!, b = build(g, 'solar', a.q, a.r, 2)!; let e = economy(g); ok('robots go to the site with a supervisor', e.sites[b.id] === 4 && e.bosses[b.id].length === 2, e.sites);
   for (const p of g.crew) p.away = 99; e = economy(g); ok('without people nothing is built', e.work === 0 && !e.sites[b.id]); const todo = b.todo; endTurn(g); g.choice = null; ok('and it stays as it was', b.todo === todo);
-  for (const p of g.crew) p.away = 0; g.robots = 0; ok('nor without robots', economy(g).work === 0); g.robots = 1; endTurn(g); ok('one robot is slow', b.todo < todo && todo - b.todo < 2.2, todo - b.todo);
+  for (const p of g.crew) p.away = 0; g.robots = 0; ok('nor without robots', economy(g).work === 0); g.robots = 1; endTurn(g); ok('one robot is slow', b.todo < todo && todo - b.todo < 3, todo - b.todo);
   g.robots = 2; g.ships = []; g.funds = 999; const w = windowsAhead(g.turn, 1)[0]; ok('robots can be ordered', launch(g, w.from, bestFlight(w.from).months, { robot: 2 }) && g.ships[0].cargo.robot === 2);
   g.ships[0].left = g.turn - 5; g.ships[0].due = g.turn + 1; g.choice = null; endTurn(g); ok('and come by ship', g.robots >= 3 && !g.ships.length, g.robots); g.choice = null;
   ok('the factory needs several technologies', TECHS.robofab.needs!.length === 3 && canBuildType(g, 'robofab').startsWith('Research'));
@@ -290,12 +293,29 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   ok('things wait in the order they were started', ids() === [a, b, c].map(x => x.id).join());
   ok('the last can go first', moveInLine(g, c, 0) && ids() === [c, a, b].map(x => x.id).join()); ok('no move is no change', !moveInLine(g, c, -3) && !moveInLine(g, b, 99));
   const sent = economy(g).sites; ok('and gets the robots', (sent[c.id] || 0) >= (sent[a.id] || 0) && sent[c.id] > 0, sent);
-  const was = c.todo; nextDay(g); ok('which build it', c.todo < was);
+  const was = c.todo; for (let i = 0; i < 5; i++) nextDay(g); ok('which build it', c.todo < was);
   finish(g, a); ok('finished ones leave the line', a.line === undefined && queue(g).length === 2);
   ok('nothing else moves', !moveInLine(g, a, 0)); const why = canUpgrade(g, a); if (!why) { upgrade(g, a); ok('an extension joins the end', queue(g)[2] === a); }
   const old = JSON.parse(JSON.stringify(g)) as Game; old.buildings.forEach(x => { delete x.line; }); ok('old colonies keep their order', queue(migrate(old)!).every((x, i, l) => !i || old.buildings.indexOf(l[i - 1]) < old.buildings.indexOf(x)));
   // A room in a dome that is still going up waits, wherever it stands in line.
   const h = started(5), at = places(h, 'dome', 1)[0], dome = build(h, 'dome', at.q, at.r, 1)!, in1 = places(h, 'habitat', 1)[0];
   if (in1) { const r = build(h, 'habitat', in1.q, in1.r, 1)!; moveInLine(h, r, 0); const s = economy(h).sites; ok('a room waits for its dome', !s[r.id] && s[dome.id] > 0, s); } }
+// Robots walk, fetch and carry
+{ const g = started(4); Object.assign(g.stock, { metals: 100, mech: 30, elec: 30, water: 90, oxygen: 90, food: 90 }); g.kits = 0;
+  const p = spot(g, 'solar', 2)!, b = build(g, 'solar', p.q, p.r, 2)!, cost = buildCost('solar', 2), hub = g.buildings[0], all = cost.metals + cost.mech + cost.elec;
+  ok('what is paid for still lies in the stores', g.stock.metals === 100 - cost.metals && lying(g).metals === 100 && materials(g, b).left === all);
+  let early = false, most = 0, hours = 0; const far = walk(g, hub, b);
+  while (!materials(g, b).ready && hours < 500) { nextHour(g); hours++; if (b.todo < b.total) early = !materials(g, b).ready; for (const r of g.bots) most = Math.max(most, cubes(r.load || {}).length); const m = materials(g, b); if (Math.abs(m.all - all) > 1e-6) early = true; }
+  ok('no work before everything is there', !early && materials(g, b).here === all, materials(g, b)); ok('two cubes at most', most > 0 && most <= 2, most);
+  ok('carrying takes the time to walk', hours >= far && hours <= far * 4 + 2, [hours, far]);
+  let n = 0; while (b.todo > 0 && n < 5000) { nextHour(g); n++; } const quick = n; ok('then it gets built', b.todo === 0 && !b.got && n > 24, n);
+  // The same again with only one robot there: it takes longer.
+  const c = build(g, 'solar', ...((s: { q: number; r: number }) => [s.q, s.r] as const)(spot(g, 'solar', 2)!), 2)!; for (let i = 0; i < 30; i++) nextHour(g); const m = lying(g).metals!; demolish(g, c);
+  ok('calling it off gives everything back', Math.abs(lying(g).metals! - g.stock.metals) < 1e-6 && g.stock.metals >= m - 1e-6, [m, g.stock.metals]); nextHour(g); ok('and nobody carries it on', g.bots.every(r => !r.load)); ok('one build took days', quick < 24 * 40, quick);
+  ok('goods come in cubes of five', cubes({ metals: 12, elec: 3 }).map(x => x.kind + x.n).join() === 'metals5,metals5,metals2,elec3');
+  // The nearest store is used.
+  const far2 = places(g, 'depot', 1).sort((x, y) => dist(y, hub) - dist(x, hub))[0], d = build(g, 'depot', far2.q, far2.r, 1)!; finish(g, d); g.stock.metals = 60; g.choice = null;
+  const at = places(g, 'solar', 1).sort((x, y) => dist(x, d) - dist(y, d))[0], s = build(g, 'solar', at.q, at.r, 1)!; let used = false; for (let i = 0; i < 200 && s.todo > 0; i++) { g.choice = null; nextHour(g); used ||= g.bots.some(r => r.at === d.id && !!r.load); } ok('robots use the nearest depot', used);
+  g.choice = null; const saved = JSON.stringify(g), one = JSON.parse(saved) as Game, two = JSON.parse(saved) as Game; for (let i = 0; i < 100; i++) { nextHour(one); nextHour(two); one.choice = two.choice = null; } ok('the same again gives the same', one.day * 24 + one.hour !== g.day * 24 + g.hour && JSON.stringify(one) === JSON.stringify(two)); }
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

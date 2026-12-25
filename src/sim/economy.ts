@@ -17,9 +17,10 @@
 
 // A month of the colony at today's pace, worked out without changing anything. The screen
 // shows it and nextDay() applies a thirtieth of it, so the two always agree.
-import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEADS, LEAK, RANK_WORK, ROBOT_MAX, ROBOT_WORK, roomFor, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
-import { Building, Game, has, indoors, queue, running, share, tilesOf, waitsForDome } from './state';
+import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEADS, LEAK, RANK_WORK, ROBOT_MAX, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
+import { Building, Game, has, indoors, running, share, tilesOf } from './state';
 import { Person, canWork } from './people';
+import { assign as sendRobots, openSites, pace } from './robots';
 import { DAYS, sunlight } from './orbits';
 
 /** `boost`: how much the crew's spirits and skills change the output. */
@@ -76,8 +77,6 @@ export function powerOf(g: Game, b: Building): number {
 
 /** How many robots this person can supervise. */
 export const leads = (g: Game, p: Person) => LEADS[p.skill === 'builder' ? p.rank : 0] + (has(g, 'robots') ? 2 : 0);
-/** Building sites where work can go on: inside a dome, the dome comes first. */
-export const openSites = (g: Game) => queue(g).filter(b => !waitsForDome(g, b));
 export const fits = (p: Person, b: Building) => !!p.skill && SKILLS[p.skill].at.includes(b.type);
 /** Fill the jobs: people sent by hand, then the best in each field, then whoever is left. */
 function assign(able: Person[], staffed: Building[]): { jobs: Record<number, Person[]>; rest: Person[] } {
@@ -191,12 +190,11 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
 
   const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);
   // Robots go to the sites in the order of the queue, each with someone to watch it.
-  const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = ROBOT_WORK * productivity;
-  const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}; let left = led, who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
+  const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = pace(productivity);
+  const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}; let who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
+  for (const id of sendRobots(g, led, each)) if (id !== undefined) sites[id] = (sites[id] || 0) + 1;
   for (const b of openSites(g)) {
-    let n = Math.min(left, roomFor(b.type, b.level), Math.ceil(b.todo * k / each - 1e-9));
-    if (n <= 0) break;
-    sites[b.id] = n; bosses[b.id] = []; left -= n;
+    let n = sites[b.id] || 0; if (n) bosses[b.id] = [];
     while (n > 0) { if (!spare) spare = leads(g, able2[++who]); bosses[b.id].push(able2[who]); const k = Math.min(n, spare); n -= k; spare -= k; }
   }
   const delta = {} as Record<Stock, number>;

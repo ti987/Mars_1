@@ -19,11 +19,12 @@ import { LEAK, SIZE, SIZE_CREW, SIZE_OUT, SIZE_POWER, TILES, sizesOf, CROPS, CRO
 import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, queue, running, waitsForDome, share, siteScore, sizedName, tilesOf } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, leads, outputFactor, powerOf, techLift } from '../sim/economy';
 import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, moveInLine, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
-import { MILESTONE_LIST, Report, income, nextDay, selfSufficient } from '../sim/turn';
+import { MILESTONE_LIST, Report, income, nextHour, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { DAYS, clock, dateText, dayText } from '../sim/orbits';
 import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFlight, landingHealth, monthsToWindow, windowOpen, windowsAhead } from '../sim/transfer';
 import { Person, canWork, countSkill } from '../sim/people';
+import { CUBE, HOURS, hoursLeft, materials } from '../sim/robots';
 import { advice } from '../sim/advice';
 import { STEPS, STEP_SIZE, cannotYet, early, follow, readStep, stepOf } from '../sim/guide';
 import { dist } from '../sim/hex';
@@ -40,10 +41,10 @@ const PREF = 'mars1.prefs';
 const n0 = (v: number) => String(Math.round(v));
 const signed = (v: number) => (v > 0.05 ? '+' : v < -0.05 ? '\u2212' : '\u00b1') + (Math.abs(v) < 9.95 ? Math.abs(v).toFixed(1).replace(/\.0$/, '') : Math.round(Math.abs(v)));
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-/** The speeds of time: seconds for a month, and how lively the map is. */
+/** The speeds of time: seconds for an hour on Mars, and how lively the map is. */
 const SPEEDS = [
-  { name: 'Pause', icon: 'pause', secs: 0, pace: 0 }, { name: 'Slow', icon: 'speed1', secs: 40, pace: 0.6 }, { name: 'Normal', icon: 'speed2', secs: 20, pace: 1 },
-  { name: 'Fast', icon: 'speed3', secs: 8, pace: 1.8 }, { name: 'Extra fast', icon: 'speed4', secs: 3, pace: 3 },
+  { name: 'Pause', icon: 'pause', secs: 0, pace: 0 }, { name: 'Slow', icon: 'speed1', secs: 2, pace: 0.6 }, { name: 'Normal', icon: 'speed2', secs: 1, pace: 1 },
+  { name: 'Fast', icon: 'speed3', secs: 0.25, pace: 1.8 }, { name: 'Extra fast', icon: 'speed4', secs: 0.0625, pace: 3 },
 ];
 const plural = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's');
 /** A stretch of time, in days when it is short. */
@@ -65,7 +66,7 @@ export class UI {
   private person = 0;                // the one opened in the people list
   private cargo: Manifest = {};
   private buildOpen = window.innerWidth > 900;
-  /** 0 is paused, then slow to extra fast; the part of a day gone by, and seconds since the screen and the save were brought up to date. */
+  /** 0 is paused, then slow to extra fast; the part of an hour gone by, and seconds since the screen and the save were brought up to date. */
   speed = 0; private part = 0; private stale = 0; private unsaved = 0;
   /** News that stopped the clock, and when, so that it does not do so again and again. */
   private told = new Map<string, number>();
@@ -253,15 +254,19 @@ export class UI {
     const on = this.g.phase === 'play' && this.sheet !== 'title', go = on && this.speed > 0 && !this.held();
     this.scene.pace = !on ? 1 : go ? SPEEDS[this.speed].pace : 0;
     if (!go) return;
-    dt = Math.min(dt, 0.5); this.part += dt * DAYS / SPEEDS[this.speed].secs; this.stale += dt; this.unsaved += dt;
+    dt = Math.min(dt, 0.5); this.part += dt / SPEEDS[this.speed].secs; this.stale += dt; this.unsaved += dt;
     let fresh = false;
-    while (this.part >= 1 && this.speed && !this.held()) { this.part--; fresh = this.day() || fresh; }
+    while (this.part >= 1 && this.speed && !this.held()) { this.part--; fresh = this.hour() || fresh; }
+    this.scene.walkers.part = Math.min(1, this.part);
     if (!fresh && this.stale > 0.3) { this.stale = 0; this.changed(this.unsaved > 5); this.draw(); }
   }
-  /** One day. True if something happened that was shown at once. */
-  private day(): boolean {
-    const rep = nextDay(this.g), over = (this.g.phase as string) !== 'play';
+  /** What is left of the day. */
+  day() { do this.hour(); while (this.g.hour && !this.held()); }
+  /** One hour. True if something happened that was shown at once. */
+  private hour(): boolean {
+    const rep = nextHour(this.g), over = (this.g.phase as string) !== 'play';
     const news = over || this.g.choice || rep.landed.length || rep.built.length || rep.broke.length || rep.tech.length || rep.milestone.length || rep.stormStart || rep.stormEnd || rep.windowOpened || rep.died || rep.born;
+    if (this.g.hour && !news) return false;
     this.e = economy(this.g);
     const stop = !over && !this.g.choice ? this.alarm(rep) : '';
     if (!news && !stop) return false;
@@ -490,7 +495,7 @@ export class UI {
 
   private top() {
     const g = this.g, e = this.e;
-    const cell = (icon: string, label: string, value: string, sub: string, tone = '', title = '') => `<div class="cell ${tone}" title="${esc(title || label)}" ${icon === 'people' ? 'data-do="open:people" role="button" tabindex="0"' : ''}>${ICON[icon]}<div><b>${value}</b><small>${sub}</small></div><span>${label}</span></div>`;
+    const cell = (icon: string, label: string, value: string, sub: string, tone = '', title = '') => `<div class="cell ${tone} g-${icon}" title="${esc(title || label)}" ${icon === 'people' ? 'data-do="open:people" role="button" tabindex="0"' : ''}>${ICON[icon]}<div><b>${value}</b><small>${sub}</small></div><span>${label}</span></div>`;
     const stock = (s: Stock) => {
       const life = s === 'water' || s === 'oxygen' || s === 'food', d = e.delta[s], left = d < 0 ? g.stock[s] / -d : 99;
       return cell(s, s === 'mech' ? 'Mechanical' : s === 'elec' ? 'Electrical' : CARGO[s].name, n0(g.stock[s]) + `<i>/${n0(e.cap[s])}</i>`, signed(d), life && (left < 3 || e.short[s as 'water'] > 0.01) ? 'bad' : life && left < 8 ? 'warn' : '', `${CARGO[s].name}: ${n0(g.stock[s])} of ${n0(e.cap[s])}, ${signed(d)} a month${s === 'food' && e.variety.length ? '. From ' + e.variety.map(c => CROPS[c].name.toLowerCase()).join(', ') : ''}`);
@@ -540,8 +545,8 @@ export class UI {
     const g = this.g, all = queue(g), show = this.allSites ? all : all.slice(0, 5), each = this.e.work / Math.max(1, this.e.led);
     if (!all.length) return '';
     return `<div class="queue"><h2>Under construction</h2><ol>${show.map(b => {
-      const n = this.e.sites[b.id] || 0, done = n0(100 * (1 - b.todo / b.total));
-      return `<li class="${n ? 'on' : ''} ${b.id === this.dragging ? 'held' : ''}"><i style="width:${done}%"></i>${all.length > 1 ? `<button class="grip" data-grip="${b.id}" title="Drag to change the order" aria-label="Move ${nameOf(b)}, now number ${all.indexOf(b) + 1}, with the arrow keys">${ICON.grip}</button>` : ''}<button class="site" data-do="goto:${b.q}_${b.r}"><b>${nameOf(b)}</b><small>${n ? `<span title="${plural(n, 'robot')} at work">${ICON.robot}${n}</span> ${span(b.todo / (n * each))}` : waitsForDome(g, b) ? 'Waits for its dome' : 'Waiting'}</small></button></li>`;
+      const n = this.e.sites[b.id] || 0, m = materials(g, b), done = n0(100 * (m.ready ? 1 - b.todo / b.total : m.here / m.all));
+      return `<li class="${!m.ready ? 'haul' : ''} ${n ? 'on' : ''} ${b.id === this.dragging ? 'held' : ''}"><i style="width:${done}%"></i>${all.length > 1 ? `<button class="grip" data-grip="${b.id}" title="Drag to change the order" aria-label="Move ${nameOf(b)}, now number ${all.indexOf(b) + 1}, with the arrow keys">${ICON.grip}</button>` : ''}<button class="site" data-do="goto:${b.q}_${b.r}"><b>${nameOf(b)}</b><small>${n ? `<span title="${plural(n, 'robot')} at work">${ICON.robot}${n}</span> ${span(hoursLeft(g, b, n, each) / HOURS / DAYS)}` : waitsForDome(g, b) ? 'Waits for its dome' : 'Waiting'}</small></button></li>`;
     }).join('')}</ol>${all.length > 5 ? `<button class="link" data-do="sites">${this.allSites ? 'Show fewer' : `Show all ${all.length}`}</button>` : ''}</div>`;
   }
   private goals() {
@@ -573,19 +578,26 @@ export class UI {
     const can = b.type !== 'dome' && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
     const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
     return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? tilesOf(b).length + (tilesOf(b).length === 1 ? ' tile' : ' tiles') : 'Under construction'}</small></div>${x}</header>
-      <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? 'Growing' : 'Construction'}: ${n0(100 * (1 - b.todo / b.total))}%</span></div>${this.team3(b)}` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' || run.why === 'Enough robots' || run.why.startsWith('Its crew') ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${span(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && waitsForDome(g, b) ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${SIZE[b.level + 1].toLowerCase()} now: ${upWhy[0].toLowerCase() + upWhy.slice(1)}.</p>` : ''}<div class="acts">
+      <p>${d.desc}</p>${b.todo > 0 ? `${this.stage(b)}${this.team3(b)}` : ''}
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' || run.why === 'Enough robots' || run.why.startsWith('Its crew') ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${span(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${live && d.storage ? this.cubeList() : ''}${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && waitsForDome(g, b) ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${SIZE[b.level + 1].toLowerCase()} now: ${upWhy[0].toLowerCase() + upWhy.slice(1)}.</p>` : ''}<div class="acts">
       ${b.todo > 0 && queue(g)[0] !== b ? `<button data-do="first">Build this first</button>` : ''}
       ${b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
       ${up && live && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Enlarge to ${SIZE[b.level + 1].toLowerCase()} <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
       ${b.type !== 'hub' ? `<button data-do="demolish" ${cannotRemove(g, b) ? `aria-disabled="true" title="${cannotRemove(g, b)}"` : ''}>${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : 'Take down, half refund'}</button>` : ''}</div></aside>`;
   }
+  /** How far a building site is: materials first, then the work. */
+  private stage(b: Building) {
+    const m = materials(this.g, b), done = n0(100 * (m.ready ? 1 - b.todo / b.total : m.here / m.all));
+    return `<div class="work ${m.ready ? '' : 'haul'}"><i style="width:${done}%"></i><span>${m.ready ? `${b.upgrading ? 'Growing' : 'Construction'}: ${done}%` : `Materials: ${n0(m.here)} of ${n0(m.all)} brought here`}</span></div>`;
+  }
+  /** What lies in the stores, as cubes. */
+  private cubeList() { return `<p class="info">One cube is ${CUBE} units.</p><ul class="goods">${STOCKS.map(s => `<li class="g-${s}"><i></i>${CARGO[s].name}<b>${n0(this.g.stock[s])}</b></li>`).join('')}</ul>`; }
   /** Who is building this, and how long it will take. */
   private team3(b: Building) {
     const n = this.e.sites[b.id] || 0, boss = this.e.bosses[b.id] || [], each = this.e.work / Math.max(1, this.e.led);
     if (!n) return `<p class="info">${this.g.robots ? this.e.led ? 'Waiting for robots: they are busy elsewhere.' : 'Nobody is free to supervise the robots.' : 'There are no robots to build it.'}</p>`;
-    return `<p class="bots">${ICON.robot}<span><b>${plural(n, 'robot')}</b> at work, about ${span(b.todo / (n * each))} to go. Supervised by ${boss.map(p => `<button class="link" data-do="person:${p.id}">${esc(p.name)}</button>`).join(' and ')}.</span></p>`;
+    return `<p class="bots">${ICON.robot}<span><b>${plural(n, 'robot')}</b> ${materials(this.g, b).ready ? 'building' : 'bringing materials'}, about ${span(hoursLeft(this.g, b, n, each) / HOURS / DAYS)} to go. Supervised by ${boss.map(p => `<button class="link" data-do="person:${p.id}">${esc(p.name)}</button>`).join(' and ')}.</span></p>`;
   }
   /** Pictures of what this greenhouse could grow. */
   private crops(b: Building) {
@@ -616,7 +628,7 @@ export class UI {
       ${b('open:earth', 'earth', 'Earth', wait ? 'Window in ' + wait + ' mo' : 'Good time now', !wait)}
       ${b('open:log', 'log', 'Log', g.ships.length ? 'Ship in ' + span(Math.min(...g.ships.map(s => s.due)) - clock(g)) : 'Goals too')}
       ${b('open:menu', 'menu', 'Menu', 'Sound, help')}
-      <div class="turn" role="group" aria-label="Speed of time">${SPEEDS.map((s, i) => `<button data-do="speed:${i}" aria-pressed="${this.speed === i}" title="${s.name} (${i || 'Space'})${i ? `: a month in ${s.secs} seconds` : ''}">${ICON[s.icon]}<span>${s.name}</span></button>`).join('')}</div></div></footer>`;
+      <div class="turn" role="group" aria-label="Speed of time">${SPEEDS.map((s, i) => `<button data-do="speed:${i}" aria-pressed="${this.speed === i}" title="${s.name} (${i || 'Space'})${i ? `: a day in ${s.secs * 24} seconds` : ''}">${ICON[s.icon]}<span>${s.name}</span></button>`).join('')}</div></div></footer>`;
   }
   private frame(title: string, body: string, wide = false) {
     const step = stepOf(this.g);
@@ -685,13 +697,13 @@ export class UI {
   }
   private help() {
     return `<p>Grow a landing party of four into a colony of ${GOAL_PEOPLE} that needs nothing from Earth. </p>
-      <h3>Time</h3><p>Time runs while you play, in four speeds: a month takes 40 seconds at <b>slow</b>, 20 at <b>normal</b>, 8 at <b>fast</b> and 3 at <b>extra fast</b>. While it is <b>paused</b> you can look around, place buildings and give orders, but nothing happens until time starts again. Time also waits while a panel or a question fills the screen, and it pauses by itself for important news. You can switch that off in the menu.</p>
+      <h3>Time</h3><p>Time runs while you play, in four speeds: an hour on Mars takes 2 seconds at <b>slow</b> and 1 at <b>normal</b>. <b>Fast</b> is 4 times normal and <b>extra fast</b> 16 times, so that a month takes 12 minutes at normal, 3 at fast and 45 seconds at extra fast. While it is <b>paused</b> you can look around, place buildings and give orders, but nothing happens until time starts again. Time also waits while a panel or a question fills the screen, and it pauses by itself for important news. You can switch that off in the menu.</p>
       <h3>Staying alive</h3><p>Every person needs 1 water, 1 oxygen and 1 food a month. <b>Ice mines</b> give water, <b>oxygen plants</b> turn water into air, and <b>greenhouses</b> turn it into food. All of them need power. The small number under each store is how much it changes in a month at today's pace.</p>
       <h3>Your first months</h3><p>Start with a solar array, an ice mine, an oxygen plant and a greenhouse. Six more people land in month 6, so set up your air dome, and a habitat inside it, early on. An ore mine keeps you building.</p>
       <h3>Air domes</h3><p>A dome has a square in the middle and free ground around it: 6 tiles in an extra small one, 18 in a small one, 54 in a medium one, over 100 in a large one. Passages join domes that stand near each other. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take room. Your first small dome is free. Medium, large and huge ones each need research. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
       <h3>Sizes</h3><p>Every building covers one or more tiles. Most come in <b>small</b>, <b>medium</b>, <b>large</b> and <b>huge</b>. A small one costs about half as much as a medium one and makes half as much, and breaks down half as often, but still needs a whole crew, so it suits the first months. Enlarge it later by selecting it: that costs only the difference, and it needs free ground beside it. Large ones need research in their field, and huge ones need Modular expansion as well. While you place something, <b>T</b> turns it.</p><h3>Mines</h3><p>An ice or ore mine needs ice or ore under at least one of its tiles. The more tiles have it, the more it makes, so watch the yield above the buttons while you place it.</p><h3>Research</h3><p>The tree has five fields. Each technology builds on simpler ones to its left, sometimes from other fields. What you know also decides what can happen: some events come only with a technology, and some have a better way out if you know the right one. Points are never lost when you change your mind.</p><h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
       <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
-      <h3>Robots</h3><p>Robots do all the building, and people without another job supervise them. Anyone can manage 2 robots, a trained builder 4, an experienced one 6 and a master 8. While something is being built, one person is kept free for this, even if a laboratory or mine has to wait. You start with 4 robots. More come from Earth, or much later from your own <b>robot factory</b>.</p><p>Robots go to the first building under construction, and to the next when there is no room for more of them. Drag the list on the right to change the order, or select a building and choose <b>Build this first</b>. The bar over a building shows how far it is: blue while robots work on it, grey while it waits.</p>
+      <h3>Robots</h3><p>Robots do all the building, and people without another job supervise them. Anyone can manage 2 robots, a trained builder 4, an experienced one 6 and a master 8. While something is being built, one person is kept free for this, even if a laboratory or mine has to wait. You start with 4 robots. More come from Earth, or much later from your own <b>robot factory</b>.</p><p>Robots need time to get about: two hours for every tile. First they carry the materials from the lander or the nearest depot to the building site, up to 2 cubes at a time. Work starts when everything is there. So a depot close to where you build saves days.</p><p>They serve the first building under construction, and the next when there is no room for more of them. Drag the list on the right to change the order, or select a building and choose <b>Build this first</b>. The bar over a building shows how far it is: orange while materials come in, blue while robots build, grey while it waits.</p><h3>Stores</h3><p>The coloured cubes at the lander and in the depots are what you have. One cube is 5 units, and a flat one is less. The colours are those of the signs at the top of the screen. Materials for a new building lie there until a robot fetches them, although the number at the top no longer counts them.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last.</p>
       <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen.</p>
       <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Wind turbines are weak on most days but strong then. Fuel cells and reactors carry you through as well.</p>

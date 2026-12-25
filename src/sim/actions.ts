@@ -108,6 +108,11 @@ export function places(g: Game, type: BuildingId, size?: number, turn?: number):
   return Object.values(g.tiles).filter(t => near.has(key(t.q, t.r)) && !canPlace(g, type, t.q, t.r, size, turn));
 }
 export const anyPlace = (g: Game, type: BuildingId, size?: number) => Object.values(g.tiles).some(t => !canPlace(g, type, t.q, t.r, size));
+/** Paid for, but it still lies in the stores until robots have carried it over. */
+function haul(b: Building, c: { metals: number; mech: number; elec: number }) {
+  delete b.got; delete b.need;
+  if (c.metals + c.mech + c.elec > 0) b.need = { metals: c.metals, mech: c.mech, elec: c.elec };
+}
 export function build(g: Game, type: BuildingId, q: number, r: number, size = usual(type), turn?: number): Building | null {
   if (g.phase === 'landing' || type === 'hub' || !TILES[type][size] || canBuildType(g, type, size)) return null;
   const f = fit(g, type, q, r, size, turn);
@@ -118,7 +123,7 @@ export function build(g: Game, type: BuildingId, q: number, r: number, size = us
   const work = c.work * (1 + 0.5 * f.tiles.filter(h => g.tiles[key(h.q, h.r)].terrain === 'rough').length / f.tiles.length);
   const b: Building = { id: g.nextId++, type, q, r, turn: f.turn, level: size, todo: work, total: work, upgrading: false, on: true, broken: false };
   if (kit) b.kit = true;
-  b.line = lastInLine(g);
+  b.line = lastInLine(g); haul(b, c);
   g.buildings.push(b); touch(g);
   return b;
 }
@@ -148,7 +153,7 @@ export function upgrade(g: Game, b: Building): boolean {
   const c = upgradeCost(b);
   if (b.type !== 'dome') b.next = growth(g, b).next;
   g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
-  b.line = lastInLine(g); b.todo = b.total = c.work; b.upgrading = true; touch(g);
+  b.line = lastInLine(g); b.todo = b.total = c.work; b.upgrading = true; haul(b, c); touch(g);
   return true;
 }
 /** Move something under construction to this place in the queue. */
@@ -161,7 +166,7 @@ export function moveInLine(g: Game, b: Building, to: number): boolean {
 }
 /** The work is done: a building stands as it was planned. */
 export function finish(g: Game, b: Building) {
-  b.todo = 0; delete b.line;
+  b.todo = 0; delete b.line; delete b.need; delete b.got;
   if (b.upgrading) { b.upgrading = false; b.level++; if (b.next) Object.assign(b, b.next); delete b.next; }
   touch(g);
 }

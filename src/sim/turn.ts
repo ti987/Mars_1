@@ -15,8 +15,8 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, ROBOT_WORK, STOCKS, Stock, roomFor, TECHS, TechId } from './data';
-import { Building, Game, Ship, has, nameOf, queue, running, say, waitsForDome } from './state';
+import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS, TechId } from './data';
+import { Building, Game, Ship, has, nameOf, queue, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { DAYS, stormSeason } from './orbits';
@@ -25,6 +25,7 @@ import { add, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
 import { maybeTrouble } from './trouble';
 import { finish, repair, repairCost } from './actions';
+import { HOURS, pace, robotsHour } from './robots';
 
 /** What happened in a day, for sounds, animations and to stop the clock. */
 export interface Report {
@@ -65,10 +66,42 @@ export function selfSufficient(g: Game, e: Economy): { food: boolean; power: boo
 export const dietMorale = (g: Game, e: Economy) => (g.turn < 15 ? Math.max(0, VARIETY[e.variety.length]) : VARIETY[e.variety.length]);
 export const income = (g: Game) => (7 + g.people * 0.13 + g.milestones.length * 0.4) * DIFFICULTY[g.difficulty].funds;
 
-/** One day goes by. */
-export function nextDay(g: Game): Report {
-  const part = 1 / DAYS, rep: Report = { built: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] };
+const nothing = (): Report => ({ built: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] });
+/** Add what happened in `more` to `all`. */
+function merge(all: Report, more: Report): Report {
+  const sum = all as unknown as Record<string, unknown>, r = more as unknown as Record<string, unknown>;
+  for (const k of Object.keys(sum)) sum[k] = Array.isArray(sum[k]) ? (sum[k] as unknown[]).concat(r[k]) : typeof sum[k] === 'number' ? (sum[k] as number) + (r[k] as number) : sum[k] || r[k];
+  return all;
+}
+/** How many robots are supervised and how fast they work: looked up once a day, or when there is a change. */
+const teams = new WeakMap<Game, { key: string; led: number; each: number }>();
+function team(g: Game) {
+  const key = [g.turn, g.day, g.robots, g.crew.length, ...queue(g).map(b => b.id)].join(), old = teams.get(g);
+  if (old?.key === key) return old;
+  const e = economy(g), now = { key, led: e.led, each: pace(e.productivity) };
+  teams.set(g, now); return now;
+}
+/** One hour goes by: robots walk, carry and build. Everything else happens at the end of the day. */
+export function nextHour(g: Game): Report {
+  const rep = nothing();
   if (g.phase !== 'play' || g.choice) return rep;
+  if (g.robots && queue(g).length || g.bots.some(r => r.to !== undefined)) {
+    const { led, each } = team(g);
+    for (const b of robotsHour(g, led, each)) { finish(g, b); rep.built.push(b); say(g, nameOf(b) + ' finished.', 'good'); }
+  }
+  if (++g.hour < HOURS) return rep;
+  g.hour = 0;
+  return merge(rep, dayEnds(g));
+}
+/** The rest of this day. */
+export function nextDay(g: Game): Report {
+  const rep = nothing();
+  if (g.phase !== 'play' || g.choice) return rep;
+  do merge(rep, nextHour(g)); while (g.hour > 0);
+  return rep;
+}
+function dayEnds(g: Game): Report {
+  const part = 1 / DAYS, rep = nothing();
   const e = economy(g), trouble = DIFFICULTY[g.difficulty].trouble;
 
   for (const s of STOCKS) g.stock[s] = Math.max(0, g.stock[s] + e.delta[s] * part);
@@ -110,21 +143,6 @@ export function nextDay(g: Game): Report {
   }
 
   for (const b of g.buildings) if (b.grow && e.run[b.id]?.why === 'New crop growing' && (b.grow = b.grow - part < 1e-6 ? 0 : b.grow - part) === 0) say(g, `The ${CROPS[cropOf(b)].name.toLowerCase()} are ready to harvest.`, 'good');
-
-  // Construction, in the order of the queue.
-  let work = e.work * part;
-  const each = ROBOT_WORK * e.productivity * part;
-  for (const b of queue(g)) {
-    if (work <= 0) break;
-    if (waitsForDome(g, b)) continue;
-    const put = Math.min(work, b.todo, roomFor(b.type, b.level) * each);
-    b.todo -= put; work -= put;
-    if (b.todo < 0.001) {
-      finish(g, b);
-      rep.built.push(b);
-      say(g, nameOf(b) + ' finished.', 'good');
-    }
-  }
 
   g.making += e.robots * part;
   while (g.making >= 1) { g.making--; g.robots++; say(g, 'The factory has finished a new robot. You have ' + g.robots + '.', 'good'); }
@@ -234,8 +252,7 @@ export function endTurn(g: Game, ask?: (g: Game) => void): Report {
   const all = nextDay(g);
   while (g.day && g.phase === 'play') {
     if (g.choice) { if (!ask) break; ask(g); if (g.choice) break; }
-    const r = nextDay(g) as unknown as Record<string, unknown>, sum = all as unknown as Record<string, unknown>;
-    for (const k of Object.keys(sum)) sum[k] = Array.isArray(sum[k]) ? (sum[k] as unknown[]).concat(r[k]) : typeof sum[k] === 'number' ? (sum[k] as number) + (r[k] as number) : sum[k] || r[k];
+    merge(all, nextDay(g));
   }
   return all;
 }

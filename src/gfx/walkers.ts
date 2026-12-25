@@ -23,7 +23,8 @@ import { Building, Game, indoors, layout, running, tilesOf } from '../sim/state'
 import { Economy } from '../sim/economy';
 import { Hex, key, neighbours } from '../sim/hex';
 import { Person } from '../sim/people';
-import { SHIRT, skinOf } from './looks';
+import { Bot, cubes } from '../sim/robots';
+import { EDGE, GOODS, SHIRT, skinOf } from './looks';
 import { domeR, figures } from './models';
 import { Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
@@ -33,6 +34,8 @@ interface Node { id: string; x: number; y: number; z: number; zone: number; link
 interface Walker {
   id: number; robot: boolean; person?: Person; at: Node; x: number; y: number; z: number; dir: number;
   path: Node[]; wait: number; inside: boolean; busy: boolean; look?: Spot; phase: number; off: number; goal: number;
+  /** Robots: the trip being drawn, and its way with the distance to each point. */
+  trip?: string; way?: { n: Spot & { y: number }; far: number }[];
 }
 export interface Walk { a: Building; b: Building; from: THREE.Vector3; to: THREE.Vector3 }
 const PEOPLE = 70, ROBOTS = 40, TALL = 0.4;
@@ -52,12 +55,17 @@ export class Walkers {
   private work = new Map<number, number>();    // person or robot (negative) -> building
   private home = new Map<number, number>();
   private near = new Map<number, Node[]>();    // corners around a building
+  /** How much of the current hour has gone by. */
+  part = 0;
+  private cargo: THREE.InstancedMesh;
   private mesh: Record<'body' | 'arm' | 'suit' | 'shirt' | 'head' | 'leg' | 'spark', THREE.InstancedMesh>;
 
   constructor() {
     const f = figures(), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }), hot = new THREE.MeshBasicMaterial({ color: 0xfff0b0, toneMapped: false });
     const make = (geo: THREE.BufferGeometry, n: number, m: THREE.Material = mat) => { const o = new THREE.InstancedMesh(geo, m, n); o.frustumCulled = false; o.castShadow = m === mat; o.receiveShadow = m === mat; o.count = 0; this.group.add(o); return o; };
     this.mesh = { body: make(f.body, ROBOTS), arm: make(f.arm, ROBOTS), suit: make(f.suit, PEOPLE), shirt: make(f.shirt, PEOPLE), head: make(f.head, PEOPLE), leg: make(f.leg, PEOPLE * 2), spark: make(f.spark, ROBOTS, hot) };
+    const cube = new THREE.BoxGeometry(EDGE, EDGE, EDGE); cube.translate(0, EDGE / 2, 0);
+    this.cargo = make(cube, ROBOTS * 2, new THREE.MeshStandardMaterial({ roughness: 0.55 })); this.cargo.castShadow = true;
   }
   clear() { this.all = []; this.nodes.clear(); this.sig = ''; }
 
@@ -70,8 +78,6 @@ export class Walkers {
     this.work.clear(); this.home.clear();
     for (const [id, list] of Object.entries(e.jobs)) for (const p of list) this.work.set(p.id, Number(id));
     for (const [id, list] of Object.entries(e.bosses)) for (const p of list) if (!this.work.has(p.id)) this.work.set(p.id, Number(id));
-    let i = 0;
-    for (const [id, n] of Object.entries(e.sites)) for (let k = 0; k < n && i < ROBOTS; k++) this.work.set(-++i, Number(id));
     const beds = g.buildings.filter(b => running(b) && ['habitat', 'tube', 'hub'].includes(b.type)).sort((a, b) => Number(a.type === 'hub') - Number(b.type === 'hub'));
     const people = g.crew.slice(0, PEOPLE), room = beds.flatMap(b => Array<number>(Math.max(1, TILES[b.type][b.level])).fill(b.id));
     people.forEach((p, k) => { if (room.length) this.home.set(p.id, room[k * 7 % room.length]); });
@@ -84,7 +90,7 @@ export class Walkers {
       return { ...o, at, x: at.x, y: at.y, z: at.z, dir: Math.random() * 6, path: [], wait: Math.random() * 4, inside: false, busy: false, phase: Math.random() * 6, off: (Math.random() - 0.5) * 0.26, goal: 0 } as Walker;
     }).filter((w): w is Walker => !!w);
     // Whoever has a new place to be sets off soon.
-    for (const w of this.all) { const to = this.work.get(w.id) || 0; if (to !== w.goal) { w.goal = to; w.busy = false; w.wait = Math.min(w.wait, Math.random() * 1.5); if (w.robot) w.path = w.path.slice(0, 1); } }
+    for (const w of this.all) { const to = this.work.get(w.id) || 0; if (to !== w.goal) { w.goal = to; w.busy = false; w.wait = Math.min(w.wait, Math.random() * 1.5); } }
   }
 
   /** All the ways to walk. */
@@ -128,7 +134,7 @@ export class Walkers {
     }
     // Everyone stays where they were, as far as that is still a place.
     if (list.length) for (const w of this.all) {
-      const same = this.nodes.get(w.at.id); w.path = []; if (was !== this.nodes) w.busy = false;
+      const same = this.nodes.get(w.at.id); w.path = []; w.trip = undefined; if (was !== this.nodes) w.busy = false;
       w.at = same?.links.length && same.zone === w.at.zone ? same : closest(w, w.at.zone) || closest(w, 0) || list[0];
       if (gap(w, w.at) > 0.05) w.path = [w.at];
     }
@@ -154,6 +160,26 @@ export class Walkers {
     }
     return null;
   }
+  /** Robots are where the rules say: at a building, or so far along the way to the next. */
+  private follow(w: Walker, r: Bot, dt: number) {
+    const i = -w.id - 1, spot = (id: number) => { const l = this.around(id); return l.length ? l[(i * 5 + id * 3) % l.length] : undefined; };
+    const trip = r.at + '>' + (r.to ?? ''), fresh = w.trip === undefined;
+    if (w.trip !== trip) {
+      w.trip = trip; w.way = undefined; const from = spot(r.at) || w.at, to = r.to === undefined ? undefined : spot(r.to);
+      w.at = from;
+      if (to) { let far = 0, last: Spot = from; w.way = [from, ...(this.way(from, [to]) || [to])].map(n => { far += Math.hypot(n.x - last.x, n.z - last.z); last = n; return { n, far }; }); }
+    }
+    let x = w.at.x, y = w.at.y, z = w.at.z, going = false;
+    if (w.way && r.to !== undefined) {
+      const l = w.way, d = Math.min(1, (r.gone + this.part) / r.far) * l[l.length - 1].far, k = Math.max(1, l.findIndex(o => o.far >= d - 1e-6)), a = l[k - 1] || l[0], b = l[k] || a, f = b.far > a.far ? (d - a.far) / (b.far - a.far) : 1;
+      x = a.n.x + (b.n.x - a.n.x) * f; y = a.n.y + (b.n.y - a.n.y) * f; z = a.n.z + (b.n.z - a.n.z) * f; going = true;
+      if (b.far > a.far) this.face(w, Math.atan2(-(b.n.z - a.n.z), b.n.x - a.n.x), fresh ? 1 : dt * 9);
+    }
+    const s = fresh || Math.hypot(x - w.x, z - w.z) > 6 ? 1 : Math.min(1, dt * 12); w.x += (x - w.x) * s; w.y += (y - w.y) * s; w.z += (z - w.z) * s;
+    const site = this.building(r.site); w.busy = !going && !!site && site.todo > 0 && r.at === site.id && !site.need && !this.g.bots.some(o => o.site === site.id && o.load);
+    if (w.busy) this.face(w, Math.atan2(-(hexZ(site!) - w.z), hexX(site!) - w.x), dt * 4);
+    return going;
+  }
   private building(id: number | undefined) { return this.g.buildings.find(b => b.id === id); }
   /** Reached the end of the way: stand there for a while, or set off again. */
   private decide(w: Walker) {
@@ -164,29 +190,30 @@ export class Walkers {
       const here = [...this.near].find(([id, list]) => (id === job || id === this.home.get(w.id)) && list.includes(w.at)), b = here && this.building(here[0]);
       if (b) {
         w.busy = true; w.look = { x: hexX(b), z: hexZ(b) }; w.wait = 3 + Math.random() * 5;
-        if (!w.robot && !(b.todo > 0) && !OPEN.includes(b.type)) w.inside = true;
+        if (!(b.todo > 0) && !OPEN.includes(b.type)) w.inside = true;
         return;
       }
     }
     w.busy = false;
     const home = this.around(this.home.get(w.id)), dice = Math.random();
     let to: Node[] = [];
-    if (w.robot) to = beside.length ? [any(beside)] : this.around(this.g.buildings[0]?.id);
-    else if (beside.length && dice < (build ? 0.8 : 0.5)) to = [any(beside)];
+    if (beside.length && dice < (build ? 0.8 : 0.5)) to = [any(beside)];
     else if (home.length && dice < 0.85) to = [any(home)];
     else { const parks = this.g.buildings.filter(b => running(b) && ['dome', 'park'].includes(b.type)), p = parks.length ? any(parks) : undefined;
       to = p?.type === 'dome' ? [...neighbours(p), p].flatMap(h => [0, 1, 2].map(i => { const c = corner(h, i); return this.nodes.get(Math.round(c.x * 20) + ',' + Math.round(c.z * 20)); })).filter((n): n is Node => !!n?.links.length) : this.around(p?.id);
       if (to.length) to = [any(to)]; }
     w.path = (to.length && this.way(w.at, to)) || [];
-    if (!w.path.length) { w.wait = w.robot && !build ? 6 + Math.random() * 9 : 1.5 + Math.random() * 3; if (w.robot && build && beside.includes(w.at)) { w.busy = true; w.look = { x: hexX(site!), z: hexZ(site!) }; } }
+    if (!w.path.length) { w.wait = 1.5 + Math.random() * 3; }
   }
   step(dt: number, time: number) {
     const n = { body: 0, arm: 0, suit: 0, shirt: 0, head: 0, leg: 0, spark: 0 }, m = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
     const put = (k: keyof typeof n, color?: number) => { const o = this.mesh[k]; o.setMatrixAt(n[k], m); if (color !== undefined) o.setColorAt(n[k], c.setHex(color)); n[k]++; };
+    let load = 0; const flat = new THREE.Vector3();
     for (const w of this.all) {
-      let going = false;
-      if (w.path.length) {
-        const to = w.path[0], dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = dt * (w.robot ? 0.75 + 0.3 * w.path.length : 0.6);   // robots hurry when it is far
+      let going = false; const bot = w.robot ? this.g.bots[-w.id - 1] : undefined;
+      if (w.robot) { if (bot) going = this.follow(w, bot, dt); }
+      else if (w.path.length) {
+        const to = w.path[0], dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = dt * 0.6;
         if (d <= step) { w.x = to.x; w.y = to.y; w.z = to.z; w.path.shift(); w.at = to.id ? to : { ...w.at, zone: to.zone }; if (!w.path.length) { w.at = to; w.wait = 0; } }
         else { w.x += dx / d * step; w.y += (to.y - w.y) * step / d; w.z += dz / d * step; }
         if (d > 0.01) this.face(w, Math.atan2(-dz, dx), dt * 7);
@@ -198,8 +225,14 @@ export class Walkers {
       // Keep to one side, so that people can pass each other.
       const x = w.x + Math.sin(w.dir) * w.off, z = w.z + Math.cos(w.dir) * w.off, beat = time * 9 + w.phase;
       if (w.robot) {
-        const job = this.building(this.work.get(w.id)), on = w.busy && !going && !!job && job.todo > 0, swing = on ? Math.sin(time * 2.3 + w.phase) : 0;
+        const on = w.busy, swing = on ? Math.sin(time * 2.3 + w.phase) : 0;
         s.setScalar(1.15); m.compose(p.set(x, w.y, z), q, s); put('body');
+        // What it carries is stacked on its back.
+        if (bot?.load) cubes(bot.load).slice(0, 2).forEach((u, i) => {
+          p.set(-0.1, 0.36 + i * (EDGE + 0.01), 0).applyQuaternion(q).add(flat.set(x, w.y, z)); m.compose(p, q, s.set(1, u.n / 5, 1));
+          this.cargo.setMatrixAt(load, m); this.cargo.setColorAt(load++, c.setHex(GOODS[u.kind]));
+        });
+        s.setScalar(1.15);
         q2.setFromAxisAngle(HIP, on ? 0.25 + swing * 0.45 : 1.0).premultiply(q);
         p.set(0.08, 0.32, 0).applyQuaternion(q).multiplyScalar(1.15).add(new THREE.Vector3(x, w.y, z)); m.compose(p, q2, s); put('arm');
         if (on && Math.sin(time * 1.1 + w.phase * 3) > 0 && Math.random() < 0.6) {
@@ -215,9 +248,10 @@ export class Walkers {
         p.set(0, 0.47, 0.075 * k).multiplyScalar(tall).applyQuaternion(q).add(new THREE.Vector3(x, w.y + hop, z)); m.compose(p, q2, s); put('leg', out ? 0xf2eee6 : 0x3e4a5c);
       }
     }
+    this.cargo.count = load; this.cargo.instanceMatrix.needsUpdate = true; if (this.cargo.instanceColor) this.cargo.instanceColor.needsUpdate = true;
     for (const k of Object.keys(n) as (keyof typeof n)[]) { const o = this.mesh[k]; o.count = n[k]; o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; }
   }
   private face(w: Walker, want: number, f: number) { const t = want - w.dir; w.dir += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, f); }
   /** How many are out and about now: for tests. */
-  count() { return { people: this.mesh.suit.count + this.mesh.shirt.count, robots: this.mesh.body.count, building: this.all.filter(w => w.robot && w.busy).length, moving: this.all.filter(w => w.path.length).length }; }
+  count() { return { people: this.mesh.suit.count + this.mesh.shirt.count, robots: this.mesh.body.count, building: this.all.filter(w => w.robot && w.busy).length, moving: this.all.filter(w => w.path.length || w.robot && this.g.bots[-w.id - 1]?.to !== undefined).length, cubes: this.cargo.count }; }
 }

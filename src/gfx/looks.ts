@@ -15,7 +15,13 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
+import type { Stock } from '../sim/data';
 // What people look like, for the figures on Mars and the portraits in the list.
 export const SHIRT = { engineer: 0xe08a3c, botanist: 0x5fae4a, geologist: 0xb0703f, scientist: 0x4c8fd0, doctor: 0xf2f2ee, builder: 0xe6c02e, child: 0xd873a6 };
 const SKIN = [0xf0c8a4, 0xd9a273, 0xb07a4e, 0x8a5a38, 0x5f3d28];
 export const skinOf = (id: number) => SKIN[id * 7 % SKIN.length];
+
+/** The colour of each kind of goods: the cubes on the map and the signs on the screen. */
+export const GOODS: Record<Stock, number> = { water: 0x3d9bf0, oxygen: 0xe6f6ff, food: 0x62c94e, metals: 0x5f779c, mech: 0xf4c430, elec: 0xb478e8 };
+/** One edge of a full cube, on the map. */
+export const EDGE = 0.2;
