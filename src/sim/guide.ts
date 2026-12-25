@@ -35,7 +35,7 @@ export interface Step {
   done?: (g: Game) => boolean;
 }
 /** Sizes the guide suggests: medium ones where a small one would not do for ten people. */
-export const STEP_SIZE: Partial<Record<BuildingId, number>> = { solar: 2, ice: 2, mine: 2, electro: 2, dome: 1, habitat: 1, green: 2 };
+export const STEP_SIZE: Partial<Record<BuildingId, number>> = { solar: 2, ice: 2, mine: 2, electro: 2, dome: 0, habitat: 1, green: 2 };
 const placed = (t: BuildingId) => (g: Game) => g.buildings.some(b => b.type === t) || !anyPlace(g, t, STEP_SIZE[t]);
 const ready = (g: Game, t: BuildingId) => g.buildings.some(b => b.type === t && b.todo <= 0) || !g.buildings.some(b => b.type === t);
 const build = (t: BuildingId, title: string, text: (g: Game) => string): Step => ({ id: t, title, text, build: t, point: 'pick:' + t, done: placed(t) });
@@ -49,17 +49,17 @@ export const STEPS: Step[] = [
   build('ice', 'Water from the ground', () => 'An ice mine needs white ice under at least one of its tiles, and makes more the more it covers. Every person drinks 1 water a month, and your air and food are made from it too.'),
   build('mine', 'Metals to build with', () => 'You land with enough for a few buildings. An ore mine, on as much dark ore as it can cover, keeps you building.'),
   build('electro', 'Air to breathe', () => 'An oxygen plant splits water into air. It can stand on any open ground.'),
-  build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. People can walk about inside without a suit. The small one is free, and you can add more small or extra small ones at any time. Bigger ones need research. Select Air dome, then a lit tile for its middle.'),
+  build('dome', 'A place to live', () => 'You brought an inflatable air dome, free to set up. People can walk about inside without a suit. The small one is free, and you can add more small or medium ones at any time. Bigger ones need research. Select Air dome, then a lit tile for its middle.'),
   build('habitat', 'Homes for the next six', g => { const s = waiting(g), n = s ? s.due - g.turn : 0; return `Ares 2 ${n > 0 ? `lands in ${n} ${n === 1 ? 'month' : 'months'}` : 'is here'} with six more people. The lander has room for six in all, so build a small habitat inside your dome. It has beds for four.`; }),
   build('green', 'Food', () => 'A greenhouse turns water into food. It starts with potatoes. Later, click it on the map to grow something else.'),
   { id: 'research', title: 'Choose something to study', point: 'open:research', sheet: 'research', done: g => !!g.research || g.techs.length > 0,
     text: () => 'Your scientist needs a project. Open Research.', inside: () => 'Pick one. Better water recycling helps every colony early on. You can change your mind at any time.' },
-  { id: 'month', title: 'Start the clock', point: 'speed:3', done: g => g.buildings.some(b => b.type !== 'hub' && b.todo <= 0),
-    text: () => 'Your four robots do the building, and someone without another job supervises them. Nothing happens while the game is paused, so choose Fast below. They first carry the materials over from the lander, cube by cube, then build. You can pause whenever you like, and still build and give orders.' },
+  { id: 'month', title: 'Start the clock', point: 'speed:2', done: g => g.buildings.some(b => b.type !== 'hub' && b.todo <= 0),
+    text: () => 'Your four robots do the building, and someone without another job supervises them. Nothing happens while the game is paused, so choose Normal below. They first carry the materials over from the lander, cube by cube, then build. You can pause whenever you like, and still build and give orders.' },
   { id: 'numbers', title: 'Read the numbers', text: () => 'At the top are your stores. The small number beside each is how much it changes in a month. If water, oxygen or food turns red, you have under three months left: act at once.' },
-  { id: 'life', title: 'Finish the essentials', point: 'speed:3', done: g => FIRST.every(t => ready(g, t)),
+  { id: 'life', title: 'Finish the essentials', point: 'speed:2', done: g => FIRST.every(t => ready(g, t)),
     text: g => 'Still to finish: ' + FIRST.filter(t => !ready(g, t)).map(t => BUILDINGS[t].name.toLowerCase()).join(', ') + '. Click a building on the map to see how it is doing.' },
-  { id: 'ares', title: 'Wait for Ares 2', point: 'speed:3', done: g => !waiting(g),
+  { id: 'ares', title: 'Wait for Ares 2', point: 'speed:2', done: g => !waiting(g),
     text: () => 'Let time run, as fast as you like. It pauses by itself when something needs you. Keep an eye on "Needs attention" on the way.' },
   { id: 'people', title: 'Meet the people', point: 'open:people', sheet: 'people',
     text: () => 'There are more of you now. Open People to see who they are and what they do.', inside: () => 'People work best in their own field, and get better with time. Jobs are handed out for you. Select a person if you want to decide yourself. Close this when you have looked around.' },

@@ -45,7 +45,7 @@ export function advice(g: Game, e: Economy): Advice[] {
   const sites = openSites(g), idle = Math.min(g.robots, sites.reduce((n, b) => n + roomFor(b.type, b.level), 0)) - e.led;
   if (sites.length && !g.robots) out.push({ tone: 'warn', text: 'You have no robots, so nothing gets built. Order some from Earth.', open: 'earth' });
   else if (sites.length && !e.led) out.push({ tone: 'warn', text: 'Nobody is free to supervise the robots, so nothing gets built.', open: 'people' });
-  else if (idle > 0) out.push({ tone: 'info', text: plural(idle, 'robot') + (idle === 1 ? ' stands' : ' stand') + ' still for want of a supervisor. Builders can manage the most.', open: 'people' });
+  else if (idle > 0) out.push({ tone: 'info', text: plural(idle, 'robot') + (idle === 1 ? ' works' : ' work') + ' at half speed for want of a supervisor. Builders can manage the most.', open: 'people' });
   else if (g.robots < ROBOT_MAX && sites.reduce((n, b) => n + b.todo, 0) > e.work * 6) out.push({ tone: 'info', text: 'Your robots have work for half a year. More of them would build faster.', open: 'earth' });
   if (e.powerUsed > e.powerMade + 0.01 && !dark.length) out.push({ tone: 'warn', text: 'Using more power than you make. Fuel cells last ' + plural(Math.floor(g.charge / (e.powerUsed - e.powerMade)), 'month') + '.' });
   const leaking = run.filter(x => x.b.type === 'dome' && running(x.b) && x.why);

@@ -92,14 +92,19 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   `sites` (robots per building site) and `bosses`. One person is kept free for it while something is
   being built, except from life support. Old saves get robots in `migrate()`.
 - Physical delays (0.15.0, the user's rules, `src/sim/robots.ts`): the step is now an hour, `nextHour()`; `dayEnds()`
-  does everything that is not robots. Normal speed is 1 second an hour (slow 2, fast 1/4, extra fast 1/16): the user
-  wants a slow game and is fine with many hours of play.
+  does everything that is not robots. Slow is 1 second an hour, normal 1/4, fast 1/16, extra fast 1/64 (0.18.0, the user
+  found the 0.15.0 speeds, one step slower each, too slow).
   - `g.bots[i]`: at a building, or `gone` of `far` hours on the way `to` another, with a `load`. `WALK` tiles an hour,
     `CARRY` cubes of `CUBE` units. A trip is never broken off. `assign()` shares robots out along the queue.
   - Building pays at once, but `b.need` lies in the stores (`lying()`) until fetched, then `b.got` at the site. Work
     starts when `materials().ready`, and only robots standing there count.
   - `Walkers.follow()` draws robots from `g.bots` alone. `goods()` in `scene.ts` draws the cubes; colours are `GOODS`
     in `looks.ts` and `--kind` in the CSS, keep them alike. `ROBOT_WORK` 2.5 is about the pace before 0.12.0.
+- Idle robots (0.18.0): measured, they stood still mostly for want of supervisors (7 to 18% of the time), rarely because sites
+  were full (2%, which the user accepts). So robots beyond `led` now work too, at `ALONE` (half) speed, as long as anyone can
+  supervise; `economy().force` is the work per site in supervised robots. Speed goes with the number of robots and supervisor.
+- Status (0.18.0): People and robots panel. `botStatus()` says what each robot does. `person.dh`/`dm` are differences from
+  `g.health`/`g.morale`, which stay the averages (`settle()`); `feelings()` gives the reasons; `lose()` takes the weakest.
 - Building queue (0.14.0): `b.line` is the place in line while `b.todo > 0`; read it through `queue(g)`, change it
   with `moveInLine()`. New sites and extensions join the end; a room waits for its dome whatever its place.
   Screen: `queueList()` in the side panel (drag, or arrow keys on the grip) and "Build this first" on the card.
@@ -110,14 +115,14 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     `economy().delta` still includes what goes to the yards (`yards`); a yard of `YARD` full stops its building.
   - `assign()`: repairs first (`b.fix` is the part on its way, `FIXING` hours), then a quarter of the robots plus all idle ones fetch.
   - `BATTERY` hours of work, `CHARGE` to fill, at a store. Keep it long: at 60 hours half the robots were always charging.
-  - `vigour()` is less at night and in dust; `AVERAGE` puts the mean back at `ROBOT_WORK`. `WATCHED`: a supervisor on site.
+  - `vigour()` is less at night and in dust; `AVERAGE` puts the mean back at `ROBOT_WORK`. `WATCH`: a supervisor on site, by skill.
   - Roads are one building with a `path`, no materials, drawn by `roads()` in `scene.ts`. A new building takes over their tiles.
     `stepCost()` 1 road, 2 plain, 3 rough. `knownWays()` keeps ways until a road or a dome changes.
   - `demolish()` sets `down`; it is work like building, `keep()` stops it. `finish()` of a `down` building removes it.
   - Drawing a trip: robots cover only `vigour()` of an hour's walk per hour, so `follow()` must scale `part` with it, or they
     snap back every hour at night and in storms. `claim()` gives everyone on a trip a place of their own to stand.
   - Newcomers have a `trip` with `arriving` and cannot work until they are home. Without robots people carry by hand.
-  - The sun follows `scene.hour` up to normal speed; faster it stands still, or it would flicker. A new game starts at 8:00.
+  - The sun follows `scene.hour` at slow speed; faster it stands still, or it would flicker. A new game starts at 8:00.
 - `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
   domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
 - `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and
@@ -129,12 +134,13 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
   an option that only they can choose it (shown locked to others). Give every event an option with
   neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.
-- The extra small dome is level 0 (only domes have one), so never test a size with `||`.
+- Dome sizes are named one step up (0.18.0): level 0 is "Small", 1 "Medium", up to 3 "Extra large", 4 "Huge". Always
+  use `sizeWord(type, level)`. The free one is level 0. The smallest dome is level 0 (only domes have one), so never test a size with `||`.
 - Research tree (0.10.0, the user wanted categories, a tree, needs across them, pictures, and
   research before larger facilities such as air domes):
   - `TECHS` in `data.ts`: `field` (lane), `tier` (column), `row` (0 or 1); needs always come from lower
     tiers. `techsFor(type, size)` is all a building needs: large ones the technology of their field,
-    huge ones `modular` too, domes `domes`, `domes2`, `domes3`. Extra small and small domes need none (0.11.0).
+    huge ones `modular` too, domes `domes`, `domes2`, `domes3`. Levels 0 and 1 need none (0.11.0).
   - Small and medium facilities need none (but for their own `tech`), as the first months do.
   - `src/ui/tree.ts` draws it. `scene.techPictures()` makes the pictures from the models, once, when
     the tree is first opened. Clicking an open technology studies it, a locked one shows the way.
@@ -191,7 +197,10 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     cost. Shops: `shop` (Machining) and `fab` (Electronics, needs Machining); the goal needs both.
   - Wind turbine: 5 power, 2-2.5 times that in a storm.
 - Parts come only from Earth until Machining and Electronics: that is the dependence to escape.
-- Balance goal (0.17.0, the user's): the bot wins 5 of 5 on Calm, 3 of 5 on Standard, 1 of 5 on Harsh. Measured: Calm 10 of 10,
+- Balance with 0.18.0, 30 games each on seeds 20 to 49 (Calm 10): Calm won 9, Standard 20 of 30, Harsh 2 of 30 (5 of 20 on seeds
+  0 to 19 with `funds` 0.85). The user chose to leave Harsh as it is for now. Keep every setting of Harsh equal to or worse
+  than Standard's. A won colony has about 100 buildings.
+- Balance goal (0.17.0, the user's): the bot wins 5 of 5 on Calm, 3 of 5 on Standard, 1 of 5 on Harsh. Measured with 0.17.0: Calm 10 of 10,
   Standard 28 of 50, Harsh 12 of 50 (30 of each 50 on seeds not used for tuning). `load` and `prices` are factors per level:
   always go through `loadOf()`, `priceOf()` and `shipCost()`. `prices` against `funds` decides nearly everything, with a sharp
   edge: Standard goes from 9 to 3 wins in 10 between `funds` 0.93 and 0.90, as the bot then lands 14 people it cannot feed around

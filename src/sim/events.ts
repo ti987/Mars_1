@@ -19,7 +19,7 @@
 import { BUILDINGS, CROPS, RANK_MONTHS, SIZE_OUT, SOW, TECHS, TechId } from './data';
 import { Building, Game, running, say, has } from './state';
 import { chance, pick } from './rng';
-import { Person, canWork, firstName } from './people';
+import { Person, canWork, firstName, hurt } from './people';
 import { cropOf, economy } from './economy';
 import { TROUBLES, Way } from './trouble';
 
@@ -92,7 +92,7 @@ export const EVENTS: Record<string, EventDef> = {
     options: [
       { label: 'Give them a feast', note: 'Use 12 food, morale rises', can: g => g.stock.food >= 12, go: g => { g.stock.food -= 12; bump(g, 10); say(g, 'A long dinner did everyone good.', 'good'); } },
       { label: 'Back to work', note: 'Morale falls', go: g => { bump(g, -9); say(g, 'The holiday was refused. People are grumbling.', 'bad'); } },
-      { label: 'A picnic in the great dome', note: 'Morale rises, and it costs nothing. Needs a large dome', tech: 'domes2', can: g => g.buildings.some(b => b.type === 'dome' && b.level > 2 && running(b)), go: g => { bump(g, 10); say(g, 'Grass, trees and a wide sky of glass. Nobody wanted to go home.', 'good'); } },
+      { label: 'A picnic in the great dome', note: 'Morale rises, and it costs nothing. Needs an extra large dome', tech: 'domes2', can: g => g.buildings.some(b => b.type === 'dome' && b.level > 2 && running(b)), go: g => { bump(g, 10); say(g, 'Grass, trees and a wide sky of glass. Nobody wanted to go home.', 'good'); } },
     ],
   },
   film: {
@@ -116,9 +116,9 @@ export const EVENTS: Record<string, EventDef> = {
     title: 'An accident at work', when: g => g.people >= 6 && g.turn > 6,
     text: (_g, _b, p) => p.name + ' has had a bad fall. Nothing that will not heal, but it needs care.',
     options: [
-      { label: 'Let it heal', note: 'Three months without work', go: (g, _b, p) => { if (p) { p.away = g.turn + 3; say(g, p.name + ' is off work for three months.'); } } },
-      { label: 'Print a brace', note: 'Uses 3 mechanical parts, back next month', can: g => g.stock.mech >= 3, go: (g, _b, p) => { g.stock.mech -= 3; if (p) { p.away = g.turn + 1; say(g, p.name + ' will be back at work next month.', 'good'); } } },
-      { label: 'Grow new bone', note: 'Back next month, and costs nothing', tech: 'medicine', go: (g, _b, p) => { if (p) { p.away = g.turn + 1; say(g, p.name + ' has a new piece of bone and will be back next month.', 'good'); } } },
+      { label: 'Let it heal', note: 'Three months without work', go: (g, _b, p) => { if (p) { hurt(p, 30); p.away = g.turn + 3; say(g, p.name + ' is off work for three months.'); } } },
+      { label: 'Print a brace', note: 'Uses 3 mechanical parts, back next month', can: g => g.stock.mech >= 3, go: (g, _b, p) => { g.stock.mech -= 3; if (p) { hurt(p, 20); p.away = g.turn + 1; say(g, p.name + ' will be back at work next month.', 'good'); } } },
+      { label: 'Grow new bone', note: 'Back next month, and costs nothing', tech: 'medicine', go: (g, _b, p) => { if (p) { hurt(p, 10); p.away = g.turn + 1; say(g, p.name + ' has a new piece of bone and will be back next month.', 'good'); } } },
     ],
   },
   idea: {
@@ -169,7 +169,7 @@ export const EVENTS: Record<string, EventDef> = {
     options: [
       { label: 'Let them go', note: 'A month away. Likely 30 research and 15 metals, or a fall and four months in bed', go: (g, _b, p) => {
         if (chance(g, 0.65)) { g.science += 30; g.stock.metals += 15; if (p) p.away = g.turn + 1; say(g, 'A hall of frozen waterfalls lies below the colony. The samples are priceless.', 'good'); }
-        else { if (p) p.away = g.turn + 4; say(g, (p ? p.name : 'The climber') + ' fell in the cave, and was carried home.', 'bad'); }
+        else { if (p) { hurt(p, 45); p.away = g.turn + 4; } say(g, (p ? p.name : 'The climber') + ' fell in the cave, and was carried home.', 'bad'); }
       } },
       { label: 'Wall it off', note: 'Morale falls a little', go: g => { bump(g, -3); say(g, 'The way down was walled off. People still talk about the draught.'); } },
       { label: 'Send a robot first', note: 'Gain 20 research, nobody at risk', tech: 'robots', go: g => { g.science += 20; say(g, 'The robot sent back pictures of a hall of frozen waterfalls.', 'good'); } },

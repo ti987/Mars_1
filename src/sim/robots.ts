@@ -20,8 +20,8 @@
 // are all there and a robot has walked over. Robots also bring in what lies
 // outside: cargo of ships, what mines and workshops make, and what is left of
 // a building. Time here goes by hours.
-import { BUILDINGS, BuildingId, ROBOT_WORK, SIZE_OUT, STOCKS, Stock, TILES, roomFor } from './data';
-import { Building, Game, Heap, layout, queue, running, tilesOf, waitsForDome } from './state';
+import { BUILDINGS, BuildingId, CARGO, ROBOT_WORK, SIZE_OUT, STOCKS, Stock, TILES, roomFor } from './data';
+import { Building, Game, Heap, layout, nameOf, queue, running, tilesOf, waitsForDome } from './state';
 import { Hex, cheapest, dist, key, neighbours } from './hex';
 import type { Person } from './people';
 
@@ -34,14 +34,16 @@ export interface Job { site?: number; clear?: number; fix?: number }
 export interface Bot extends Trip, Job { load?: Load; hold?: number; used?: number; low?: boolean }
 /** A building, or a heap of goods on the ground. */
 export type Place = Building | Heap;
-/** Hours in a day, tiles a robot walks in an hour by day, units in one cube, and cubes a robot can carry. */
-export const HOURS = 24, WALK = 0.5, CUBE = 5, CARRY = 2;
+/** Hours in a day, tiles a robot walks in an hour by day (a person walks one), units in one cube, and cubes a robot can carry. */
+export const HOURS = 24, WALK = 0.4, CUBE = 5, CARRY = 2;
 /** Hours to load or unload, to put in a spare part, of work on one charge, and to charge. */
 export const LOADING = 1, FIXING = 4, BATTERY = 200, CHARGE = 12;
 /** What a medium mine or workshop has room for outside its door. */
 export const YARD = 30;
-/** How much faster robots build with their supervisor beside them. */
-export const WATCHED = 1.15;
+/** How much faster robots build with a supervisor beside them: anyone, a trained builder, an experienced one, a master. */
+export const WATCH = [0.1, 0.15, 0.2, 0.25];
+/** How well a robot builds that no supervisor has time for, while there are supervisors at all. */
+export const ALONE = 0.5;
 /** Nights and charging cost about a quarter of the time; ROBOT_WORK is what is left of a month. */
 const AVERAGE = 0.77;
 
@@ -132,12 +134,11 @@ function trips(g: Game, p: Place): number {
   return Math.ceil(cubes(l).length / CARRY);
 }
 /** What each robot should do. Repairs come first. A quarter of the robots, and all that have nothing to build, bring in what lies outside.
- *  The rest go to the sites in the order of the queue, with no more on one than there is room or work for: only these need a supervisor. */
+ *  The rest go to the sites in the order of the queue, with no more on one than there is room or work for. Without any supervisor nothing is built. */
 export function assign(g: Game, led: number, each: number): (Job | undefined)[] {
   const n = g.robots, out: (Job | undefined)[] = Array(n).fill(undefined), busy: boolean[] = Array(n).fill(false), sites = led > 0 ? openSites(g) : [];
   const bot = (i: number): Bot | undefined => g.bots[i], ids = new Set(sites.map(b => b.id));
-  let left = led;
-  const give = (i: number, job: Job) => { out[i] = job; busy[i] = true; if (job.site !== undefined) left--; };
+  const give = (i: number, job: Job) => { out[i] = job; busy[i] = true; };
   const nearest = (p: Place) => {
     let best = -1, least = Infinity;
     for (let i = 0; i < n; i++) if (!busy[i]) { const r = bot(i), d = walk(g, placeOf(g, r?.to ?? r?.at) || g.buildings[0], p); if (d < least) { least = d; best = i; } }
@@ -146,7 +147,7 @@ export function assign(g: Game, led: number, each: number): (Job | undefined)[] 
   // Whoever carries something brings it where it belongs, and a robot with an empty battery does nothing else.
   for (let i = 0; i < n; i++) {
     const r = bot(i); if (!r) continue;
-    if (r.load) { if (r.site === undefined) give(i, r.fix !== undefined ? { fix: r.fix } : { clear: r.clear }); else if (ids.has(r.site) && left > 0) give(i, { site: r.site }); else busy[i] = true; }
+    if (r.load) { if (r.site === undefined) give(i, r.fix !== undefined ? { fix: r.fix } : { clear: r.clear }); else if (ids.has(r.site)) give(i, { site: r.site }); else busy[i] = true; }
     else if (r.low) busy[i] = true;
     else if (r.fix !== undefined && site(g, r.fix)?.fix) give(i, { fix: r.fix });
     else if (r.clear !== undefined && trips(g, placeOf(g, r.clear) || g.buildings[0])) give(i, { clear: r.clear });
@@ -160,10 +161,9 @@ export function assign(g: Game, led: number, each: number): (Job | undefined)[] 
   };
   if (yards.length) fetch(Math.max(1, Math.floor(n / 4)));
   for (const b of sites) {
-    if (left <= 0) break;
     let want = Math.min(roomFor(b.type, b.level), Math.max(Math.ceil(cubes(b.need || {}).length / CARRY), Math.ceil(b.todo / Math.max(1e-6, each) * 30 - 1e-9))) - out.filter(x => x?.site === b.id).length;
-    for (let i = 0; i < n && want > 0 && left > 0; i++) if (!busy[i] && bot(i)?.site === b.id) { give(i, { site: b.id }); want--; }
-    while (want > 0 && left > 0) { const i = nearest(b); if (i < 0) break; give(i, { site: b.id }); want--; }
+    for (let i = 0; i < n && want > 0; i++) if (!busy[i] && bot(i)?.site === b.id) { give(i, { site: b.id }); want--; }
+    while (want > 0) { const i = nearest(b); if (i < 0) break; give(i, { site: b.id }); want--; }
   }
   if (yards.length) fetch(Infinity);
   return out;
@@ -226,18 +226,20 @@ export function robotsHour(g: Game, led: number, each: number): { done: Building
       r.used += t; break;
     }
   });
+  let cover = led;                                                  // robots that a supervisor has time for
   for (const b of openSites(g)) {
     if (!materials(g, b).ready) continue;
     const n = g.bots.filter(r => r.site === b.id && r.at === b.id && r.to === undefined && !r.low).length;
-    b.todo -= n * each * v / AVERAGE * (watched(g, b) ? WATCHED : 1) / 30 / HOURS;
+    const led1 = Math.min(n, cover); cover -= led1;
+    b.todo -= (led1 + ALONE * (n - led1)) * each * v / AVERAGE * (1 + bonus(g, b)) / 30 / HOURS;
     if (b.todo < 1e-4) { b.todo = 0; done.push(b); }
   }
   // An empty spot is forgotten once nobody is there.
   if (g.heaps.some(h => !h.out)) g.heaps = g.heaps.filter(h => h.out || g.bots.some(r => r.at === h.id || r.to === h.id) || g.crew.some(p => p.trip?.at === h.id));
   return { done, fixed };
 }
-/** Is a supervisor there in person? */
-export const watched = (g: Game, b: Building) => g.crew.some(p => p.trip && p.trip.at === b.id && p.trip.to === undefined);
+/** How much a supervisor who is there in person adds: the better they are, the more. */
+export const bonus = (g: Game, b: Building) => g.crew.reduce((n, p) => (p.trip && p.trip.at === b.id && p.trip.to === undefined ? Math.max(n, WATCH[p.skill === 'builder' ? p.rank : 0]) : n), 0);
 /** Where everyone sleeps. */
 export function homes(g: Game): Map<number, number> {
   const beds = g.buildings.filter(b => running(b) && ['habitat', 'tube', 'hub'].includes(b.type)).sort((a, b) => Number(a.type === 'hub') - Number(b.type === 'hub'));
@@ -245,7 +247,7 @@ export function homes(g: Game): Map<number, number> {
   if (room.length) g.crew.forEach((p, k) => out.set(p.id, room[k * 7 % room.length]));
   return out;
 }
-/** One hour of walking for people who have somewhere to be: from the ship to their homes, and supervisors to their first site. People are twice as fast as robots. */
+/** One hour of walking for people who have somewhere to be: from the ship to their homes, and supervisors to their first site. People are faster than robots: a tile an hour. */
 export function peopleHour(g: Game, bosses: Record<number, Person[]>) {
   const want = new Map<number, number>(); let beds: Map<number, number> | undefined;
   for (const b of openSites(g)) for (const p of bosses[b.id] || []) if (!want.has(p.id)) want.set(p.id, b.id);
@@ -254,20 +256,45 @@ export function peopleHour(g: Game, bosses: Record<number, Person[]>) {
     if (!t && to === undefined) continue;
     if (!t?.arriving && to === undefined) { delete p.trip; continue; }
     const w = (p.trip ||= { at: (beds ||= homes(g)).get(p.id) ?? g.buildings[0].id, far: 0, gone: 0 });
-    if (w.to === undefined && to !== undefined && w.at !== to) { w.to = to; w.gone = 0; w.far = walk(g, placeOf(g, w.at) || g.buildings[0], placeOf(g, to)!) / 2; }
+    if (w.to === undefined && to !== undefined && w.at !== to) { w.to = to; w.gone = 0; w.far = walk(g, placeOf(g, w.at) || g.buildings[0], placeOf(g, to)!) * WALK; }
     if (w.to !== undefined && (w.gone += 1) >= w.far) { w.at = w.to; delete w.to; w.gone = w.far = 0; if (w.arriving) delete p.trip; }
   }
 }
 /** Send them home from the ship. */
 export function welcome(g: Game, list: Person[], from: Place) {
   const beds = homes(g);
-  for (const p of list) { const to = placeOf(g, beds.get(p.id)) || g.buildings[0]; p.trip = { at: from.id, to: to.id, far: walk(g, from, to) / 2, gone: 0, arriving: true }; }
+  for (const p of list) { const to = placeOf(g, beds.get(p.id)) || g.buildings[0]; p.trip = { at: from.id, to: to.id, far: walk(g, from, to) * WALK, gone: 0, arriving: true }; }
 }
 /** Work one robot does in a month, nights and charging included. */
 export const pace = (productivity: number) => ROBOT_WORK * productivity;
-/** About how many hours until this is finished, with so many robots on it. */
-export function hoursLeft(g: Game, b: Building, n: number, each: number): number {
+/** About how many hours until this is finished, with so many robots on it who do the work of `force` supervised ones. */
+export function hoursLeft(g: Game, b: Building, n: number, each: number, force: number): number {
   const m = materials(g, b), leg = walk(g, storeFor(g, b, b), b) / AVERAGE + LOADING, rounds = Math.ceil(cubes(b.need || {}).length / CARRY);
   const last = Math.max(0, ...g.bots.filter(r => r.site === b.id && r.to !== undefined).map(r => r.far - r.gone));
-  return (m.ready ? last : rounds ? (2 * Math.ceil(rounds / n) - 1) * leg + last : last) + b.todo / (n * each) * 30 * HOURS;
+  return (m.ready ? last : rounds ? (2 * Math.ceil(rounds / n) - 1) * leg + last : last) + b.todo / (force * each * (1 + bonus(g, b))) * 30 * HOURS;
+}
+/** What is left in its battery, in percent. */
+export const chargeOf = (r: Bot) => Math.round(100 * (1 - Math.min(1, (r.used || 0) / BATTERY)));
+/** What each robot is doing now, in words. `idle`: it has nothing to do. */
+export function botStatus(g: Game, led: number, each: number): { text: string; idle?: boolean }[] {
+  const jobs = assign(g, led, each), sites = openSites(g), name = (p?: Place) => (p && 'type' in p ? 'the ' + nameOf(p).toLowerCase() : 'the goods on the ground');
+  return g.bots.map((r, i) => {
+    const own = site(g, r.site ?? r.fix), b = own && (r.fix !== undefined || own.todo > 0) ? own : undefined, going = r.to !== undefined;
+    if (r.load) {
+      const what = Object.entries(r.load).filter(([, n]) => n! > 0.05).map(([s, n]) => `${Math.round(n! * 10) / 10} ${CARGO[s as Stock].name.toLowerCase()}`).join(' and ');
+      if (b && !going && r.at === b.id) return { text: r.fix !== undefined ? `Repairing ${name(b)}` : `Unloading ${what} at ${name(b)}` };
+      return { text: `Carrying ${what} to ${b ? name(b) : 'a store'}` };
+    }
+    if (r.low) return { text: going ? 'Walking back to charge' : 'Charging' };
+    if (r.fix !== undefined) return { text: `Fetching a part for ${name(b)}` };
+    if (r.clear !== undefined) { const p = placeOf(g, r.clear); return { text: p && 'type' in p ? `Fetching what ${name(p)} has made or unloaded` : 'Fetching goods from the ground' }; }
+    if (b) {
+      if (b.need) return { text: `Fetching materials for ${name(b)}` };
+      if (going) return { text: `Walking to ${name(b)}` };
+      return { text: materials(g, b).ready ? `${b.down ? 'Taking down' : b.upgrading ? 'Enlarging' : 'Building'} ${name(b)}` : `At ${name(b)}, waiting for the last materials` };
+    }
+    const next = site(g, jobs[i]?.site);
+    if (next) return { text: `About to start on ${name(next)}` };
+    return { idle: true, text: !sites.length ? 'Free: nothing to build' : !led ? 'Free: nobody has time to supervise' : 'Free: the building sites have all the robots they have room for' };
+  });
 }

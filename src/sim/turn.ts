@@ -21,7 +21,7 @@ import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { DAYS, stormSeason } from './orbits';
 import { landingHealth, windowOpen } from './transfer';
-import { add, learn, lose, makePerson, namesOf } from './people';
+import { Person, add, daily, feelings, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
 import { maybeTrouble } from './trouble';
 import { finish, repair, repairCost } from './actions';
@@ -105,6 +105,12 @@ export function nextDay(g: Game): Report {
   do merge(rep, nextHour(g)); while (g.hour > 0);
   return rep;
 }
+/** What each person feels, from where they live and work now. */
+export function feelingsIn(g: Game, e: Economy) {
+  const job = new Map<number, boolean>(), boss = new Set(Object.values(e.bosses).flat().map(p => p.id)), beds = new Set(g.crew.slice(0, Math.floor(e.housing)).map(p => p.id));
+  for (const b of g.buildings) for (const p of e.jobs[b.id] || []) job.set(p.id, fits(p, b));
+  return (p: Person) => feelings(g, p, { job: job.has(p.id), field: job.get(p.id), boss: boss.has(p.id), homeless: !beds.has(p.id) });
+}
 function dayEnds(g: Game): Report {
   const part = 1 / DAYS, rep = nothing();
   const e = economy(g), trouble = DIFFICULTY[g.difficulty].trouble;
@@ -141,6 +147,8 @@ function dayEnds(g: Game): Report {
       say(g, g.births === 1 ? child.name + ' is the first child born on Mars!' : child.name + ' was born.', 'good');
     }
   }
+
+  daily(g, feelingsIn(g, e));
 
   // Experience: working in your own field at the end of the month teaches; builders learn while they supervise.
   if (g.day === DAYS - 1) {
@@ -217,7 +225,8 @@ function dayEnds(g: Game): Report {
       if (!n) continue;
       if (c === 'crew') {
         const h = Math.max(20, landingHealth(s.due - s.left) - (s.worn || 0));
-        g.health = (g.health * g.people + h * n) / (g.people + n);
+        const was = g.health; g.health = (g.health * g.people + h * n) / (g.people + n);
+        for (const p of g.crew) p.dh = (p.dh || 0) + was - g.health; for (const p of s.aboard) p.dh = h - g.health;
         add(g, s.aboard); welcome(g, s.aboard, place);
       } else if (c === 'robot') { g.robots += n; for (let i = 0; i < n; i++) g.bots.push({ at: place.id, far: 0, gone: 0 }); }
       else out[c as Stock] = (out[c as Stock] || 0) + n;

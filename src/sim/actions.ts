@@ -52,7 +52,7 @@ function afford(g: Game, c: Price): string {
 export const lacks = (g: Game, type: BuildingId, size: number) => techsFor(type, size).find(t => !has(g, t));
 const known = (g: Game, type: BuildingId, size: number) => { const t = lacks(g, type, size); return t ? 'Research ' + TECHS[t].name + ' first' : ''; };
 export function canBuildType(g: Game, type: BuildingId, size = usual(type)): string {
-  if (type === 'dome' && size === 1 && g.kits > 0) return '';
+  if (type === 'dome' && !size && g.kits > 0) return '';
   return known(g, type, size) || afford(g, buildCost(type, size));
 }
 /** Is there room for a dome of this size, or for `own` to grow to it? */
@@ -121,7 +121,7 @@ export function build(g: Game, type: BuildingId, q: number, r: number, size = us
   if (g.phase === 'landing' || type === 'hub' || !TILES[type][size] || canBuildType(g, type, size)) return null;
   const f = fit(g, type, q, r, size, turn);
   if (f.why) return null;
-  const kit = type === 'dome' && size === 1 && g.kits > 0, c = kit ? { metals: 0, mech: 0, elec: 0, work: KIT_WORK } : buildCost(type, size);
+  const kit = type === 'dome' && !size && g.kits > 0, c = kit ? { metals: 0, mech: 0, elec: 0, work: KIT_WORK } : buildCost(type, size);
   if (kit) g.kits--;
   g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
   const work = c.work * (1 + 0.5 * f.tiles.filter(h => g.tiles[key(h.q, h.r)].terrain === 'rough').length / f.tiles.length);

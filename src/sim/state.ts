@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import type { Bot, Load } from './robots';
-import { BUILDINGS, BuildingId, CargoId, CropId, DIFFICULTY, DOMES, ROBOTS, SIZE, SkillId, Stock, TILES, TechId, Terrain, domeWall, sizesOf } from './data';
+import { BUILDINGS, BuildingId, CargoId, CropId, DIFFICULTY, DOMES, ROBOTS, sizeWord, SkillId, Stock, TILES, TechId, Terrain, domeWall, sizesOf } from './data';
 import { Person, add, makePerson, namesOf } from './people';
 import type { Path } from './transfer';
 import { Hex, apart, around, dist, footprint, key, neighbours, within } from './hex';
@@ -269,4 +269,4 @@ export const lastInLine = (g: Game) => Math.max(-1, ...g.buildings.map(b => (b.t
 export const waitsForDome = (g: Game, b: Building) => indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0;
 /** What to call a building, with its size where there is a choice. */
 export const nameOf = (b: Building) => sizedName(b.type, b.level);
-export const sizedName = (t: BuildingId, size: number) => { const n = BUILDINGS[t].name; return sizesOf(t).length > 1 ? SIZE[size] + ' ' + n[0].toLowerCase() + n.slice(1) : n; };
+export const sizedName = (t: BuildingId, size: number) => { const n = BUILDINGS[t].name; return sizesOf(t).length > 1 ? sizeWord(t, size) + ' ' + n[0].toLowerCase() + n.slice(1) : n; };

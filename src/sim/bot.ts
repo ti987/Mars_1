@@ -48,6 +48,7 @@ export function botTurn(g: Game) {
   const dark = g.stock.metals < 12 && full('mine').some(b => e.run[b.id].why === 'No power');
   for (const b of g.buildings) if (['lab', 'med', 'park', 'fab', 'shop'].includes(b.type)) { if (dark) b.on = false; else if (g.stock.metals > 30) b.on = true; }
   const add = (type: BuildingId): boolean => {
+    if (type === 'dome' && g.kits > 0) { const at = places(g, type, 0)[0]; if (at) return !!build(g, type, at.q, at.r, 0); }
     // Bigger ones as the colony grows, or the biggest there is room and money for.
     const most = type === 'dome' ? (g.people < 20 ? 1 : g.people < 45 ? 2 : 3) : g.people < 45 ? 2 : g.people < 70 ? 3 : 4;
     const sizes = sizesOf(type).filter(n => n && n <= most).reverse();

@@ -30,6 +30,8 @@ export interface Person {
   away?: number;                            // cannot work before this turn
   /** On foot: home from the ship (no work until then), or out to the building site to supervise. */
   trip?: Trip & { arriving?: boolean };
+  /** How far their health and morale are above or below those of the colony, which are the average. */
+  dh?: number; dm?: number;
 }
 // Family names go with given names from the same place.
 const PLACES: { homes: string; given: string; family: string }[] = [
@@ -73,11 +75,36 @@ export function add(g: Game, list: Person[]) {
   for (const p of list) { p.since = g.turn; g.crew.push(p); }
   g.people = g.crew.length;
 }
-/** Take people away for good. Their names are kept. */
+const within = (n: number) => Math.round(Math.max(0, Math.min(100, n)));
+export const healthOf = (g: Game, p: Person) => within(g.health + (p.dh || 0));
+export const moraleOf = (g: Game, p: Person) => within(g.morale + (p.dm || 0));
+export const hurt = (p: Person, n: number) => { p.dh = (p.dh || 0) - n; };
+/** What lifts or lowers this person's spirits, next to what everyone shares. */
+export function feelings(g: Game, p: Person, at: { field?: boolean; job?: boolean; boss?: boolean; homeless?: boolean }): [string, number][] {
+  const out: [string, number][] = [], put = (t: string, n: number) => out.push([t, n]);
+  if (at.homeless) put('has no bed of their own', -14);
+  if (p.born) put('knows no other world', 8);
+  else if ((p.away || 0) > g.turn) put('is away from their work', -4);
+  else if (at.job) put(...(at.field ? ['works in their own field', 5] : ['works outside their field', -6]) as [string, number]);
+  else if (at.boss) put('is out with the robots', 3);
+  else put('has no work of their own', -5);
+  if (!p.born && g.turn - p.since < 4 && p.since > 0) put('is still settling in', -4);
+  if (healthOf(g, p) < 50) put('feels unwell', -8);
+  return out;
+}
+/** One more day: everyone drifts to how their own life is, and the average stays that of the colony. */
+export function daily(g: Game, of: (p: Person) => [string, number][]) {
+  for (const p of g.crew) { p.dh = (p.dh || 0) * 0.98; p.dm = (p.dm || 0) + (of(p).reduce((n, x) => n + x[1], 0) - (p.dm || 0)) * 0.05; }
+  settle(g);
+}
+export function settle(g: Game) {
+  for (const k of ['dh', 'dm'] as const) { const mean = g.crew.reduce((n, p) => n + (p[k] || 0), 0) / Math.max(1, g.crew.length); for (const p of g.crew) p[k] = (p[k] || 0) - mean; }
+}
+/** Take people away for good, the weakest first. Their names are kept. */
 export function lose(g: Game, n: number): Person[] {
   const gone: Person[] = [];
   for (let i = 0; i < n && g.crew.length; i++) {
-    const p = pick(g, g.crew);
+    const least = Math.min(...g.crew.map(p => healthOf(g, p))), p = pick(g, g.crew.filter(x => healthOf(g, x) <= least));
     g.crew.splice(g.crew.indexOf(p), 1); gone.push(p); g.lost.push({ name: p.name, turn: g.turn });
   }
   g.people = g.crew.length;

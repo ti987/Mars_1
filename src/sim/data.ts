@@ -119,8 +119,9 @@ export const VARIETY = [0, -5, 0, 4, 6, 8];
 export const LEAK = 6;
 /** Goods that lie outside the mine or workshop that makes them until robots bring them in. Water, air and food go by pipe and passage. */
 export const HAULED: Stock[] = ['metals', 'mech', 'elec'];
-/** Sizes of buildings: this is a building's `level`. Only domes come extra small. A few facilities come in one size only, which counts as medium. */
-export const SIZE = ['Extra small', 'Small', 'Medium', 'Large', 'Huge'];
+/** Sizes of buildings: this is a building's `level`. Only domes have level 0, and names of their own: see `sizeWord`. A few facilities come in one size only, which counts as medium. */
+export const SIZE = ['Tiny', 'Small', 'Medium', 'Large', 'Huge'], DOME_SIZE = ['Small', 'Medium', 'Large', 'Extra large', 'Huge'];
+export const sizeWord = (t: BuildingId, size: number) => (t === 'dome' ? DOME_SIZE : SIZE)[size];
 /** How many tiles each size covers; 0 where there is no such size. Domes are in DOMES. */
 export const TILES: Record<BuildingId, number[]> = {
   hub: [0, 0, 7], pad: [0, 0, 7], road: [0, 0, 1], dome: [1, 1, 1, 1, 1],
@@ -177,11 +178,11 @@ export const TECHS: Record<TechId, TechDef> = {
   autofab: { name: 'Automated factories', desc: 'Machine and electronics shops make 50% more from the same metals.', cost: 170, field: 'industry', tier: 4, row: 0, needs: ['upkeep', 'robots'] },
   robofab: { name: 'Robots building robots', desc: 'Unlocks the robot factory.', cost: 120, field: 'industry', tier: 4, row: 1, needs: ['heavy', 'electronics', 'robots'] },
 
-  domes: { name: 'Dome building', desc: 'Unlocks medium air domes, with three times the room of a small one.', cost: 30, field: 'building', tier: 1, row: 0 },
+  domes: { name: 'Dome building', desc: 'Unlocks large air domes, with three times the room of a medium one.', cost: 30, field: 'building', tier: 1, row: 0 },
   tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50, field: 'building', tier: 1, row: 1 },
   highrise: { name: 'Tall buildings', desc: 'Unlocks large habitats, lava tube habitats, laboratories, clinics and gardens.', cost: 60, field: 'building', tier: 2, row: 0, needs: ['domes'] },
   robots: { name: 'Smart robots', desc: 'Robots that think ahead: everyone can supervise two more of them.', cost: 55, field: 'building', tier: 2, row: 1, needs: ['machining'] },
-  domes2: { name: 'Great domes', desc: 'Unlocks large air domes.', cost: 95, field: 'building', tier: 3, row: 0, needs: ['highrise', 'heavy'] },
+  domes2: { name: 'Great domes', desc: 'Unlocks extra large air domes.', cost: 95, field: 'building', tier: 3, row: 0, needs: ['highrise', 'heavy'] },
   modular: { name: 'Modular expansion', desc: 'Unlocks huge facilities, wherever you already know how to build large ones.', cost: 110, field: 'building', tier: 3, row: 1, needs: ['robots', 'heavy'] },
   domes3: { name: 'City domes', desc: 'Unlocks huge air domes: a whole town under one roof.', cost: 190, field: 'building', tier: 4, row: 0, needs: ['domes2', 'modular'] },
 
@@ -253,7 +254,7 @@ export interface Difficulty {
 }
 export const DIFFICULTY: Record<'easy' | 'normal' | 'hard', Difficulty> = {
   easy: { name: 'Calm', desc: 'More money and stores, cheaper ships that carry more, fewer accidents.', trouble: 0.5, funds: 1.3, stores: 1.4, load: 1, prices: 1 },
-  normal: { name: 'Standard', desc: 'The intended challenge.', trouble: 1, funds: 0.92, stores: 0.85, load: 0.85, prices: 1.2 },
-  hard: { name: 'Harsh', desc: 'Dear ships that carry little, thin budgets, long storms, frequent breakdowns.', trouble: 1.9, funds: 0.85, stores: 0.7, load: 0.75, prices: 1.25 },
+  normal: { name: 'Standard', desc: 'The intended challenge.', trouble: 1, funds: 0.84, stores: 0.85, load: 0.85, prices: 1.2 },
+  hard: { name: 'Harsh', desc: 'Dear ships that carry little, thin budgets, long storms, frequent breakdowns.', trouble: 1.9, funds: 0.84, stores: 0.7, load: 0.75, prices: 1.2 },
 };
 export const GOAL_PEOPLE = 100, GOAL_MONTHS = 6;

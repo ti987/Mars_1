@@ -98,9 +98,9 @@ export class Scene {
     this.stars = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(st, 3)),
       new THREE.PointsMaterial({ color: 0xffffff, size: 1.7, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
     const du: number[] = [];
-    for (let i = 0; i < 2600; i++) du.push((Math.random() - 0.5) * 80, Math.random() * 16, (Math.random() - 0.5) * 80);
+    for (let i = 0; i < 6000; i++) du.push((Math.random() - 0.5) * 80, Math.random() * 16, (Math.random() - 0.5) * 80);
     this.dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(du, 3)),
-      new THREE.PointsMaterial({ color: 0xffc89a, size: 0.16, transparent: true, opacity: 0, depthWrite: false, map: blob() }));
+      new THREE.PointsMaterial({ color: 0x6b3d20, size: 0.05, transparent: true, opacity: 0, depthWrite: false, map: blob() }));
     this.dust.frustumCulled = false;
     this.scene.add(this.dome, this.stars, this.dust, this.sun, this.sun.target, this.sky, this.world, this.links, this.hoverMesh, this.selectMesh, this.zoneMesh);
     this.controls = new MapControls(this.camera, canvas);
@@ -534,7 +534,7 @@ export class Scene {
     MAT.glow.emissiveIntensity = 0.45 + lamp * 1.7; MAT.cool.emissiveIntensity = 0.7 + lamp * 1.2;
     MAT.glass.emissive.set(0x78a860); MAT.glass.emissiveIntensity = lamp * 0.35;
     this.renderer.toneMappingExposure = 0.95 + (1 - day) * 0.35;
-    const dm = this.dust.material as THREE.PointsMaterial; dm.opacity = 0.05 + st * 0.8; dm.size = 0.16 + st * 0.3; dm.color.copy(low).lerp(new THREE.Color(0xffd9b0), 0.4);
+    const dm = this.dust.material as THREE.PointsMaterial; dm.opacity = 0.05 + st * 0.85; dm.size = 0.05 + st * 0.09; dm.color.copy(low).multiply(new THREE.Color(0x8a5a3c)).multiplyScalar(0.3);   // darker than the sky, or it looks like snow
     const p = this.dust.geometry.attributes.position as THREE.BufferAttribute, v = (0.8 + st * 22) * dt;
     this.dust.position.set(this.controls.target.x, this.controls.target.y - 1, this.controls.target.z);
     for (let i = 0; i < p.count; i++) { let x = p.getX(i) + v * (0.7 + (i % 7) * 0.09); if (x > 40) x -= 80; p.setX(i, x); }
@@ -544,6 +544,6 @@ export class Scene {
 function blob(): THREE.Texture {
   const c = document.createElement('canvas'); c.width = c.height = 32;
   const x = c.getContext('2d')!, g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-  g.addColorStop(0, '#fff'); g.addColorStop(1, '#fff0'); x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+  g.addColorStop(0, '#fff'); g.addColorStop(0.5, '#fffd'); g.addColorStop(1, '#fff0'); x.fillStyle = g; x.fillRect(0, 0, 32, 32);
   return new THREE.CanvasTexture(c);
 }

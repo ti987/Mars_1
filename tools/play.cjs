@@ -102,13 +102,13 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   if (shots) await p.screenshot({ path: shots + '/sizes.png' });
   await state(() => { const u = mars.ui; u.g = JSON.parse(window.kept); u.placing = null; u.scene.setGame(u.g); u.changed(); u.draw(); });
   ok('researching', await state(() => mars.ui.g.research === 'recycling'));
-  ok('guide asks to start the clock', await step() === 8 && !!await p.$('.point[data-do="speed:3"]'));
+  ok('guide asks to start the clock', await step() === 8 && !!await p.$('.point[data-do="speed:2"]'));
   const day = () => state(() => (mars.ui.g.turn * 30 + mars.ui.g.day) * 24 + mars.ui.g.hour), todo = () => state(() => mars.ui.g.buildings.reduce((n, b) => n + b.todo, 0));
   const left = await todo(), poses = () => state(() => JSON.stringify(mars.scene.walkers.all.map(w => [w.x, w.z]))), pose = await poses();
   await p.waitForTimeout(1500); ok('nothing happens while paused', await day() === 8 && await todo() === left && await poses() === pose && left > 0);
   await p.evaluate(() => { document.querySelector('[data-do="speed:0"]').kept = true; });
   await p.keyboard.press(' '); ok('Space starts time at normal speed', await state(() => mars.ui.speed) === 2);
-  await p.waitForTimeout(3500); const d1 = await day() - 8; ok('hours go by and the robots set off', d1 >= 2 && d1 <= 5 && await todo() === left && await poses() !== pose && await state(() => mars.ui.g.bots.some(r => r.to || r.load)), d1);
+  await on('speed:1'); await p.waitForTimeout(3500); const d1 = await day() - 8; ok('hours go by and the robots set off', d1 >= 2 && d1 <= 6 && await todo() === left && await poses() !== pose && await state(() => mars.ui.g.bots.some(r => r.to || r.load)), d1);
   ok('buttons stay the same buttons', await state(() => document.querySelector('[data-do="speed:0"]').kept === true));
   await on('speed:4'); await p.waitForTimeout(2000); const d2 = await day() - 8; ok('extra fast is faster', d2 - d1 >= 15, d2 - d1); if (shots) await p.screenshot({ path: shots + '/running.png' });
   await on('open:log'); const d3 = await day(); await p.waitForTimeout(600); ok('time waits behind a panel', await day() === d3); await on('close');
@@ -160,7 +160,10 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('robots build and people walk about', crowd.building > 0 && crowd.people > 0 && crowd.robots === await state(() => mars.ui.g.robots), JSON.stringify(crowd));
   await state(() => { const g = mars.ui.g; g.techs = ['tubes']; g.choice = { event: 'cave', person: g.crew[0].id }; mars.ui.draw(); });
   ok('an event shows what research would allow', (await p.textContent('.choices button[aria-disabled]')).includes('Needs Smart robots')); await on('choose:1'); ok('and can be answered', await state(() => !mars.ui.g.choice));
-  await on('open:people'); ok('everyone in the list has a portrait of their own', await state(() => { const f = [...document.querySelectorAll('.folk .face')].map(x => x.innerHTML); return f.length === mars.ui.g.crew.length && new Set(f).size === f.length && document.querySelector('.folk .face').getBoundingClientRect().width === 44; })); if (shots) await p.screenshot({ path: shots + '/people.png' }); await on('close');
+  await on('open:people'); ok('everyone in the list has a portrait of their own', await state(() => { const f = [...document.querySelectorAll('.folk .face')].map(x => x.innerHTML); return f.length === mars.ui.g.crew.length && new Set(f).size === f.length && document.querySelector('.folk .face').getBoundingClientRect().width === 44; })); if (shots) await p.screenshot({ path: shots + '/people.png' });
+  ok('and a health and morale of their own', await state(() => { const v = [...document.querySelectorAll('.folk .vital')].map(x => x.textContent); return v.length === mars.ui.g.crew.length && v.every(t => /^\d+$/.test(t)) && new Set(v).size > 1; }));
+  await p.click('.tabs [data-do="tab:robots"]'); ok('every robot says what it does', await state(() => { const l = [...document.querySelectorAll('.folk li')].map(x => x.textContent); return l.length === mars.ui.g.robots && l.every((t, i) => t.startsWith('Robot ' + (i + 1)) && /[a-z]{4}.*\d+%$/.test(t) && !/undefined|NaN/.test(t)); })); if (shots) await p.screenshot({ path: shots + '/robots.png' });
+  await on('bot:0'); ok('and can be found on the map', await state(() => mars.ui.sheet === null)); await on('open:people'); await p.click('.tabs [data-do="tab:people"]'); await on('close');
   await on('open:menu'); await on('copy'); const then = await state(() => mars.ui.g.turn);
   await on('close'); await days(30);
   await on('open:menu'); await on('title');

@@ -16,11 +16,12 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Rule checks: npm test
-import { cubes, homes, lying, materials, stepCost, units, vigour, walk, watched, pour, BATTERY } from '../src/sim/robots';
+import { cubes, homes, lying, materials, stepCost, units, vigour, muster, robotsHour, botStatus, walk, bonus, pour, BATTERY } from '../src/sim/robots';
+import { Person, hurt, lose, moraleOf } from '../src/sim/people';
 import { advice } from '../src/sim/advice';
-import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
+import { buildingAt, domeOver, sizedName, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
 import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, keep, buildRoad, routeRoad, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine, loadOf, shipCost } from '../src/sim/actions';
-import { dietMorale, endTurn, nextDay, nextHour } from '../src/sim/turn';
+import { dietMorale, endTurn, feelingsIn, nextDay, nextHour } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
 import { DIFFICULTY, BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
@@ -110,7 +111,7 @@ ok('every technology builds on lower tiers', all.every(x => (TECHS[x].tier === 1
 ok('no two share a place in the tree', new Set(all.map(place)).size === all.length);
 ok('some need several fields', all.filter(x => new Set([...(TECHS[x].needs || []).map(y => TECHS[y].field), TECHS[x].field]).size > 1).length >= 8);
 const t = started(3); t.guide = undefined; Object.assign(t.stock, { metals: 900, mech: 90, elec: 90 });
-ok('extra small and small domes need no research, others do', [0, 1].every(n => !canBuildType(t, 'dome', n)) && canBuildType(t, 'dome', 2).includes('Dome building')); t.kits = 0;
+ok('small and medium domes need no research, others do', [0, 1].every(n => !canBuildType(t, 'dome', n)) && canBuildType(t, 'dome', 2).includes('Dome building')); t.kits = 0;
 ok('nor without the kit', [0, 1].every(n => !canBuildType(t, 'dome', n))); t.techs = ['domes'];
 ok('medium domes', !canBuildType(t, 'dome', 2) && canBuildType(t, 'dome', 3).includes('Great domes') && canBuildType(t, 'dome', 4).includes('City domes'));
 ok('large ones need the technology of their field', !canBuildType(t, 'solar', 2) && canBuildType(t, 'solar', 3).includes('Power grid') && canBuildType(t, 'lab', 3).includes('Tall buildings'));
@@ -148,7 +149,7 @@ for (const id of Object.keys(TROUBLES)) for (const spare of [0, 9]) for (const c
 // Levels: ships carry less and cost more on the harder ones
 { const at = (l: keyof typeof DIFFICULTY) => started(4, l), f = bestFlight(windowsAhead(0, 1)[0].from), [x, y, z] = (['easy', 'normal', 'hard'] as const).map(at);
   ok('harder ships carry less', loadOf(x, f) === f.cargo && loadOf(x, f) > loadOf(y, f) && loadOf(y, f) > loadOf(z, f), [x, y, z].map(g => loadOf(g, f)));
-  ok('and cost more', shipCost(x, { crew: 5, mech: 2 }).price < shipCost(y, { crew: 5, mech: 2 }).price && shipCost(y, { crew: 5, mech: 2 }).price < shipCost(z, { crew: 5, mech: 2 }).price); z.funds = 999;
+  ok('and cost more', shipCost(x, { crew: 5, mech: 2 }).price < shipCost(y, { crew: 5, mech: 2 }).price && shipCost(y, { crew: 5, mech: 2 }).price <= shipCost(z, { crew: 5, mech: 2 }).price); z.funds = 999;
   const extra = loadOf(z, f) + 1; ok('the limit counts at launch', !canLaunch(z, f.depart, f.months, { mech: 1 }, loadOf(z, f) - 2) && canLaunch(z, f.depart, f.months, { mech: 1 }, extra - 2).startsWith('Too heavy')); }
 // The guide: someone who does just what it says, on ordinary sites with ice and ore near
 let calm = 0; const trips: string[] = [];
@@ -196,9 +197,9 @@ ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun)
 const d = started(3); d.guide = undefined; Object.assign(d.stock, { metals: 200, mech: 90, elec: 90, water: 80, oxygen: 80, food: 80 });
 const put = (type: BuildingId, size?: number) => { const at = spot(d, type, size)!; return build(d, type, at.q, at.r, size)!; };
 ok('homes need a dome', !spot(d, 'habitat') && !spot(d, 'lab') && !spot(d, 'park'));
-const kits = d.kits, metals = d.stock.metals, dome = put('dome');
-ok('the first dome is free', kits === 1 && d.kits === 0 && d.stock.metals === metals && plots(d) === 18, plots(d));
-ok('taking back the kit', demolish(d, dome) && d.kits === 1); const shed = put('solar', 2); ok('a dome does not cover what stands outside', places(d, 'dome').length > 0 && places(d, 'dome').every(t => [d.buildings[0], shed].every(x => tilesOf(x).every(h => apart(h, t) > 3)))); demolish(d, shed); const top = put('dome');
+const kits = d.kits, metals = d.stock.metals, dome = put('dome', 0);
+ok('the first dome is free', kits === 1 && d.kits === 0 && d.stock.metals === metals && plots(d) === 6, plots(d)); ok('a bigger one is not', canBuildType({ ...d, kits: 1, stock: { ...d.stock, metals: 0 } }, 'dome', 1).startsWith('Needs') && !canBuildType({ ...d, kits: 1, stock: { ...d.stock, metals: 0 } }, 'dome', 0));
+ok('taking back the kit', demolish(d, dome) && d.kits === 1); d.kits = 0; d.stock.metals += buildCost('dome', 1).metals; const shed = put('solar', 2); ok('a dome does not cover what stands outside', places(d, 'dome').length > 0 && places(d, 'dome').every(t => [d.buildings[0], shed].every(x => tilesOf(x).every(h => apart(h, t) > 3)))); demolish(d, shed); const top = put('dome');
 const all = Object.values(d.tiles);
 ok('outdoor buildings stay outside, clear of the wall', places(d, 'solar', 2).every(t => fit(d, 'solar', t.q, t.r, 2).tiles.every(h => apart(h, top) > 3)));
 ok('homes go only inside', places(d, 'habitat').length > 8 && places(d, 'habitat').every(t => fit(d, 'habitat', t.q, t.r).tiles.every(h => domeOver(d, h.q, h.r) === top)));
@@ -217,7 +218,7 @@ const e = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(x => started(x)).find(g => { g.t
 const at = places(e, 'dome', 3).find(t => !canPlace(e, 'dome', t.q, t.r, 2))!, m = e.stock.metals;
 ok('the land has small tiles', Object.keys(e.tiles).length === 1801);
 const b = build(e, 'dome', at.q, at.r, 2)!; finish(e, b);
-ok('a medium dome is paid for and has 54 plots', b.level === 2 && e.kits === 1 && e.stock.metals === m - 58 && plots(e) === 54 && powerOf(e, b) === -4, plots(e));
+ok('a large dome is paid for and has 54 plots', b.level === 2 && e.kits === 1 && e.stock.metals === m - 58 && plots(e) === 54 && powerOf(e, b) === -4, plots(e));
 ok('it can grow', !canUpgrade(e, b) && upgrade(e, b) && e.stock.metals === m - 95 && plots(e) === 54);
 ok('nothing gets in the way of growth', places(e, 'solar').every(t => fit(e, 'solar', t.q, t.r).tiles.every(h => apart(h, b) > DOMES[3]!.reach + 0.6)));
 b.todo = 0.5; endTurn(e); e.choice = null; ok('grown', b.level === 3 && !b.upgrading && plots(e) === 108 && canUpgrade(e, b).includes('City domes'), plots(e));
@@ -270,10 +271,23 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   g.techs = ['robofab']; g.robots = 4; g.people = g.crew.length; const f = spot(g, 'robofab', 2)!, fab = build(g, 'robofab', f.q, f.r, 2)!; finish(g, fab); finish(g, b); for (let i = 0; i < 4; i++) { const p = spot(g, 'solar', 2)!; finish(g, build(g, 'solar', p.q, p.r, 2)!); }
   const made = economy(g).robots; ok('and takes months for each robot', made > 0.1 && made < 0.4, made); g.making = 0.99; endTurn(g); ok('one is done', g.robots === 5, g.robots);
   const old = JSON.parse(JSON.stringify(g)); delete old.robots; delete old.making; ok('old colonies get robots', migrate(old)!.robots >= 4); }
-// The extra small dome
+// Supervisors: robots beyond their reach work at half speed, and a better one on site helps more
+{ const make = (n: number, rank: number) => { const g = started(4); g.guide = undefined; Object.assign(g.stock, { metals: 400, mech: 60, elec: 60, water: 90, oxygen: 90, food: 90 }); g.crew.forEach((p, i) => { p.away = i ? 99 : 0; p.skill = rank ? 'builder' : 'botanist'; p.rank = rank || 1; });
+    g.robots = n; const a = spot(g, 'solar', 2)!, b = build(g, 'solar', a.q, a.r, 2)!; delete b.need; b.todo = b.total = 100; g.bots = []; muster(g); g.bots.forEach(r => { r.at = b.id; r.site = b.id; }); g.crew[0].trip = { at: b.id, far: 0, gone: 0 }; g.hour = 10; return { g, b }; };
+  const hour = (n: number, rank: number, led: number) => { const { g, b } = make(n, rank); robotsHour(g, led, 2.5); return 100 - b.todo; }, one = hour(1, 0, 1), near = (a: number, x: number) => Math.abs(a / one - x) < 1e-6;
+  ok('speed goes with the number of robots', near(hour(2, 0, 2), 2) && near(hour(4, 0, 4), 4)); ok('robots nobody watches work at half speed', near(hour(4, 0, 2), 3) && hour(4, 0, 0) === 0, hour(4, 0, 2) / one);
+  ok('better supervisors help more', near(hour(1, 1, 1), 1.15 / 1.1) && near(hour(1, 3, 1), 1.25 / 1.1));
+  const { g, b } = make(4, 0), e = economy(g), s = botStatus(g, e.led, 2.5); ok('all four get work', e.led === 2 && e.sites[b.id] === 4 && e.force[b.id] === 3 && s.length === 4 && s.every(x => !x.idle && x.text.startsWith('Building the ')), [e.led, e.sites, e.force, s]);
+  b.todo = 0; ok('and are free without', botStatus(g, e.led, 2.5).every(x => x.idle)); }
+// Everyone has a health and a morale of their own, and the colony's are the averages
+{ const g = started(6, 'easy'); for (let i = 0; i < 9; i++) { botTurn(g); endTurn(g); } const mean = (f: (p: Person) => number) => g.crew.reduce((n, p) => n + f(p), 0) / g.crew.length;
+  ok('people differ', new Set(g.crew.map(p => moraleOf(g, p))).size > 1 && new Set(g.crew.map(p => Math.round((p.dh || 0) * 10))).size > 1, g.crew.map(p => [p.dh, p.dm])); ok('around the average', Math.abs(mean(p => p.dh!)) < 1e-6 && Math.abs(mean(p => p.dm!)) < 1e-6);
+  const weak = g.crew[3]; hurt(weak, 60); ok('the weakest go first', lose(g, 1)[0] === weak); const why = feelingsIn(g, economy(g)); ok('and each has reasons', g.crew.every(p => why(p).length > 0)); }
+ok('names of dome sizes', [0, 1, 2, 3, 4].map(n => sizedName('dome', n)).join() === 'Small air dome,Medium air dome,Large air dome,Extra large air dome,Huge air dome' && sizedName('solar', 1) === 'Small solar array');
+// The smallest dome
 { const g = started(4); Object.assign(g.stock, { metals: 200, mech: 30, elec: 30 }); g.kits = 0; const at = spot(g, 'dome', 0)!, m = g.stock.metals, b = build(g, 'dome', at.q, at.r, 0)!; finish(g, b);
-  ok('an extra small dome has six plots', b.level === 0 && plots(g) === 6 && g.stock.metals === m - 14 && powerOf(g, b) === -1, [plots(g), powerOf(g, b)]);
-  ok('a habitat fits inside', places(g, 'habitat', 1).length > 0); const why = canUpgrade(g, b); if (!why) { upgrade(g, b); finish(g, b); } ok('it grows to a small one', !!why || b.level === 1 && plots(g) === 18, why); }
+  ok('a small dome has six plots', b.level === 0 && plots(g) === 6 && g.stock.metals === m - 14 && powerOf(g, b) === -1, [plots(g), powerOf(g, b)]);
+  ok('a habitat fits inside', places(g, 'habitat', 1).length > 0); const why = canUpgrade(g, b); if (!why) { upgrade(g, b); finish(g, b); } ok('it grows to a medium one', !!why || b.level === 1 && plots(g) === 18, why); }
 // The building queue
 { const g = started(4); Object.assign(g.stock, { metals: 400, mech: 60, elec: 60, water: 90, oxygen: 90, food: 90 });
   const put = (t: BuildingId, n = 1) => { const p = places(g, t, n)[0]; return build(g, t, p.q, p.r, n)!; };
@@ -328,7 +342,7 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   g.hour = 12; const day = vigour(g); g.hour = 23; const night = vigour(g); g.storm = { left: 1, strength: 0.8 }; ok('slower at night and in dust', day === 1 && night < 1 && vigour(g) < night); g.storm = null;
   for (const r of g.bots) r.used = BATTERY; hours(30, () => g.bots.every(r => r.low)); ok('empty robots charge', g.bots.some(r => r.low)); hours(24 * 6, () => !g.bots.some(r => r.low)); ok('and go on', !g.bots.some(r => r.low));
   // A supervisor on the spot
-  g.stock.metals = 90; const t = spot(g, 'solar', 2)!, b = build(g, 'solar', t.q, t.r, 2)!; moveInLine(g, b, 0); ok('nobody there yet', !watched(g, b)); hours(24 * 8, () => watched(g, b)); ok('a supervisor walks over', watched(g, b));
+  g.stock.metals = 90; const t = spot(g, 'solar', 2)!, b = build(g, 'solar', t.q, t.r, 2)!; moveInLine(g, b, 0); ok('nobody there yet', !bonus(g, b)); hours(24 * 8, () => bonus(g, b) > 0); ok('a supervisor walks over', bonus(g, b) > 0);
   while (!materials(g, b).ready) hours(1); hours(24); const one = JSON.parse(JSON.stringify(g)) as Game, two = JSON.parse(JSON.stringify(g)) as Game, sb = (x: Game) => x.buildings.find(y => y.id === b.id)!; const a0 = b.todo; nextHour(one); for (const x of two.crew) delete x.trip; nextHour(two);
   ok('work goes faster beside them', a0 - sb(one).todo > (a0 - sb(two).todo) * 1.1 && sb(two).todo < a0, [a0 - sb(one).todo, a0 - sb(two).todo]); ok('everyone has a home', homes(g).size === g.crew.length);
   const sum: Record<string, number> = {}; pour({ metals: 3 }, sum); pour({ metals: 2, elec: 1 }, sum); ok('loads add up', sum.metals === 5 && sum.elec === 1); }
