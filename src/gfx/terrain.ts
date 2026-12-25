@@ -18,18 +18,11 @@
 // The ground: one smooth mesh whose hex centres are flat enough to build on.
 import * as THREE from 'three';
 import { Game, Tile, baseHeight, layout } from '../sim/state';
-import { DIRS, Hex, around, dist, key, roundHex } from '../sim/hex';
+import { DIRS, Hex, S, around, corner, dist, hexOf, hexX, hexZ, key } from '../sim/hex';
 import { fbm, hash2, noise2 } from '../sim/rng';
 
-export const S = 1;                       // hex centre to corner
+export { S, corner, hexOf, hexX, hexZ };
 const R3 = Math.sqrt(3), HALF = 150, CELLS = 480;
-export const hexX = (h: Hex) => S * R3 * (h.q + h.r / 2);
-export const hexZ = (h: Hex) => S * 1.5 * h.r;
-export const hexOf = (x: number, z: number): Hex => { const r = (2 / 3) * z / S; return roundHex(x / (S * R3) - r / 2, r); };
-export const corner = (h: Hex, i: number, k = 1) => {
-  const a = Math.PI / 3 * i + Math.PI / 6;
-  return { x: hexX(h) + Math.cos(a) * S * k, z: hexZ(h) + Math.sin(a) * S * k };
-};
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** A levelled place: round, like a dome or an airlock's doorstep, or the tiles of a building. */

@@ -98,7 +98,7 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     `CARRY` cubes of `CUBE` units. A trip is never broken off. `assign()` shares robots out along the queue.
   - Building pays at once, but `b.need` lies in the stores (`lying()`) until fetched, then `b.got` at the site. Work
     starts when `materials().ready`, and only robots standing there count.
-  - `Walkers.follow()` draws robots from `g.bots` alone. `goods()` in `scene.ts` draws the cubes; colours are `GOODS`
+  - `goods()` in `scene.ts` draws the cubes; colours are `GOODS`
     in `looks.ts` and `--kind` in the CSS, keep them alike. `ROBOT_WORK` 2.5 is about the pace before 0.12.0.
 - Idle robots (0.18.0): measured, they stood still mostly for want of supervisors (7 to 18% of the time), rarely because sites
   were full (2%, which the user accepts). So robots beyond `led` now work too, at `ALONE` (half) speed, as long as anyone can
@@ -117,14 +117,19 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   - `BATTERY` hours of work, `CHARGE` to fill, at a store. Keep it long: at 60 hours half the robots were always charging.
   - `vigour()` is less at night and in dust; `AVERAGE` puts the mean back at `ROBOT_WORK`. `WATCH`: a supervisor on site, by skill.
   - Roads are one building with a `path`, no materials, drawn by `roads()` in `scene.ts`. A new building takes over their tiles.
-    `stepCost()` 1 road, 2 plain, 3 rough. `knownWays()` keeps ways until a road or a dome changes.
+    `stepCost()` 1 road, 2 plain, 3 rough.
   - `demolish()` sets `down`; it is work like building, `keep()` stops it. `finish()` of a `down` building removes it.
-  - Drawing a trip: robots cover only `vigour()` of an hour's walk per hour, so `follow()` must scale `part` with it, or they
-    snap back every hour at night and in storms. `claim()` gives everyone on a trip a place of their own to stand.
+  - Steady speed (0.18.1, the user's rule: keep the speed and follow the real path length). `src/sim/ways.ts` holds the one
+    network of tile corners, airlocks and passages that both the rules and the drawing use (`ways(g)`, new whenever `layout(g)` is).
+    A trip starts at `spot`, goes along `way` ([x, z, hours]) to a free `next` stand (`claim()`), and `far` is the length of
+    that way over the speed, so the far side of the lander really is further. Do not time a trip any other way. `walk()`/
+    `away()` (nearest corners) are only estimates for choosing. `astray()` re-routes when something is built on the way.
+  - The map replays the last hour: `lastHour()` is each trip's track with moments 0 to 1, `Walkers.part` the moment. Never
+    guess ahead of the rules in `follow()`. Tracks are not saved. A dome's airlock direction is (`b.door`), so that it stays put.
   - Newcomers have a `trip` with `arriving` and cannot work until they are home. Without robots people carry by hand.
   - The sun follows `scene.hour` at slow speed; faster it stands still, or it would flicker. A new game starts at 8:00.
-- `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
-  domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
+- `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on the network of `src/sim/ways.ts`;
+  domes are zones joined by airlocks and passages. Trips are only replayed (`follow()`), idle strolls are made up here. Suits outside, coloured shirts by skill inside.
 - `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and
   shirt come from `src/gfx/looks.ts`, shared with the walkers. Each layer is drawn flat, then again
   filled with light and shadow (`lit()`); a shape that overlaps itself must be one path, or it shows through. No beards or the like: the game does not

@@ -21,6 +21,17 @@ export const DIRS: Hex[] = [
   { q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 },
 ];
 export const key = (q: number, r: number) => q + ',' + r;
+/** On the map: a tile's middle to its corner, and from one tile's middle to the next. */
+export const S = 1, TILE = S * Math.sqrt(3);
+export const hexX = (h: Hex) => TILE * (h.q + h.r / 2);
+export const hexZ = (h: Hex) => S * 1.5 * h.r;
+export const hexOf = (x: number, z: number): Hex => { const r = (2 / 3) * z / S; return roundHex(x / TILE - r / 2, r); };
+export const corner = (h: Hex, i: number, k = 1) => {
+  const a = Math.PI / 3 * i + Math.PI / 6;
+  return { x: hexX(h) + Math.cos(a) * S * k, z: hexZ(h) + Math.sin(a) * S * k };
+};
+/** The same for each of the three tiles that share a corner. */
+export const cornerId = (c: { x: number; z: number }) => Math.round(c.x * 20) + ',' + Math.round(c.z * 20);
 export function dist(a: Hex, b: Hex): number {
   const dq = a.q - b.q, dr = a.r - b.r;
   return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
