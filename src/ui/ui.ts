@@ -16,9 +16,9 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import { LEAK, SIZE, SIZE_CREW, SIZE_OUT, SIZE_POWER, TILES, sizesOf, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
-import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, running, share, siteScore, sizedName, tilesOf } from '../sim/state';
+import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, queue, running, waitsForDome, share, siteScore, sizedName, tilesOf } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, leads, outputFactor, powerOf, techLift } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
+import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, moveInLine, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
 import { MILESTONE_LIST, Report, income, nextDay, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { DAYS, clock, dateText, dayText } from '../sim/orbits';
@@ -81,6 +81,7 @@ export class UI {
   private toast = ''; private toastTimer = 0;
   private slot = 0;                  // where this colony is kept; 0 before it has landed
   private kept = true;               // the browser took the last save
+  private dragging = 0; private allSites = false;   // the building site being moved in the queue; show them all
   private dropping = 0;              // slot about to be deleted, asking first
 
   constructor(private root: HTMLElement, private canvas: HTMLCanvasElement, private scene: Scene, private sound: Sound) {
@@ -97,7 +98,7 @@ export class UI {
     root.addEventListener('click', ev => this.click(ev));
     root.addEventListener('change', ev => this.pickJob(ev));
     root.addEventListener('input', ev => this.input(ev));
-    this.mouse(); this.keys(); this.draw();
+    this.mouse(); this.keys(); this.reorder(); this.draw();
   }
   private seed() { return Math.floor(Math.random() * 2 ** 31); }
   /** Saved colonies, the one last played first. */
@@ -129,6 +130,29 @@ export class UI {
     });
     this.canvas.addEventListener('pointerleave', () => { this.hovered = null; this.showHover(); });
     this.canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+  /** Drag a building site up or down its list; or move it with the arrow keys. The list is redrawn while this goes on, so go by the site and not by its row. */
+  private reorder() {
+    const site = (t: EventTarget | null) => { const x = (t as HTMLElement).closest?.<HTMLElement>('[data-grip]'); return x ? Number(x.dataset.grip) : 0; };
+    const move = (id: number, to: number) => { const b = this.g.buildings.find(x => x.id === id); if (!b || !moveInLine(this.g, b, to)) return false; this.changed(false); this.draw(); return true; };
+    let y0 = 0;
+    this.root.addEventListener('pointerdown', ev => { if (ev.button === 0 && site(ev.target)) { this.dragging = site(ev.target); y0 = ev.clientY; this.draw(); } });
+    window.addEventListener('pointermove', ev => {
+      if (!this.dragging || Math.abs(ev.clientY - y0) < 4) return;
+      y0 = -99;
+      const others = [...this.root.querySelectorAll<HTMLElement>('.queue li')].filter(x => site(x.querySelector('[data-grip]')) !== this.dragging);
+      move(this.dragging, others.filter(x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2 < ev.clientY; }).length);
+    });
+    const drop = () => { if (this.dragging) { this.dragging = 0; this.sound.play('click'); this.save(); this.draw(); } };
+    window.addEventListener('pointerup', drop); window.addEventListener('pointercancel', drop);
+    this.root.addEventListener('keydown', ev => {
+      const id = site(ev.target), by = ev.key === 'ArrowUp' ? -1 : ev.key === 'ArrowDown' ? 1 : 0;
+      if (!id || !by) return;
+      ev.preventDefault();
+      const at = queue(this.g).findIndex(b => b.id === id) + by;
+      if (at >= 5) this.allSites = true;
+      if (move(id, at)) { this.save(); this.root.querySelector<HTMLElement>(`[data-grip="${id}"]`)?.focus(); }
+    });
   }
   private keys() {
     window.addEventListener('keydown', ev => {
@@ -330,6 +354,8 @@ export class UI {
       case 'crops': ev.preventDefault(); this.cropsOpen = !this.cropsOpen; this.draw(); break;
       case 'crop': if (b && setCrop(g, b, arg as CropId)) { this.sound.play('place'); this.changed(); this.draw(); } break;
       case 'upgrade': if (b && upgrade(g, b)) { this.sound.play('place'); this.changed(); this.draw(); } break;
+      case 'first': if (b && moveInLine(g, b, 0)) { this.sound.play('click'); this.changed(); this.draw(); } break;
+      case 'sites': this.allSites = !this.allSites; this.sound.play('click'); this.draw(); break;
       case 'repair': if (b && repair(g, b)) { this.sound.play('done'); this.changed(); this.draw(); } break;
       case 'demolish': if (b && demolish(g, b)) { this.sound.play('thud'); this.changed(); this.draw(); } break;
       case 'goto': { this.leaving(); this.sheet = null; const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
@@ -506,7 +532,17 @@ export class UI {
     if (t) return this.tileCard(t);
     const list = advice(g, this.e).filter(a => !early(g) || a.tone !== 'info');
     return `<aside class="card side"><h2>Needs attention</h2>${list.length ? `<ul class="advice">${list.slice(0, 5).map(a => { const to = a.tile ? `goto:${a.tile.q}_${a.tile.r}` : a.open === 'build' ? (this.buildOpen ? '' : 'palette') : a.open ? 'open:' + a.open : ''; return `<li class="${a.tone}">${to ? `<button data-do="${to}">${esc(a.text)}</button>` : esc(a.text)}</li>`; }).join('')}</ul>` : '<p>All is well. Time to grow.</p>'}
+      ${this.queueList()}
       <div class="goalbox">${this.goals()}</div></aside>`;
+  }
+  /** What is being built, in order. */
+  private queueList() {
+    const g = this.g, all = queue(g), show = this.allSites ? all : all.slice(0, 5), each = this.e.work / Math.max(1, this.e.led);
+    if (!all.length) return '';
+    return `<div class="queue"><h2>Under construction</h2><ol>${show.map(b => {
+      const n = this.e.sites[b.id] || 0, done = n0(100 * (1 - b.todo / b.total));
+      return `<li class="${n ? 'on' : ''} ${b.id === this.dragging ? 'held' : ''}"><i style="width:${done}%"></i>${all.length > 1 ? `<button class="grip" data-grip="${b.id}" title="Drag to change the order" aria-label="Move ${nameOf(b)}, now number ${all.indexOf(b) + 1}, with the arrow keys">${ICON.grip}</button>` : ''}<button class="site" data-do="goto:${b.q}_${b.r}"><b>${nameOf(b)}</b><small>${n ? `<span title="${plural(n, 'robot')} at work">${ICON.robot}${n}</span> ${span(b.todo / (n * each))}` : waitsForDome(g, b) ? 'Waits for its dome' : 'Waiting'}</small></button></li>`;
+    }).join('')}</ol>${all.length > 5 ? `<button class="link" data-do="sites">${this.allSites ? 'Show fewer' : `Show all ${all.length}`}</button>` : ''}</div>`;
   }
   private goals() {
     const g = this.g, ok = selfSufficient(g, this.e), goal = (done: boolean, text: string) => `<li class="${done ? 'done' : ''}">${text}</li>`;
@@ -538,7 +574,8 @@ export class UI {
     const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
     return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? tilesOf(b).length + (tilesOf(b).length === 1 ? ' tile' : ' tiles') : 'Under construction'}</small></div>${x}</header>
       <p>${d.desc}</p>${b.todo > 0 ? `<div class="work"><i style="width:${n0(100 * (1 - b.todo / b.total))}%"></i><span>${b.upgrading ? 'Growing' : 'Construction'}: ${n0(100 * (1 - b.todo / b.total))}%</span></div>${this.team3(b)}` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' || run.why === 'Enough robots' || run.why.startsWith('Its crew') ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${span(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0 ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${SIZE[b.level + 1].toLowerCase()} now: ${upWhy[0].toLowerCase() + upWhy.slice(1)}.</p>` : ''}<div class="acts">
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' || run.why === 'Enough robots' || run.why.startsWith('Its crew') ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${span(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && waitsForDome(g, b) ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${SIZE[b.level + 1].toLowerCase()} now: ${upWhy[0].toLowerCase() + upWhy.slice(1)}.</p>` : ''}<div class="acts">
+      ${b.todo > 0 && queue(g)[0] !== b ? `<button data-do="first">Build this first</button>` : ''}
       ${b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
       ${up && live && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Enlarge to ${SIZE[b.level + 1].toLowerCase()} <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
@@ -654,7 +691,7 @@ export class UI {
       <h3>Air domes</h3><p>A dome has a square in the middle and free ground around it: 6 tiles in an extra small one, 18 in a small one, 54 in a medium one, over 100 in a large one. Passages join domes that stand near each other. Habitats, laboratories, clinics, gardens and the electronics shop stand inside. Power, mines, oxygen plants, machine shops, depots and landing pads stand outside. Greenhouses can do either: in a dome they are open fields that yield 15% more, but take room. Your first small dome is free. Medium, large and huge ones each need research. Leave room for the next one, since outdoor buildings block it. A dome that is broken or without power leaks air.</p>
       <h3>Sizes</h3><p>Every building covers one or more tiles. Most come in <b>small</b>, <b>medium</b>, <b>large</b> and <b>huge</b>. A small one costs about half as much as a medium one and makes half as much, and breaks down half as often, but still needs a whole crew, so it suits the first months. Enlarge it later by selecting it: that costs only the difference, and it needs free ground beside it. Large ones need research in their field, and huge ones need Modular expansion as well. While you place something, <b>T</b> turns it.</p><h3>Mines</h3><p>An ice or ore mine needs ice or ore under at least one of its tiles. The more tiles have it, the more it makes, so watch the yield above the buttons while you place it.</p><h3>Research</h3><p>The tree has five fields. Each technology builds on simpler ones to its left, sometimes from other fields. What you know also decides what can happen: some events come only with a technology, and some have a better way out if you know the right one. Points are never lost when you change your mind.</p><h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
       <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
-      <h3>Robots</h3><p>Robots do all the building, and people without another job supervise them. Anyone can manage 2 robots, a trained builder 4, an experienced one 6 and a master 8. While something is being built, one person is kept free for this, even if a laboratory or mine has to wait. You start with 4 robots. More come from Earth, or much later from your own <b>robot factory</b>.</p>
+      <h3>Robots</h3><p>Robots do all the building, and people without another job supervise them. Anyone can manage 2 robots, a trained builder 4, an experienced one 6 and a master 8. While something is being built, one person is kept free for this, even if a laboratory or mine has to wait. You start with 4 robots. More come from Earth, or much later from your own <b>robot factory</b>.</p><p>Robots go to the first building under construction, and to the next when there is no room for more of them. Drag the list on the right to change the order, or select a building and choose <b>Build this first</b>. The bar over a building shows how far it is: blue while robots work on it, grey while it waits.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last.</p>
       <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen.</p>
       <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Wind turbines are weak on most days but strong then. Fuel cells and reactors carry you through as well.</p>

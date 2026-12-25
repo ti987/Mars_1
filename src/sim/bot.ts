@@ -19,7 +19,7 @@
 import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TechId, sizesOf } from './data';
 import { key } from './hex';
 import { domeOver, Building, Game, land, share, siteScore } from './state';
-import { anyPlace, fit, places, plots, setCrop, build, canBuildType, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade } from './actions';
+import { anyPlace, fit, places, plots, setCrop, build, canBuildType, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade, moveInLine } from './actions';
 import { economy, needs, techLift } from './economy';
 import { choose, current } from './events';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -64,7 +64,8 @@ export function botTurn(g: Game) {
       return !!build(g, type, best.q, best.r, size);
     }
     const b = full(type).find((b: Building) => !canUpgrade(g, b));
-    if (b && type !== 'dome') return upgrade(g, b);
+    // An extension of what the colony needs now goes ahead of the rest.
+    if (b && type !== 'dome') return upgrade(g, b) && (moveInLine(g, b, 0), true);
     return false;
   };
   const busy = g.buildings.filter(b => b.todo > 0);

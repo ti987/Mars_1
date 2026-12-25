@@ -25,7 +25,7 @@ import { topOf, airlockModel, domeR, passageModel, MAT, buildingModel, craneMode
 import { Walkers } from './walkers';
 import { Floor, S, Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
-interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; why: string }
+interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; bar?: THREE.Sprite[]; why: string }
 interface Landing { mesh: THREE.Group; flame: THREE.Mesh; light: THREE.PointLight; x: number; y: number; z: number; t: number }
 interface Rover { mesh: THREE.Group; from: THREE.Vector3; to: THREE.Vector3; f: number; wait: number }
 const DAY = 150;                     // seconds for one day on screen
@@ -193,6 +193,7 @@ export class Scene {
       s.group.position.y = this.spot(b).y + 0.05;
       const m = s.group.getObjectByName('model')!;
       m.scale.y = running(b) ? m.scale.x : 0.12 + 0.88 * (1 - b.todo / b.total);
+      this.progress(s, b, !!e.sites[b.id]);
       const why = b.todo > 0 && !b.upgrading ? '' : e.run[b.id]?.why || '';
       const kind = why === 'Broken down' ? 'broken' : why === 'No power' ? 'power' : why.startsWith('Needs') ? 'crew' : why === 'Switched off' ? 'off' : why.startsWith('Short') ? 'short' : '';
       if (kind !== s.why) {
@@ -210,6 +211,19 @@ export class Scene {
     const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
     while (this.rovers.length < want) { const mesh = roverModel(); mesh.scale.setScalar(0.8); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
+  }
+  /** The bar over a building site: how far it is, and whether anyone is working on it. */
+  private progress(s: Shown, b: Building, busy: boolean) {
+    if (b.todo <= 0) { if (s.bar) { s.group.remove(...s.bar); s.bar = undefined; } return; }
+    const W = 0.062, H = 0.0085, EDGE = 0.0025, done = Math.max(0.001, 1 - b.todo / b.total);
+    // Three plain rectangles of a fixed size on the screen, just below where a warning sign goes.
+    s.bar ||= [0xffffff, 0x10222b, 0x6db9ee].map((color, i) => {
+      const x = new THREE.Sprite(new THREE.SpriteMaterial({ color, depthTest: false, sizeAttenuation: false, toneMapped: false, fog: false }));
+      x.position.y = topOf(b.type, b.level); x.renderOrder = 6 + i; s.group.add(x); return x;
+    });
+    const drop = 0.03, put = (x: THREE.Sprite, w: number, h: number) => { x.scale.set(w, h, 1); x.center.set((W / 2 + (w > W ? EDGE / 2 : 0)) / w, 0.5 + drop / h); };
+    put(s.bar[0], W + EDGE, H + EDGE); put(s.bar[1], W, H); put(s.bar[2], W * done, H);
+    s.bar[2].material.color.set(busy ? 0x6db9ee : 0x8d9aa1); s.bar[0].material.color.set(busy ? 0xffffff : 0xb5bec2);
   }
   /** Where a building stands: in the middle of its tiles, on level ground. */
   private spot(b: Hex & { type: BuildingId; level: number; turn: number }): THREE.Vector3 {

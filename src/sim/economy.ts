@@ -18,7 +18,7 @@
 // A month of the colony at today's pace, worked out without changing anything. The screen
 // shows it and nextDay() applies a thirtieth of it, so the two always agree.
 import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEADS, LEAK, RANK_WORK, ROBOT_MAX, ROBOT_WORK, roomFor, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
-import { Building, Game, domeOver, has, indoors, running, share, tilesOf } from './state';
+import { Building, Game, has, indoors, queue, running, share, tilesOf, waitsForDome } from './state';
 import { Person, canWork } from './people';
 import { DAYS, sunlight } from './orbits';
 
@@ -77,7 +77,7 @@ export function powerOf(g: Game, b: Building): number {
 /** How many robots this person can supervise. */
 export const leads = (g: Game, p: Person) => LEADS[p.skill === 'builder' ? p.rank : 0] + (has(g, 'robots') ? 2 : 0);
 /** Building sites where work can go on: inside a dome, the dome comes first. */
-export const openSites = (g: Game) => g.buildings.filter(b => b.todo > 0 && !(indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0));
+export const openSites = (g: Game) => queue(g).filter(b => !waitsForDome(g, b));
 export const fits = (p: Person, b: Building) => !!p.skill && SKILLS[p.skill].at.includes(b.type);
 /** Fill the jobs: people sent by hand, then the best in each field, then whoever is left. */
 function assign(able: Person[], staffed: Building[]): { jobs: Record<number, Person[]>; rest: Person[] } {
@@ -190,7 +190,7 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
   for (const b of powered) if (!['ice', 'green', 'electro'].includes(b.type)) work1(b, {});
 
   const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);
-  // Robots go to the sites in the order they were started, each with someone to watch it.
+  // Robots go to the sites in the order of the queue, each with someone to watch it.
   const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = ROBOT_WORK * productivity;
   const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}; let left = led, who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
   for (const b of openSites(g)) {

@@ -18,7 +18,7 @@
 // What the player can do. Each check returns '' when allowed, else the reason.
 import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor, usual } from './data';
 import { crewOf, cropOf } from './economy';
-import { Building, Game, REACH, Ship, Tile, buildingAt, cover, domeGround, domeOver, domeSize, has, layout, running, say, share, tilesOf, touch } from './state';
+import { Building, Game, REACH, Ship, Tile, buildingAt, cover, domeGround, domeOver, domeSize, has, layout, running, say, share, tilesOf, touch, lastInLine, queue } from './state';
 import { Hex, apart, around, footprint, key, neighbours, within } from './hex';
 import { dateText } from './orbits';
 import { flight } from './transfer';
@@ -118,6 +118,7 @@ export function build(g: Game, type: BuildingId, q: number, r: number, size = us
   const work = c.work * (1 + 0.5 * f.tiles.filter(h => g.tiles[key(h.q, h.r)].terrain === 'rough').length / f.tiles.length);
   const b: Building = { id: g.nextId++, type, q, r, turn: f.turn, level: size, todo: work, total: work, upgrading: false, on: true, broken: false };
   if (kit) b.kit = true;
+  b.line = lastInLine(g);
   g.buildings.push(b); touch(g);
   return b;
 }
@@ -147,12 +148,20 @@ export function upgrade(g: Game, b: Building): boolean {
   const c = upgradeCost(b);
   if (b.type !== 'dome') b.next = growth(g, b).next;
   g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
-  b.todo = b.total = c.work; b.upgrading = true; touch(g);
+  b.line = lastInLine(g); b.todo = b.total = c.work; b.upgrading = true; touch(g);
+  return true;
+}
+/** Move something under construction to this place in the queue. */
+export function moveInLine(g: Game, b: Building, to: number): boolean {
+  const list = queue(g), from = list.indexOf(b);
+  to = Math.max(0, Math.min(list.length - 1, to));
+  if (from < 0 || from === to) return false;
+  list.splice(from, 1); list.splice(to, 0, b); list.forEach((x, i) => { x.line = i; });
   return true;
 }
 /** The work is done: a building stands as it was planned. */
 export function finish(g: Game, b: Building) {
-  b.todo = 0;
+  b.todo = 0; delete b.line;
   if (b.upgrading) { b.upgrading = false; b.level++; if (b.next) Object.assign(b, b.next); delete b.next; }
   touch(g);
 }

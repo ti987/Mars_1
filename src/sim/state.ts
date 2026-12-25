@@ -38,6 +38,8 @@ export interface Building extends Hex {
   /** The kind of part that failed. */
   fault?: 'mech' | 'elec';
   todo: number; total: number; upgrading: boolean;
+  /** Place in line while it is being built; the lowest comes first. */
+  line?: number;
   on: boolean; broken: boolean;
 }
 export interface Ship {
@@ -233,8 +235,16 @@ export function migrate(data: unknown): Game | null {
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings || g.version !== 6) return null;
   // Colonies from before 0.12.0 had no robots to count.
   g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0; g.day ??= 0;
+  // Before 0.14.0 the robots simply went down the list.
+  if (g.buildings.some(b => b.todo > 0 && b.line === undefined)) g.buildings.filter(b => b.todo > 0).forEach((b, i) => { b.line = i; });
   return g;
 }
+/** Everything under construction, in the order the robots take it. */
+export const queue = (g: Game) => g.buildings.filter(b => b.todo > 0).sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || a.id - b.id);
+/** The end of that line. */
+export const lastInLine = (g: Game) => Math.max(-1, ...g.buildings.map(b => (b.todo > 0 ? b.line ?? 0 : -1))) + 1;
+/** Something inside a dome that is not up yet has to wait for it. */
+export const waitsForDome = (g: Game, b: Building) => indoors(g, b) && domeOver(g, b.q, b.r)!.todo > 0;
 /** What to call a building, with its size where there is a choice. */
 export const nameOf = (b: Building) => sizedName(b.type, b.level);
 export const sizedName = (t: BuildingId, size: number) => { const n = BUILDINGS[t].name; return sizesOf(t).length > 1 ? SIZE[size] + ' ' + n[0].toLowerCase() + n.slice(1) : n; };

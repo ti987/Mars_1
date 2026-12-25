@@ -17,8 +17,8 @@
 
 // Rule checks: npm test
 import { advice } from '../src/sim/advice';
-import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship } from '../src/sim/state';
-import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade } from '../src/sim/actions';
+import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
+import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine } from '../src/sim/actions';
 import { dietMorale, endTurn, nextDay } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
@@ -283,5 +283,19 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
 { const g = started(4); Object.assign(g.stock, { metals: 200, mech: 30, elec: 30 }); g.kits = 0; const at = spot(g, 'dome', 0)!, m = g.stock.metals, b = build(g, 'dome', at.q, at.r, 0)!; finish(g, b);
   ok('an extra small dome has six plots', b.level === 0 && plots(g) === 6 && g.stock.metals === m - 14 && powerOf(g, b) === -1, [plots(g), powerOf(g, b)]);
   ok('a habitat fits inside', places(g, 'habitat', 1).length > 0); const why = canUpgrade(g, b); if (!why) { upgrade(g, b); finish(g, b); } ok('it grows to a small one', !!why || b.level === 1 && plots(g) === 18, why); }
+// The building queue
+{ const g = started(4); Object.assign(g.stock, { metals: 400, mech: 60, elec: 60, water: 90, oxygen: 90, food: 90 });
+  const put = (t: BuildingId, n = 1) => { const p = places(g, t, n)[0]; return build(g, t, p.q, p.r, n)!; };
+  const a = put('solar'), b = put('depot'), c = put('mine'), ids = () => queue(g).map(x => x.id).join();
+  ok('things wait in the order they were started', ids() === [a, b, c].map(x => x.id).join());
+  ok('the last can go first', moveInLine(g, c, 0) && ids() === [c, a, b].map(x => x.id).join()); ok('no move is no change', !moveInLine(g, c, -3) && !moveInLine(g, b, 99));
+  const sent = economy(g).sites; ok('and gets the robots', (sent[c.id] || 0) >= (sent[a.id] || 0) && sent[c.id] > 0, sent);
+  const was = c.todo; nextDay(g); ok('which build it', c.todo < was);
+  finish(g, a); ok('finished ones leave the line', a.line === undefined && queue(g).length === 2);
+  ok('nothing else moves', !moveInLine(g, a, 0)); const why = canUpgrade(g, a); if (!why) { upgrade(g, a); ok('an extension joins the end', queue(g)[2] === a); }
+  const old = JSON.parse(JSON.stringify(g)) as Game; old.buildings.forEach(x => { delete x.line; }); ok('old colonies keep their order', queue(migrate(old)!).every((x, i, l) => !i || old.buildings.indexOf(l[i - 1]) < old.buildings.indexOf(x)));
+  // A room in a dome that is still going up waits, wherever it stands in line.
+  const h = started(5), at = places(h, 'dome', 1)[0], dome = build(h, 'dome', at.q, at.r, 1)!, in1 = places(h, 'habitat', 1)[0];
+  if (in1) { const r = build(h, 'habitat', in1.q, in1.r, 1)!; moveInLine(h, r, 0); const s = economy(h).sites; ok('a room waits for its dome', !s[r.id] && s[dome.id] > 0, s); } }
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;
