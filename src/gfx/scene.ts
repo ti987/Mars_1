@@ -23,8 +23,8 @@ import { cropOf, Economy, economy } from '../sim/economy';
 import { Hex, around, key, middle, neighbours } from '../sim/hex';
 import { topOf, airlockModel, domeR, passageModel, MAT, buildingModel, craneModel, roverModel, shipModel } from './models';
 import { Walkers } from './walkers';
-import { cubes, lying, materials, roomIn, stores } from '../sim/robots';
-import { EDGE, GOODS } from './looks';
+import { Load, cubes, lying, materials, roomIn, stores, units } from '../sim/robots';
+import { EDGE, GOODS, HIGH } from './looks';
 import { Floor, S, Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; bar?: THREE.Sprite[]; why: string }
@@ -180,12 +180,12 @@ export class Scene {
     this.terrain.setFloors(this.plan());
     for (const b of g.buildings) {
       live.add(b.id);
-      const sig = b.type + b.level + '/' + b.turn + '/' + b.q + ',' + b.r + (b.type === 'green' ? cropOf(b) : '') + (indoors(g, b) ? 'in' : '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
+      const sig = b.type + b.level + '/' + b.turn + '/' + b.q + ',' + b.r + (b.type === 'green' ? cropOf(b) : '') + (indoors(g, b) ? 'in' : '') + (b.path?.length || '') + (running(b) ? '' : 'new') + (b.todo > 0 ? 'w' : '');
       let s = this.shown.get(b.id);
       if (!s || s.sig !== sig) {
         if (s) this.world.remove(s.group);
         const group = new THREE.Group(), model = buildingModel(b.type, b.level, cropOf(b), indoors(g, b)), at = this.spot(b);
-        model.name = 'model'; group.add(model);
+        model.name = 'model'; model.visible = !b.path; group.add(model);
         if (b.todo > 0) { const c = craneModel(); c.scale.setScalar(b.type === 'dome' ? 1 : 0.32 + 0.14 * Math.sqrt(TILES[b.type][b.level]) * 1.6); group.add(c); }
         group.position.set(at.x, at.y + 0.05, at.z); group.rotation.y = -b.turn * Math.PI / 3;
         model.traverse(o => { if (o.name === 'rotor') (group.userData.rotors ||= []).push(o); });
@@ -194,7 +194,7 @@ export class Scene {
       }
       s.group.position.y = this.spot(b).y + 0.05;
       const m = s.group.getObjectByName('model')!;
-      m.scale.y = running(b) ? m.scale.x : 0.12 + 0.88 * (1 - b.todo / b.total);
+      m.scale.y = running(b) ? m.scale.x : 0.12 + 0.88 * (b.down ? b.todo / b.total : 1 - b.todo / b.total);
       this.progress(s, b, !!e.sites[b.id]);
       const why = b.todo > 0 && !b.upgrading ? '' : e.run[b.id]?.why || '';
       const kind = why === 'Broken down' ? 'broken' : why === 'No power' ? 'power' : why.startsWith('Needs') ? 'crew' : why === 'Switched off' ? 'off' : why.startsWith('Short') ? 'short' : '';
@@ -209,19 +209,40 @@ export class Scene {
     }
     this.shown.forEach((s, id) => { if (!live.has(id)) { this.world.remove(s.group); this.shown.delete(id); changed = true; } });
     if (changed) { this.terrain.clear(); this.makeLinks(); }
-    this.goods();
+    this.roads(); this.goods();
     this.walkers.sync(g, e, this.terrain, this.walks, this.doors);
     const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
     while (this.rovers.length < want) { const mesh = roverModel(); mesh.scale.setScalar(0.8); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
   }
-  private pile = new THREE.InstancedMesh(new THREE.BoxGeometry(EDGE, EDGE, EDGE).translate(0, EDGE / 2, 0), new THREE.MeshStandardMaterial({ roughness: 0.55 }), 4000);
+  private pile = new THREE.InstancedMesh(new THREE.BoxGeometry(EDGE, HIGH, EDGE).translate(0, HIGH / 2, 0), new THREE.MeshStandardMaterial({ roughness: 0.55 }), 4000);
   private piled = '';
   /** Cubes in the lander's yard and the depots, and at the building sites. One is 5 units, a flat one less. */
+  private count(l?: Load) { return l ? '(' + cubes(l).length + '/' + Math.round(units(l)) + ')' : ''; }
+  /** Roads follow the ground, tile by tile. One still being built is paler and grows from its start. */
+  private paving = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); private paved = '';
+  private roads() {
+    const g = this.g, list = g.buildings.filter(b => b.path), sig = list.map(b => [b.id, b.path!.length, b.todo ? Math.ceil(b.todo / b.total * 20) : 0, b.down]).join() + '|' + (list.length ? this.terrain.floors.length + JSON.stringify(this.terrain.floors.slice(-1)) : '');
+    if (sig === this.paved && this.paving.parent) return;
+    this.paved = sig; this.world.add(this.paving); this.paving.receiveShadow = true; this.paving.frustumCulled = false;
+    const pos: number[] = [], col: number[] = [], c = new THREE.Color();
+    for (const b of list) b.path!.forEach((h, i) => {
+      const f = b.todo ? 1 - b.todo / b.total : 1, done = (b.down ? 1 - f : f) * b.path!.length > i, X = hexX(h), Z = hexZ(h), N = 4;
+      c.set(done ? 0x8a7468 : 0xb07850); if (i % 2) c.multiplyScalar(0.96);
+      const at = (k: number, r: number, s: number) => { const p = corner(h, k % 6), q = corner(h, (k + 1) % 6), x = X + ((p.x - X) * (1 - s) + (q.x - X) * s) * r * 0.985, z = Z + ((p.z - Z) * (1 - s) + (q.z - Z) * s) * r * 0.985; pos.push(x, this.terrain.groundAt(x, z) + 0.035, z); col.push(c.r, c.g, c.b); };
+      for (let k = 0; k < 6; k++) for (let a = 0; a < N; a++) for (let e = 0; e <= a; e++) {
+        const tri = (u: number, v: number) => at(k, u / N, u ? v / u : 0);
+        tri(a, e); tri(a + 1, e + 1); tri(a + 1, e);
+        if (e < a) { tri(a, e); tri(a, e + 1); tri(a + 1, e + 1); }
+      }
+    });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
+    this.paving.geometry.dispose(); this.paving.geometry = geo; this.paving.visible = pos.length > 0;
+  }
   private goods() {
     const g = this.g, all = lying(g), kinds = Object.keys(GOODS) as (keyof typeof GOODS)[], yards = stores(g), room = yards.reduce((n, b) => n + roomIn(b), 0) || 1;
     // Only when the picture changes: a fifth of a cube is the least that shows.
-    const sig = kinds.map(k => Math.round(all[k]!)).join() + '|' + g.buildings.map(b => (b.type === 'hub' || b.type === 'depot' || b.got ? [b.id, b.q, b.r, b.level, b.turn, b.todo && b.got ? cubes(b.got).length + '/' + Math.ceil(b.todo / b.total * 20) : ''].join() : '')).join(';');
+    const sig = kinds.map(k => Math.round(all[k]!)).join() + '|' + g.buildings.map(b => (b.type === 'hub' || b.type === 'depot' || b.got || b.out ? [b.id, b.q, b.r, b.level, b.turn, b.todo && b.got ? cubes(b.got).length + '/' + Math.ceil(b.todo / b.total * 20) : ''].join() + this.count(b.out) : '')).join(';') + g.heaps.map(h => h.id + this.count(h.out)).join(';');
     if (sig === this.piled) return;
     this.piled = sig;
     if (!this.pile.parent) { this.pile.castShadow = this.pile.receiveShadow = true; this.pile.frustumCulled = false; }
@@ -233,7 +254,7 @@ export class Scene {
     };
     /** A block of cubes, `wide` by `wide` on the ground. */
     const block = (at: THREE.Object3D, x: number, y: number, z: number, wide: number, list: { kind: keyof typeof GOODS; n: number }[]) => list.forEach((u, i) => {
-      const flat = i % (wide * wide); put(at, x + (flat % wide - (wide - 1) / 2) * STEP, y + Math.floor(i / (wide * wide)) * STEP, z + (Math.floor(flat / wide) - (wide - 1) / 2) * STEP, u.kind, u.n);
+      const flat = i % (wide * wide); put(at, x + (flat % wide - (wide - 1) / 2) * STEP, y + Math.floor(i / (wide * wide)) * (HIGH + 0.012), z + (Math.floor(flat / wide) - (wide - 1) / 2) * STEP, u.kind, u.n);
     });
     for (const b of yards) {
       const at = this.shown.get(b.id)?.group; if (!at) continue; at.updateWorldMatrix(true, false);
@@ -243,6 +264,15 @@ export class Scene {
         if (b.type === 'hub') { const a = Math.PI * (0.76 + i * 0.296); block(at, Math.cos(a) * 1.78, 0.06, Math.sin(a) * 1.78, 2, list); }
         else { const gap = wide * STEP + 0.12; block(at, (i % 3 - 1) * gap, 0.1, (Math.floor(i / 3) - 0.5) * gap, wide, list); }
       });
+    }
+    // What waits outside: beside the door of a mine or workshop, on the pad, or where a ship came down.
+    const spotted = new THREE.Object3D();
+    for (const o of [...g.buildings, ...g.heaps] as (Building | (Hex & { id: number; out?: Load; type?: undefined }))[]) if (o.out) {
+      const list = cubes(o.out), wide = Math.max(2, Math.ceil(Math.sqrt(list.length / 2.5)));
+      let x = hexX(o), z = hexZ(o) + (o.type ? 0 : 0.35);
+      if (o.type && o.type !== 'pad') { const own = tilesOf(o), mid = middle(own), far = own.map(h => ({ x: hexX(h) - hexX(mid), z: hexZ(h) - hexZ(mid) })).sort((u, v) => v.z - u.z || u.x - v.x)[0]; x = hexX(mid) + far.x + 0.45; z = hexZ(mid) + far.z + 0.8; }
+      spotted.position.set(x, this.terrain.groundAt(x, z) + (o.type === 'pad' ? 0.22 : 0.02), z); spotted.rotation.y = o.id % 5 * 0.3; spotted.updateWorldMatrix(false, false);
+      block(spotted, 0, 0, 0, wide, list);
     }
     for (const b of g.buildings) if (b.todo > 0 && b.got) {
       const at = this.shown.get(b.id)?.group; if (!at) continue; at.updateWorldMatrix(true, false);
@@ -269,7 +299,7 @@ export class Scene {
   }
   /** Where a building stands: in the middle of its tiles, on level ground. */
   private spot(b: Hex & { type: BuildingId; level: number; turn: number }): THREE.Vector3 {
-    const cells = b.type === 'dome' ? [b] : cover(b.type, b, b.level, b.turn), m = middle(cells), x = hexX(m), z = hexZ(m), roof = domeOver(this.g, b.q, b.r);
+    const cells = b.type === 'dome' ? [b] : (b as Building).path || cover(b.type, b, b.level, b.turn), m = middle(cells), x = hexX(m), z = hexZ(m), roof = domeOver(this.g, b.q, b.r);
     if (b.type === 'dome' || roof) { const d = roof || b; return new THREE.Vector3(x, this.terrain.floorAt(d, domeR(d.level)), z); }
     return new THREE.Vector3(x, this.terrain.levelOf(cells), z);
   }
@@ -277,7 +307,7 @@ export class Scene {
   private doors = new Map<number, number>();   // where each dome's airlock faces
   /** Work out the passages between domes and where the airlocks go, and the level ground all that needs. */
   private plan(): Floor[] {
-    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), up = domes.filter(running), outer = g.buildings.filter(b => b.type !== 'dome' && !indoors(g, b)), out = outer.flatMap(tilesOf);
+    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), up = domes.filter(running), outer = g.buildings.filter(b => b.type !== 'dome' && !b.path && !indoors(g, b)), out = outer.flatMap(tilesOf);
     const at = (h: Hex) => new THREE.Vector3(hexX(h), 0, hexZ(h)), floors: Floor[] = domes.map(b => ({ x: hexX(b), z: hexZ(b), r: domeR(b.level), y: this.terrain.floorAt(b, domeR(b.level)), dome: true }));
     for (const b of outer) { const cells = tilesOf(b), m = middle(cells); floors.push({ x: hexX(m), z: hexZ(m), r: 1 + Math.max(...cells.map(h => at(h).distanceTo(at(m)))), y: this.terrain.levelOf(cells), cells }); }
     const yOf = (b: Building) => floors[domes.indexOf(b)].y;
@@ -379,12 +409,12 @@ export class Scene {
     if (tiles?.length) { m.geometry.dispose(); m.geometry = this.terrain.overlay(tiles, a, b); }
   }
   /** Show where the mouse is; with a building in hand, what it would cover and how it would look. */
-  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true, size = 2, turn = 0) {
+  hover(t: Hex | null, ghost: BuildingId | null = null, ok = true, size = 2, turn = 0, path?: Hex[]) {
     const inside = !!t && !!domeOver(this.g, t.q, t.r), kind = ghost && ghost + size + inside;
-    this.over(this.hoverMesh, t && (ghost ? cover(ghost, t, size, turn).filter(h => this.g.tiles[key(h.q, h.r)]) : [t]), 0.8, 0.96);
+    this.over(this.hoverMesh, t && (path?.length ? path : ghost ? cover(ghost, t, size, turn).filter(h => this.g.tiles[key(h.q, h.r)]) : [t]), 0.8, 0.96);
     (this.hoverMesh.material as THREE.MeshBasicMaterial).color.set(ghost && !ok ? 0xff5a40 : 0xffffff);
     if (this.ghost && (!t || !ghost || this.ghostType !== kind || !ok)) { this.scene.remove(this.ghost); this.ghost = null; }
-    if (t && ghost && ok) {
+    if (t && ghost && ok && ghost !== 'road') {
       if (!this.ghost) { this.ghost = buildingModel(ghost, size, 'potato', inside); this.ghostType = kind || ''; this.ghost.traverse(o => { o.castShadow = false; }); this.scene.add(this.ghost); }
       this.ghost.position.copy(this.spot({ q: t.q, r: t.r, type: ghost, level: size, turn })); this.ghost.position.y += 0.05; this.ghost.rotation.y = -turn * Math.PI / 3;
     }
@@ -400,20 +430,14 @@ export class Scene {
   }
 
   /** Play a ship coming down on the pad, or on open ground by the lander. */
-  land() {
-    const g = this.g, pads = g.buildings.filter(b => b.type === 'pad' && !b.todo), hub = g.buildings[0];
-    let at: Hex | null = pads.length ? middle(tilesOf(pads[this.landings.length % pads.length])) : null;
-    if (!at) {
-      const free = Object.values(g.tiles).filter(t => t.terrain === 'plain' && around(t, 1).every(h => !buildingAt(g, h.q, h.r) && !domeOver(g, h.q, h.r) && !layout(g).wall.has(key(h.q, h.r))));
-      free.sort((a, b) => Math.hypot(hexX(a) - hexX(hub), hexZ(a) - hexZ(hub)) - Math.hypot(hexX(b) - hexX(hub), hexZ(b) - hexZ(hub)));
-      at = free[Math.min(free.length - 1, 6 + this.landings.length * 12)] || hub;
-    }
+  land(id?: number) {
+    const g = this.g, pad = g.buildings.find(b => b.id === id && b.type === 'pad'), at: Hex = pad ? middle(tilesOf(pad)) : g.heaps.find(h => h.id === id) || g.buildings[0];
     const mesh = shipModel(); mesh.scale.setScalar(0.85);
     const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.6, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc27a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     flame.rotation.x = Math.PI; flame.position.y = -1.1; mesh.add(flame);
     const light = new THREE.PointLight(0xffa050, 0, 26); mesh.add(light);
     this.scene.add(mesh);
-    const l = { mesh, flame, light, x: hexX(at), y: this.terrain.groundAt(hexX(at), hexZ(at)) + (pads.length ? 0.2 : 0), z: hexZ(at), t: -this.landings.length * 1.6 };
+    const l = { mesh, flame, light, x: hexX(at), y: this.terrain.groundAt(hexX(at), hexZ(at)) + (pad ? 0.2 : 0), z: hexZ(at), t: -this.landings.length * 1.6 };
     mesh.position.set(l.x, 90, l.z);
     this.landings.push(l);
     if (this.landings.length === 1) { this.flyTo(at); this.onLand('start'); }
@@ -425,7 +449,7 @@ export class Scene {
     const open = (c: { x: number; z: number }) => rounds.every(f => Math.hypot(c.x - f.x, c.z - f.z) > f.r + 0.2);
     const way = (a: { x: number; z: number }, b: { x: number; z: number }) => {
       const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, nx = (b.z - a.z) * 0.3, nz = (a.x - b.x) * 0.3, p = hexOf(x + nx, z + nz), q = hexOf(x - nx, z - nz), one = at.get(key(p.q, p.r));
-      return reach.has(key(p.q, p.r)) && reach.has(key(q.q, q.r)) && !(one && one === at.get(key(q.q, q.r)));
+      return reach.has(key(p.q, p.r)) && reach.has(key(q.q, q.r)) && !(one && one.type !== 'road' && one === at.get(key(q.q, q.r)));
     };
     if (near) {
       const h = hexOf(near.x, near.z), spots = around(h, 1).flatMap(t => [0, 1, 2, 3, 4, 5].map(i => corner(t, i))).filter(c => { const d = Math.hypot(c.x - near.x, c.z - near.z); return d > 0.1 && d < S * 1.05 && open(c) && way(near, c) && !this.walks.some(w => cross(near, c, w.from, w.to)); });
@@ -474,14 +498,20 @@ export class Scene {
     this.controls.update();
     const floor = this.terrain.heightAt(this.camera.position.x, this.camera.position.z) + 1.2;
     if (this.camera.position.y < floor) this.camera.position.y = floor;
-    this.moveRovers(go); this.walkers.step(go, this.time); this.moveShips(go); this.light(go);
+    this.moveRovers(go); this.walkers.step(go, this.time); this.moveShips(go); this.light(go, dt);
     this.renderer.render(this.scene, this.camera);
   }
   /** Where the day stands, 0..1; 0.25 is noon. For tests and photos. */
   setDay(f: number) { this.time = f * DAY; }
-  private light(dt: number) {
+  /** The hour on Mars, for the sun to follow; null keeps it at mid-morning, when days fly by; undefined lets days pass by themselves. */
+  hour: number | null | undefined; private sunAt = 0.12;
+  private light(dt: number, real: number) {
     // Two thirds of the cycle is day.
     let f = (this.time / DAY) % 1;
+    if (this.hour !== undefined) {
+      const h = this.hour, goal = h === null ? 0.2 : h >= 6 && h < 18 ? (h - 6) / 12 * 0.67 : 0.67 + (h - 18 + 24) % 24 / 12 * 0.33, off = (goal - this.sunAt + 1.5) % 1 - 0.5;
+      this.sunAt = (this.sunAt + off * Math.min(1, real * 2) + 1) % 1; f = this.sunAt;
+    } else this.sunAt = f;
     if (!this.daylight) f = 0.16;
     const a = f < 0.67 ? f / 0.67 * Math.PI : Math.PI + (f - 0.67) / 0.33 * Math.PI;
     const dir = new THREE.Vector3(Math.cos(a) * 0.95, Math.sin(a) * 0.85, 0.42).normalize();

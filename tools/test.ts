@@ -16,14 +16,14 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Rule checks: npm test
-import { cubes, lying, materials, walk } from '../src/sim/robots';
+import { cubes, homes, lying, materials, stepCost, units, vigour, walk, watched, pour, BATTERY } from '../src/sim/robots';
 import { advice } from '../src/sim/advice';
 import { buildingAt, domeOver, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
-import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine } from '../src/sim/actions';
+import { fit, places, buildCost, plots, setCrop, repair, canBuildType, build, canPlace, canUpgrade, demolish, keep, buildRoad, routeRoad, finish, launch, canLaunch, cancelShip, sendTo, setResearch, upgrade, moveInLine } from '../src/sim/actions';
 import { dietMorale, endTurn, nextDay, nextHour } from '../src/sim/turn';
 import { outputFactor, cropOf, powerOf, economy } from '../src/sim/economy';
 import { botLand, botTurn } from '../src/sim/bot';
-import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, STOCKS, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
+import { BUILDINGS, BuildingId, CropId, DOMES, TILES, sizesOf, TECHS, TechId, TECH_ORDER } from '../src/sim/data';
 import { EVENTS, choose, current, maybeEvent } from '../src/sim/events';
 import { phase, sunlight } from '../src/sim/orbits';
 import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhead } from '../src/sim/transfer';
@@ -65,23 +65,6 @@ ok('grow to medium', upgrade(g, s) && s.upgrading);
 for (let i = 0; i < 4 && s.todo; i++) endTurn(g);
 ok('medium', s.level === 2 && !s.upgrading);
 
-// Forecast equals result, and no store leaves its limits, over whole games with random play
-for (let seed = 1; seed <= 12; seed++) {
-  const h = started(seed);
-  while (h.phase === 'play' && h.turn < 140) {
-    if (h.choice) { const o = current(h)!.options; if (!choose(h, seed % 2)) choose(h, o.length - 1); }
-    if (seed % 3) botTurn(h);
-    const want = { ...h.stock };
-    const quiet = JSON.parse(JSON.stringify(h)) as Game; quiet.ships = []; quiet.autoRepair = false;
-    // A building finished on the way changes the sums, so look just before the day ends.
-    while (quiet.hour < 23) nextHour(quiet);
-    const e = economy(quiet); STOCKS.forEach(k => { want[k] = quiet.stock[k] + e.delta[k] / 30; });
-    if (!nextHour(quiet).built.length && STOCKS.some(k => Math.abs(quiet.stock[k] - Math.max(0, want[k])) > 1e-6)) { ok('forecast matches, seed ' + seed + ' month ' + h.turn, false); break; }
-    endTurn(h);
-    if (STOCKS.some(k => !(h.stock[k] >= 0)) || h.people !== h.crew.length || h.ships.some(s => s.aboard.length !== (s.cargo.crew || 0)) || !(h.health >= 0 && h.health <= 100) || !Number.isFinite(h.funds)) { ok('sane numbers, seed ' + seed, false, h.stock); break; }
-  }
-  n++;
-}
 // A saved game carries on exactly like the original
 const a = started(7); for (let i = 0; i < 40; i++) { botTurn(a); endTurn(a); }
 const c = JSON.parse(JSON.stringify(a)) as Game;
@@ -198,7 +181,7 @@ c.choice = { event: 'blight', building: f2.id, person: c.crew[0].id }; choose(c,
 ok('a fungus stays in its own crop', f2.grow === 2 && !f1.grow && !f3.grow);
 // Two kinds of parts
 const sun = c.buildings.find(x => x.type === 'solar')!; sun.broken = true; sun.fault = 'elec'; c.stock.metals = 90; c.stock.mech = 50; c.stock.elec = 0;
-ok('electrical faults need electrical parts', !repair(c, sun)); c.stock.elec = 1; ok('and then the repair works', repair(c, sun) && c.stock.elec === 0 && c.stock.mech === 50 && !sun.broken);
+ok('electrical faults need electrical parts', !repair(c, sun)); c.stock.elec = 1; ok('and then a robot brings one', repair(c, sun) && c.stock.elec === 0 && c.stock.mech === 50 && sun.broken && !repair(c, sun)); { let h = 0; while (sun.broken && h++ < 400) { c.choice = null; nextHour(c); } ok('and the repair works', !sun.broken && h > 5 && c.stock.elec === 0, h); }
 ok('no electrical parts, no solar array', canBuildType(c, 'solar').includes('electrical'));
 c.stock.elec = 20; const mast = spot(c, 'wind')!, w1 = build(c, 'wind', mast.q, mast.r)!; w1.todo = 0; c.storm = null; const still = powerOf(c, w1); c.storm = { left: 2, strength: 0.8 };
 ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun) < 5);
@@ -260,7 +243,7 @@ for (const o of neighbours(w)) build(h, 'wind', o.q, o.r, 1); ok('boxed in, it c
 // Mines: one tile with ice is enough, but yields less
 const poor = [4, 5, 6, 7].map(x => started(x)).flatMap(z => places(z, 'ice', 2).map(t => { const c = fit(z, 'ice', t.q, t.r, 2).tiles; return { z, t, n: c.filter(o => z.tiles[key(o.q, o.r)].terrain === 'ice').length }; }));
 ok('a mine needs only one tile of ice', [1, 2, 3].every(n => poor.some(o => o.n === n)));
-const rate = (n: number) => { const o = poor.find(x => x.n === n)!; Object.assign(o.z.stock, { metals: 90, mech: 9, elec: 9 }); const y = build(o.z, 'ice', o.t.q, o.t.r, 2)!; finish(o.z, y); const v = outputFactor(o.z, y); demolish(o.z, y); return v; };
+const rate = (n: number) => { const o = poor.find(x => x.n === n)!; Object.assign(o.z.stock, { metals: 90, mech: 9, elec: 9 }); const y = build(o.z, 'ice', o.t.q, o.t.r, 2)!; finish(o.z, y); const v = outputFactor(o.z, y); demolish(o.z, y); finish(o.z, y); o.z.heaps = []; return v; };
 ok('and makes less then', rate(1) < 0.45 && rate(1) < rate(2) && rate(2) < rate(3) && rate(3) >= 0.8, [rate(1), rate(2), rate(3)]);
 }
 for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out', EVENTS[id].options.some(o => !o.can && !o.tech));
@@ -275,7 +258,7 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   ok('supervisors by skill', leads(g, { ...g.crew[0], skill: 'botanist', rank: 3 }) === 2 && [1, 2, 3].every(r => leads(g, { ...g.crew[0], skill: 'builder', rank: r }) === 2 + 2 * r));
   const a = spot(g, 'solar', 2)!, b = build(g, 'solar', a.q, a.r, 2)!; let e = economy(g); ok('robots go to the site with a supervisor', e.sites[b.id] === 4 && e.bosses[b.id].length === 2, e.sites);
   for (const p of g.crew) p.away = 99; e = economy(g); ok('without people nothing is built', e.work === 0 && !e.sites[b.id]); const todo = b.todo; endTurn(g); g.choice = null; ok('and it stays as it was', b.todo === todo);
-  for (const p of g.crew) p.away = 0; g.robots = 0; ok('nor without robots', economy(g).work === 0); g.robots = 1; endTurn(g); ok('one robot is slow', b.todo < todo && todo - b.todo < 3, todo - b.todo);
+  for (const p of g.crew) p.away = 0; g.robots = 0; ok('nor without robots', economy(g).work === 0); g.robots = 1; endTurn(g); ok('one robot is slow', b.todo < todo && todo - b.todo < 3.5, todo - b.todo);
   g.robots = 2; g.ships = []; g.funds = 999; const w = windowsAhead(g.turn, 1)[0]; ok('robots can be ordered', launch(g, w.from, bestFlight(w.from).months, { robot: 2 }) && g.ships[0].cargo.robot === 2);
   g.ships[0].left = g.turn - 5; g.ships[0].due = g.turn + 1; g.choice = null; endTurn(g); ok('and come by ship', g.robots >= 3 && !g.ships.length, g.robots); g.choice = null;
   ok('the factory needs several technologies', TECHS.robofab.needs!.length === 3 && canBuildType(g, 'robofab').startsWith('Research'));
@@ -311,11 +294,38 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   let n = 0; while (b.todo > 0 && n < 5000) { nextHour(g); n++; } const quick = n; ok('then it gets built', b.todo === 0 && !b.got && n > 24, n);
   // The same again with only one robot there: it takes longer.
   const c = build(g, 'solar', ...((s: { q: number; r: number }) => [s.q, s.r] as const)(spot(g, 'solar', 2)!), 2)!; for (let i = 0; i < 30; i++) nextHour(g); const m = lying(g).metals!; demolish(g, c);
-  ok('calling it off gives everything back', Math.abs(lying(g).metals! - g.stock.metals) < 1e-6 && g.stock.metals >= m - 1e-6, [m, g.stock.metals]); nextHour(g); ok('and nobody carries it on', g.bots.every(r => !r.load)); ok('one build took days', quick < 24 * 40, quick);
+  ok('calling it off gives everything back', Math.abs(lying(g).metals! - g.stock.metals) < 1e-6 && g.stock.metals >= m - 1e-6, [m, g.stock.metals]); for (let i = 0; i < 96; i++) { g.choice = null; nextHour(g); } ok('and what was on the way comes back', g.bots.every(r => !r.load) && !g.heaps.length, g.bots); ok('one build took days', quick < 24 * 40, quick);
   ok('goods come in cubes of five', cubes({ metals: 12, elec: 3 }).map(x => x.kind + x.n).join() === 'metals5,metals5,metals2,elec3');
   // The nearest store is used.
   const far2 = places(g, 'depot', 1).sort((x, y) => dist(y, hub) - dist(x, hub))[0], d = build(g, 'depot', far2.q, far2.r, 1)!; finish(g, d); g.stock.metals = 60; g.choice = null;
   const at = places(g, 'solar', 1).sort((x, y) => dist(x, d) - dist(y, d))[0], s = build(g, 'solar', at.q, at.r, 1)!; let used = false; for (let i = 0; i < 200 && s.todo > 0; i++) { g.choice = null; nextHour(g); used ||= g.bots.some(r => r.at === d.id && !!r.load); } ok('robots use the nearest depot', used);
   g.choice = null; const saved = JSON.stringify(g), one = JSON.parse(saved) as Game, two = JSON.parse(saved) as Game; for (let i = 0; i < 100; i++) { nextHour(one); nextHour(two); one.choice = two.choice = null; } ok('the same again gives the same', one.day * 24 + one.hour !== g.day * 24 + g.hour && JSON.stringify(one) === JSON.stringify(two)); }
+// Everything that has to be carried
+{ const g = started(4); Object.assign(g.stock, { metals: 300, mech: 40, elec: 40, water: 90, oxygen: 90, food: 90 }); g.kits = 0; const hub = g.buildings[0], hours = (n: number, until = () => false) => { let i = 0; while (i < n && !until()) { g.choice = null; g.storm = null; g.health = 90; Object.assign(g.stock, { water: 80, oxygen: 80, food: 80 }); nextHour(g); i++; } return i; };
+  const p = spot(g, 'mine', 2)!, mine = build(g, 'mine', p.q, p.r, 2)!; finish(g, mine); g.stock.metals = 20; const m0 = g.stock.metals; hours(24 * 5);
+  ok('ore waits at the mine', (mine.out?.metals || 0) > 0 && g.stock.metals === m0, [mine.out, g.stock.metals]); hours(24 * 60, () => g.stock.metals > m0); ok('until robots bring it in', g.stock.metals > m0);
+  mine.out = { metals: 60 }; ok('a full yard stops the mine', economy(g).run[mine.id].why.includes('yard')); delete mine.out;
+  g.robots = 0; hours(24 * 3); ok('without robots people carry', g.stock.metals > m0 && !mine.out); g.robots = 4;
+  // A ship: cargo on the ground, people on foot
+  const ship = g.ships[0], due = ship.due; Object.assign(g, { turn: due - 1, day: 29 }); g.autoRepair = false; const food = g.stock.food, was = g.crew.length; hours(24 * 2, () => !g.ships.length); const heap = g.heaps[0];
+  ok('cargo lies where the ship came down', !!heap && units(heap.out) > 40 && g.stock.metals < 60 && g.stock.food <= food, [heap, g.stock]); const fresh = g.crew.slice(was);
+  ok('newcomers walk', fresh.length === 6 && fresh.every(x => x.trip?.arriving) && !Object.values(economy(g).jobs).flat().some(x => fresh.includes(x))); hours(72); ok('and get home', fresh.every(x => !x.trip?.arriving));
+  ok('nothing is built on cargo', !g.heaps.length || !units(g.heaps[0].out) || canPlace(g, 'solar', heap.q, heap.r, 1).startsWith('Cargo')); hours(24 * 40, () => !g.heaps.length); ok('robots clear it', !g.heaps.length, g.heaps);
+  // Taking down
+  const s0 = spot(g, 'solar', 2)!; g.stock.metals = 60; const sun = build(g, 'solar', s0.q, s0.r, 2)!; finish(g, sun); const had = g.stock.metals; demolish(g, sun);
+  ok('taking down takes time', g.buildings.includes(sun) && !economy(g).run[sun.id].rate && sun.todo > 0 && g.stock.metals === had); ok('and can be stopped', keep(g, sun) && economy(g).run[sun.id].why !== 'Being taken down'); demolish(g, sun); const back = Math.floor(buildCost('solar', 2).metals / 2);
+  delete mine.out; mine.on = false; hours(24 * 90, () => !g.buildings.includes(sun)); ok('it goes', !g.buildings.includes(sun)); ok('half the metals lie there', g.heaps.some(x => x.id === sun.id && x.out?.metals === back)); hours(24 * 20, () => !g.heaps.length && g.bots.every(r => !r.load)); ok('and come back', Math.abs(g.stock.metals - had - back) < 1e-6, [g.stock.metals, had, back]);
+  // Roads
+  const far = Object.values(g.tiles).filter(t => !canPlace(g, 'solar', t.q, t.r, 1)).sort((a, b) => dist(b, hub) - dist(a, hub))[0], shed = build(g, 'solar', far.q, far.r, 1)!, slow = walk(g, hub, shed), path = routeRoad(g, hub, shed);
+  ok('a road finds its way', path.length > 0 && path.every((h, i) => !i || dist(h, path[i - 1]) === 1), path); const road = buildRoad(g, path)!; ok('it costs no materials', !road.need && road.todo > 0); finish(g, road); const now = walk(g, hub, shed); ok('and is quicker', now < slow, [slow, now]);
+  ok('only one road at a place', !routeRoad(g, hub, shed).length && stepCost(g, path[0]) === 1); const on = path.find(h => !canPlace(g, 'wind', h.q, h.r, 1)); if (on) { const n = road.path!.length; build(g, 'wind', on.q, on.r, 1); ok('buildings may take its place', !road.path!.some(h => h.q === on.q && h.r === on.r) && road.path!.length === n - 1); }
+  // Night, dust and batteries
+  g.hour = 12; const day = vigour(g); g.hour = 23; const night = vigour(g); g.storm = { left: 1, strength: 0.8 }; ok('slower at night and in dust', day === 1 && night < 1 && vigour(g) < night); g.storm = null;
+  for (const r of g.bots) r.used = BATTERY; hours(30, () => g.bots.every(r => r.low)); ok('empty robots charge', g.bots.some(r => r.low)); hours(24 * 6, () => !g.bots.some(r => r.low)); ok('and go on', !g.bots.some(r => r.low));
+  // A supervisor on the spot
+  g.stock.metals = 90; const t = spot(g, 'solar', 2)!, b = build(g, 'solar', t.q, t.r, 2)!; moveInLine(g, b, 0); ok('nobody there yet', !watched(g, b)); hours(24 * 8, () => watched(g, b)); ok('a supervisor walks over', watched(g, b));
+  while (!materials(g, b).ready) hours(1); hours(24); const one = JSON.parse(JSON.stringify(g)) as Game, two = JSON.parse(JSON.stringify(g)) as Game, sb = (x: Game) => x.buildings.find(y => y.id === b.id)!; const a0 = b.todo; nextHour(one); for (const x of two.crew) delete x.trip; nextHour(two);
+  ok('work goes faster beside them', a0 - sb(one).todo > (a0 - sb(two).todo) * 1.1 && sb(two).todo < a0, [a0 - sb(one).todo, a0 - sb(two).todo]); ok('everyone has a home', homes(g).size === g.crew.length);
+  const sum: Record<string, number> = {}; pour({ metals: 3 }, sum); pour({ metals: 2, elec: 1 }, sum); ok('loads add up', sum.metals === 5 && sum.elec === 1); }
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

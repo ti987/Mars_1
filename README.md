@@ -13,7 +13,8 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
 - A research tree of 31 technologies in five fields, building on each other
 - Events and answers to them that depend on what you have researched
 - A building queue: drag what matters most to the top, and watch the bars over the building sites
-- Robots that need time to walk, and carry every cube of material from the nearest store before they build
+- Robots that need time to walk, and carry every cube of material from the nearest store before they build. They also unload
+  ships, empty mines and workshops, bring spare parts, and go back to charge; roads make them quicker
 - Robots that build, and people who supervise them; you see both at work
 - Air domes in five sizes, with homes, gardens, laboratories and open fields inside
 - Five crops with different strengths, and a varied diet that keeps people happy

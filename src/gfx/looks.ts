@@ -23,5 +23,5 @@ export const skinOf = (id: number) => SKIN[id * 7 % SKIN.length];
 
 /** The colour of each kind of goods: the cubes on the map and the signs on the screen. */
 export const GOODS: Record<Stock, number> = { water: 0x3d9bf0, oxygen: 0xe6f6ff, food: 0x62c94e, metals: 0x5f779c, mech: 0xf4c430, elec: 0xb478e8 };
-/** One edge of a full cube, on the map. */
-export const EDGE = 0.2;
+/** How wide and how high a full cube is, on the map. */
+export const EDGE = 0.155, HIGH = 0.09;

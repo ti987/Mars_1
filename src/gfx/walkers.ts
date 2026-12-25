@@ -18,19 +18,18 @@
 // The people and robots you see: they walk along the edges of tiles, in and
 // out of the airlocks, between where they live, work and build.
 import * as THREE from 'three';
-import { TILES } from '../sim/data';
 import { Building, Game, indoors, layout, running, tilesOf } from '../sim/state';
 import { Economy } from '../sim/economy';
-import { Hex, key, neighbours } from '../sim/hex';
+import { Hex, cheapest, key, neighbours } from '../sim/hex';
 import { Person } from '../sim/people';
-import { Bot, cubes } from '../sim/robots';
-import { EDGE, GOODS, SHIRT, skinOf } from './looks';
+import { Trip, cubes, homes, materials, stepCost } from '../sim/robots';
+import { EDGE, GOODS, HIGH, SHIRT, skinOf } from './looks';
 import { domeR, figures } from './models';
 import { Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
 type Spot = { x: number; z: number };
 /** A corner where tiles meet. `zone`: 0 outside, or the dome it lies in. */
-interface Node { id: string; x: number; y: number; z: number; zone: number; links: { to: Node; via?: Node[] }[]; seen: number; from?: Node }
+interface Node { id: string; x: number; y: number; z: number; zone: number; links: { to: Node; via?: Node[]; cost?: number }[] }
 interface Walker {
   id: number; robot: boolean; person?: Person; at: Node; x: number; y: number; z: number; dir: number;
   path: Node[]; wait: number; inside: boolean; busy: boolean; look?: Spot; phase: number; off: number; goal: number;
@@ -50,7 +49,7 @@ export class Walkers {
   group = new THREE.Group();
   private all: Walker[] = [];
   private nodes = new Map<string, Node>();
-  private sig = ''; private run = 0;
+  private sig = '';
   private g!: Game; private terrain!: Terrain;
   private work = new Map<number, number>();    // person or robot (negative) -> building
   private home = new Map<number, number>();
@@ -64,7 +63,7 @@ export class Walkers {
     const f = figures(), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }), hot = new THREE.MeshBasicMaterial({ color: 0xfff0b0, toneMapped: false });
     const make = (geo: THREE.BufferGeometry, n: number, m: THREE.Material = mat) => { const o = new THREE.InstancedMesh(geo, m, n); o.frustumCulled = false; o.castShadow = m === mat; o.receiveShadow = m === mat; o.count = 0; this.group.add(o); return o; };
     this.mesh = { body: make(f.body, ROBOTS), arm: make(f.arm, ROBOTS), suit: make(f.suit, PEOPLE), shirt: make(f.shirt, PEOPLE), head: make(f.head, PEOPLE), leg: make(f.leg, PEOPLE * 2), spark: make(f.spark, ROBOTS, hot) };
-    const cube = new THREE.BoxGeometry(EDGE, EDGE, EDGE); cube.translate(0, EDGE / 2, 0);
+    const cube = new THREE.BoxGeometry(EDGE, HIGH, EDGE); cube.translate(0, HIGH / 2, 0);
     this.cargo = make(cube, ROBOTS * 2, new THREE.MeshStandardMaterial({ roughness: 0.55 })); this.cargo.castShadow = true;
   }
   clear() { this.all = []; this.nodes.clear(); this.sig = ''; }
@@ -72,20 +71,19 @@ export class Walkers {
   /** Bring everyone in line with the game. */
   sync(g: Game, e: Economy, terrain: Terrain, walks: Walk[], doors: Map<number, number>) {
     this.g = g; this.terrain = terrain;
-    const sig = g.buildings.map(b => [b.id, b.q, b.r, b.level, b.turn, running(b) ? 1 : 0, b.next ? 1 : 0].join()).join(';');
+    const sig = g.buildings.map(b => [b.id, b.q, b.r, b.level, b.turn, running(b) ? 1 : 0, b.next ? 1 : 0, b.path?.length].join()).join(';');
     if (sig !== this.sig) { this.sig = sig; this.map(walks, doors); }
     // Who goes where.
     this.work.clear(); this.home.clear();
     for (const [id, list] of Object.entries(e.jobs)) for (const p of list) this.work.set(p.id, Number(id));
     for (const [id, list] of Object.entries(e.bosses)) for (const p of list) if (!this.work.has(p.id)) this.work.set(p.id, Number(id));
-    const beds = g.buildings.filter(b => running(b) && ['habitat', 'tube', 'hub'].includes(b.type)).sort((a, b) => Number(a.type === 'hub') - Number(b.type === 'hub'));
-    const people = g.crew.slice(0, PEOPLE), room = beds.flatMap(b => Array<number>(Math.max(1, TILES[b.type][b.level])).fill(b.id));
-    people.forEach((p, k) => { if (room.length) this.home.set(p.id, room[k * 7 % room.length]); });
+    const people = g.crew.slice(0, PEOPLE); this.home = homes(g);
+    for (const h of g.heaps) if (!this.near.has(h.id)) this.beside(h);
     const want = [...people.map(p => ({ id: p.id, robot: false, person: p })), ...Array.from({ length: Math.min(ROBOTS, g.robots) }, (_, k) => ({ id: -k - 1, robot: true, person: undefined }))];
     const old = new Map(this.all.map(w => [w.id, w]));
     this.all = want.map(o => {
       const w = old.get(o.id); if (w) { w.person = o.person; return w; }
-      const spot = this.around(this.work.get(o.id) ?? this.home.get(o.id) ?? g.buildings[0]?.id), at = spot.length ? any(spot) : [...this.nodes.values()][0];
+      const spot = this.around(o.person?.trip?.at ?? this.work.get(o.id) ?? this.home.get(o.id) ?? g.buildings[0]?.id), at = spot.length ? any(spot) : [...this.nodes.values()][0];
       if (!at) return null;
       return { ...o, at, x: at.x, y: at.y, z: at.z, dir: Math.random() * 6, path: [], wait: Math.random() * 4, inside: false, busy: false, phase: Math.random() * 6, off: (Math.random() - 0.5) * 0.26, goal: 0 } as Walker;
     }).filter((w): w is Walker => !!w);
@@ -104,22 +102,22 @@ export class Walkers {
       const id = Math.round(c.x * 20) + ',' + Math.round(c.z * 20), have = this.nodes.get(id); if (have) return have;
       let zone = 0;
       for (const d of domes) { const r = gap(c, mid(d)); if (r < wide(d) - 0.25) zone = d.id; else if (r < wide(d) + 0.3) return null; }
-      const n: Node = { id, x: c.x, y: y(c.x, c.z, zone), z: c.z, zone, links: [], seen: 0 };
+      const n: Node = { id, x: c.x, y: y(c.x, c.z, zone), z: c.z, zone, links: [] };
       this.nodes.set(id, n); return n;
     };
     for (const k of new Set([...l.reach, ...l.roof.keys()])) {
       const [q, r] = k.split(',').map(Number), h = { q, r }; if (!g.tiles[k] || !l.roof.has(k) && steep(h)) continue;
       for (let i = 0; i < 6; i++) {
         const c = corner(h, i), d = corner(h, (i + 1) % 6), mx = (c.x + d.x) / 2, mz = (c.z + d.z) / 2, o = hexOf(2 * mx - hexX(h), 2 * mz - hexZ(h)), own = l.at.get(k);
-        if (own && own === l.at.get(key(o.q, o.r)) || !l.roof.has(key(o.q, o.r)) && steep(o)) continue;
+        if (own && own.type !== 'road' && own === l.at.get(key(o.q, o.r)) || !l.roof.has(key(o.q, o.r)) && steep(o)) continue;
         const a = node(c), b = node(d);
         if (!a || !b || a.zone !== b.zone || a.links.some(x => x.to === b) || !a.zone && walks.some(w => cross(a, b, w.from, w.to))) continue;
-        a.links.push({ to: b }); b.links.push({ to: a });
+        const cost = Math.min(stepCost(g, h) || 9, stepCost(g, o) || 9); a.links.push({ to: b, cost }); b.links.push({ to: a, cost });
       }
     }
     const list = [...this.nodes.values()].filter(n => n.links.length);
     const closest = (p: Spot, zone: number) => list.filter(n => n.zone === zone).sort((m, n) => gap(m, p) - gap(n, p))[0];
-    const point = (x: number, z: number, zone: number): Node => ({ id: '', x, y: y(x, z, zone), z, zone, links: [], seen: 0 });
+    const point = (x: number, z: number, zone: number): Node => ({ id: '', x, y: y(x, z, zone), z, zone, links: [] });
     const join = (a: Node | undefined, b: Node | undefined, via: Node[]) => { if (a && b) { a.links.push({ to: b, via }); b.links.push({ to: a, via: [...via].reverse() }); } };
     for (const d of domes) if (running(d)) {
       const a = doors.get(d.id) || 0, c = mid(d), R = wide(d), p = (r: number) => ({ x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r }), i = p(R - 0.3), o = p(R + 1.9);
@@ -132,6 +130,7 @@ export class Walkers {
       const own = new Set(tilesOf(b).flatMap(h => [0, 1, 2, 3, 4, 5].map(i => { const p = corner(h, i); return Math.round(p.x * 20) + ',' + Math.round(p.z * 20); })));
       this.near.set(b.id, list.filter(n => n.zone === zone && own.has(n.id)));
     }
+    this.list = list; for (const h of g.heaps) this.beside(h);
     // Everyone stays where they were, as far as that is still a place.
     if (list.length) for (const w of this.all) {
       const same = this.nodes.get(w.at.id); w.path = []; w.trip = undefined; if (was !== this.nodes) w.busy = false;
@@ -139,30 +138,20 @@ export class Walkers {
       if (gap(w, w.at) > 0.05) w.path = [w.at];
     }
   }
+  private list: Node[] = [];
+  /** The corners nearest to goods on open ground. */
+  private beside(h: Hex & { id: number }) { const x = hexX(h), z = hexZ(h); this.near.set(h.id, this.list.filter(n => !n.zone).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)).slice(0, 6)); }
   private around(id: number | undefined): Node[] { return (id !== undefined && this.near.get(id)) || []; }
   /** The shortest way to any of these corners. */
   private way(from: Node, to: Node[]): Node[] | null {
-    const goal = new Set(to), run = ++this.run; if (goal.has(from)) return [];
-    let edge = [from]; from.seen = run; from.from = undefined;
-    while (edge.length) {
-      const next: Node[] = [];
-      for (const n of edge) for (const { to: m } of n.links) {
-        if (m.seen === run) continue;
-        m.seen = run; m.from = n;
-        if (goal.has(m)) {
-          const out: Node[] = [];
-          for (let x: Node | undefined = m; x && x !== from; x = x.from) { const via = x.from!.links.find(o => o.to === x)!.via; out.unshift(...(via || []), x); }
-          return out;
-        }
-        next.push(m);
-      }
-      edge = next;
-    }
-    return null;
+    const goal = new Set(to), found = cheapest([from], n => n.id, n => n.links.map((l): [Node, number] => [l.to, l.cost ?? 4]), n => goal.has(n));
+    if (!found) return null;
+    let last = from;
+    return found.way.flatMap(n => { const via = last.links.find(l => l.to === n)?.via || []; last = n; return [...via, n]; });
   }
-  /** Robots are where the rules say: at a building, or so far along the way to the next. */
-  private follow(w: Walker, r: Bot, dt: number) {
-    const i = -w.id - 1, spot = (id: number) => { const l = this.around(id); return l.length ? l[(i * 5 + id * 3) % l.length] : undefined; };
+  /** Robots, and people with somewhere to be, are where the rules say: at a place, or so far along the way to the next. */
+  private follow(w: Walker, r: Trip, dt: number) {
+    const i = Math.abs(w.id) - 1, spot = (id: number) => { const l = this.around(id); return l.length ? l[(i * 5 + id * 3) % l.length] : undefined; };
     const trip = r.at + '>' + (r.to ?? ''), fresh = w.trip === undefined;
     if (w.trip !== trip) {
       w.trip = trip; w.way = undefined; const from = spot(r.at) || w.at, to = r.to === undefined ? undefined : spot(r.to);
@@ -176,7 +165,9 @@ export class Walkers {
       if (b.far > a.far) this.face(w, Math.atan2(-(b.n.z - a.n.z), b.n.x - a.n.x), fresh ? 1 : dt * 9);
     }
     const s = fresh || Math.hypot(x - w.x, z - w.z) > 6 ? 1 : Math.min(1, dt * 12); w.x += (x - w.x) * s; w.y += (y - w.y) * s; w.z += (z - w.z) * s;
-    const site = this.building(r.site); w.busy = !going && !!site && site.todo > 0 && r.at === site.id && !site.need && !this.g.bots.some(o => o.site === site.id && o.load);
+    const site = this.building(r.at), bot = w.robot ? this.g.bots[i] : undefined;
+    w.busy = !going && !!site && (site.todo > 0 && (!bot || bot.site === site.id) && materials(this.g, site).ready || !!bot?.load && bot.fix === site.id);
+    w.inside = false;
     if (w.busy) this.face(w, Math.atan2(-(hexZ(site!) - w.z), hexX(site!) - w.x), dt * 4);
     return going;
   }
@@ -212,7 +203,9 @@ export class Walkers {
     for (const w of this.all) {
       let going = false; const bot = w.robot ? this.g.bots[-w.id - 1] : undefined;
       if (w.robot) { if (bot) going = this.follow(w, bot, dt); }
+      else if (w.person?.trip) { going = this.follow(w, w.person.trip, dt); w.path = []; w.wait = 0; }
       else if (w.path.length) {
+        w.trip = undefined;
         const to = w.path[0], dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = dt * 0.6;
         if (d <= step) { w.x = to.x; w.y = to.y; w.z = to.z; w.path.shift(); w.at = to.id ? to : { ...w.at, zone: to.zone }; if (!w.path.length) { w.at = to; w.wait = 0; } }
         else { w.x += dx / d * step; w.y += (to.y - w.y) * step / d; w.z += dz / d * step; }
@@ -229,7 +222,7 @@ export class Walkers {
         s.setScalar(1.15); m.compose(p.set(x, w.y, z), q, s); put('body');
         // What it carries is stacked on its back.
         if (bot?.load) cubes(bot.load).slice(0, 2).forEach((u, i) => {
-          p.set(-0.1, 0.36 + i * (EDGE + 0.01), 0).applyQuaternion(q).add(flat.set(x, w.y, z)); m.compose(p, q, s.set(1, u.n / 5, 1));
+          p.set(-0.1, 0.36 + i * (HIGH + 0.01), 0).applyQuaternion(q).add(flat.set(x, w.y, z)); m.compose(p, q, s.set(1, u.n / 5, 1));
           this.cargo.setMatrixAt(load, m); this.cargo.setColorAt(load++, c.setHex(GOODS[u.kind]));
         });
         s.setScalar(1.15);
@@ -253,5 +246,5 @@ export class Walkers {
   }
   private face(w: Walker, want: number, f: number) { const t = want - w.dir; w.dir += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, f); }
   /** How many are out and about now: for tests. */
-  count() { return { people: this.mesh.suit.count + this.mesh.shirt.count, robots: this.mesh.body.count, building: this.all.filter(w => w.robot && w.busy).length, moving: this.all.filter(w => w.path.length || w.robot && this.g.bots[-w.id - 1]?.to !== undefined).length, cubes: this.cargo.count }; }
+  count() { return { people: this.mesh.suit.count + this.mesh.shirt.count, robots: this.mesh.body.count, building: this.all.filter(w => w.robot && w.busy).length, moving: this.all.filter(w => w.path.length || w.person?.trip?.to !== undefined || w.robot && this.g.bots[-w.id - 1]?.to !== undefined).length, cubes: this.cargo.count }; }
 }

@@ -18,16 +18,16 @@
 import { LEAK, SIZE, SIZE_CREW, SIZE_OUT, SIZE_POWER, TILES, sizesOf, CROPS, CROP_ORDER, CropId, SOW, BUILDINGS, BUILD_ORDER, BuildingId, CARGO, CARGO_ORDER, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, RANK, SKILLS, SKILL_ORDER, STOCKS, SkillId, Stock, TECHS, TECH_ORDER, TERRAIN_NAME, TERRAIN_NOTE, TechId } from '../sim/data';
 import { Building, Game, Tile, buildingAt, cover, domeOver, has, indoors, land, nameOf, newGame, queue, running, waitsForDome, share, siteScore, sizedName, tilesOf } from '../sim/state';
 import { cropOf, recipe, Economy, crewOf, economy, fits, leads, outputFactor, powerOf, techLift } from '../sim/economy';
-import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, moveInLine, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade } from '../sim/actions';
+import { AHEAD, Manifest, SPARE_PRICE, Team, anyPlace, fit, lacks, places, build, buildCost, canBuildType, canLaunch, canPlace, canUpgrade, cancelShip, demolish, jobsFor, launch, moveInLine, repair, repairCost, sendTo, setResearch, shipCost, teamSize, setCrop, plotsIn, upgradeCost, cannotRemove, faultOf, upgrade, buildRoad, routeRoad, keep } from '../sim/actions';
 import { MILESTONE_LIST, Report, income, nextHour, selfSufficient } from '../sim/turn';
 import { choose, current } from '../sim/events';
 import { DAYS, clock, dateText, dayText } from '../sim/orbits';
 import { FLIGHT_MAX, FLIGHT_MIN, QUICK, bestBetween, bestFlight, flight, goodFlight, landingHealth, monthsToWindow, windowOpen, windowsAhead } from '../sim/transfer';
 import { Person, canWork, countSkill } from '../sim/people';
-import { CUBE, HOURS, hoursLeft, materials } from '../sim/robots';
+import { CUBE, HOURS, Load, WATCHED, fixing, hoursLeft, materials, watched } from '../sim/robots';
 import { advice } from '../sim/advice';
 import { STEPS, STEP_SIZE, cannotYet, early, follow, readStep, stepOf } from '../sim/guide';
-import { dist } from '../sim/hex';
+import { Hex, dist } from '../sim/hex';
 import { Scene } from '../gfx/scene';
 import { Sound } from '../audio/music';
 import { face } from './faces';
@@ -60,6 +60,7 @@ export class UI {
   private size = 1; private sizes: Partial<Record<BuildingId, number>> = {}; private turn: number | null = null;
   private selected: Tile | null = null;
   private hovered: Tile | null = null;
+  private roadFrom: Tile | null = null;     // where the road being drawn starts
   private plan = { depart: -1, months: 8 };
   private team: Team = {};
   private spare = 0;                 // tonnes of fuel on the ship being loaded
@@ -185,6 +186,7 @@ export class UI {
   private nextStep() { readStep(this.g); if (this.g.guide === undefined) this.endGuide(); this.save(); }
   private endGuide() { delete this.g.guide; this.guiding = false; this.prefs.guided = true; this.savePrefs(); this.save(); }
   private setPlacing(b: BuildingId | null) {
+    if (b !== 'road' || this.placing !== b) this.roadFrom = null;
     this.placing = b;
     this.scene.zone(b ? places(this.g, b, this.size, this.turn ?? undefined) : this.g.phase === 'landing' ? this.sites() : null);
     this.showHover();
@@ -193,11 +195,14 @@ export class UI {
   private showHover() {
     const t = this.hovered, g = this.g;
     if (g.phase === 'landing') this.scene.hover(t, 'hub', !!t && siteScore(g, t) >= 0);
+    else if (this.placing === 'road') this.scene.hover(t || this.roadFrom, 'road', !!this.road(t).length || !!this.roadFrom && !t, 2, 0, this.road(t));
     else if (t && this.placing) { const f = this.fits(t); this.scene.hover(t, this.placing, !f.why, this.size, f.turn); }
     else this.scene.hover(t);
     const tip = this.root.querySelector('#tip');
     if (tip) tip.innerHTML = this.tip();
   }
+  /** The tiles of the road that a click here would build, or start. */
+  private road(t: Tile | null): Hex[] { return t && this.roadFrom ? routeRoad(this.g, this.roadFrom, t) : !t ? (this.roadFrom ? [this.roadFrom] : []) : canPlace(this.g, 'road', t.q, t.r) && !buildingAt(this.g, t.q, t.r) ? [] : [t]; }
   private fits(t: Tile) { return fit(this.g, this.placing!, t.q, t.r, this.size, this.turn ?? undefined); }
   private rotate() {
     if (!this.placing || !this.turns()) return;
@@ -213,6 +218,14 @@ export class UI {
       if (siteScore(g, t) < 0) { this.say('The lander needs a plain with open ground around it.'); return; }
       if (this.selected !== t) { this.selected = t; this.scene.select(t); this.draw(); return; }
       this.touchdown(); return;
+    }
+    if (this.placing === 'road') {
+      const path = this.road(t);
+      if (!this.roadFrom) { if (!path.length) { this.say(canPlace(g, 'road', t.q, t.r) + '.'); return; } this.roadFrom = t; this.sound.play('click'); this.showHover(); this.draw(); return; }
+      if (!path.length) { this.say(this.roadFrom === t ? 'There is something here already.' : 'No room for a new road between these.'); this.roadFrom = null; this.showHover(); this.draw(); return; }
+      buildRoad(g, path); this.sound.play('place'); this.changed();
+      this.setPlacing(more ? 'road' : null); this.roadFrom = more ? t : null; this.showHover(); this.draw();
+      return;
     }
     if (this.placing) {
       const type = this.placing, size = this.size, f = this.fits(t), why = f.why || canBuildType(g, type, size);
@@ -252,6 +265,8 @@ export class UI {
   /** Called for every picture drawn, with the seconds since the last one. */
   tick(dt: number) {
     const on = this.g.phase === 'play' && this.sheet !== 'title', go = on && this.speed > 0 && !this.held();
+    // The sun follows the clock, unless days pass so fast that it would flicker.
+    this.scene.hour = !on ? undefined : this.speed > 2 ? null : this.g.hour + Math.min(1, this.part);
     this.scene.pace = !on ? 1 : go ? SPEEDS[this.speed].pace : 0;
     if (!go) return;
     dt = Math.min(dt, 0.5); this.part += dt / SPEEDS[this.speed].secs; this.stale += dt; this.unsaved += dt;
@@ -265,13 +280,13 @@ export class UI {
   /** One hour. True if something happened that was shown at once. */
   private hour(): boolean {
     const rep = nextHour(this.g), over = (this.g.phase as string) !== 'play';
-    const news = over || this.g.choice || rep.landed.length || rep.built.length || rep.broke.length || rep.tech.length || rep.milestone.length || rep.stormStart || rep.stormEnd || rep.windowOpened || rep.died || rep.born;
+    const news = over || this.g.choice || rep.landed.length || rep.built.length || rep.fixed.length || rep.broke.length || rep.tech.length || rep.milestone.length || rep.stormStart || rep.stormEnd || rep.windowOpened || rep.died || rep.born;
     if (this.g.hour && !news) return false;
     this.e = economy(this.g);
     const stop = !over && !this.g.choice ? this.alarm(rep) : '';
     if (!news && !stop) return false;
     this.stale = 0; this.changed();
-    rep.landed.forEach(() => this.scene.land());
+    rep.landed.forEach(s => this.scene.land(s.at));
     const bad = rep.died || rep.broke.length || stop;
     this.sound.play((this.g.phase as string) === 'won' ? 'win' : rep.stormStart ? 'storm' : bad ? 'bad' : rep.tech.length || rep.milestone.length || rep.windowOpened ? 'tech' : 'done');
     if (over) this.speed = 0;
@@ -362,6 +377,7 @@ export class UI {
       case 'first': if (b && moveInLine(g, b, 0)) { this.sound.play('click'); this.changed(); this.draw(); } break;
       case 'sites': this.allSites = !this.allSites; this.sound.play('click'); this.draw(); break;
       case 'repair': if (b && repair(g, b)) { this.sound.play('done'); this.changed(); this.draw(); } break;
+      case 'keep': if (b && keep(g, b)) { this.sound.play('click'); this.changed(); this.draw(); } break;
       case 'demolish': if (b && demolish(g, b)) { this.sound.play('thud'); this.changed(); this.draw(); } break;
       case 'goto': { this.leaving(); this.sheet = null; const [q, r] = arg.split('_').map(Number), t = g.tiles[q + ',' + r]; if (t) { this.selected = t; this.scene.select(t); this.scene.flyTo(t); this.draw(); } break; }
       case 'tech': this.tech = arg as TechId; if (g.research !== arg && setResearch(g, this.tech)) this.changed(); this.sound.play('click'); this.draw(); break;
@@ -483,6 +499,10 @@ export class UI {
   }
   private tip(): string {
     const t = this.hovered, g = this.g;
+    if (this.placing === 'road') {
+      const n = this.road(t).length;
+      return `<b>Road</b> ${!this.roadFrom ? 'Click where it starts: a building or open ground' : n ? `Click where it ends: ${plural(n, 'tile')}` : '<span class="bad">No room for a new road to here</span>'}. <i>Shift goes on from there, Esc cancels.</i>`;
+    }
     if (this.placing) {
       const f = t && this.fits(t), kind = BUILDINGS[this.placing].terrain, rough = f ? f.tiles.filter(h => g.tiles[h.q + ',' + h.r]?.terrain === 'rough').length : 0;
       const more = f && !f.why ? (kind === 'ice' || kind === 'ore' ? ` for ${n0(share(g, f.tiles, kind) * 100)}% yield: ${kind} under ${f.tiles.filter(h => g.tiles[h.q + ',' + h.r].terrain === kind).length} of ${f.tiles.length} tiles` : rough ? ' (slower, boulders)' : '') : '';
@@ -501,7 +521,7 @@ export class UI {
       return cell(s, s === 'mech' ? 'Mechanical' : s === 'elec' ? 'Electrical' : CARGO[s].name, n0(g.stock[s]) + `<i>/${n0(e.cap[s])}</i>`, signed(d), life && (left < 3 || e.short[s as 'water'] > 0.01) ? 'bad' : life && left < 8 ? 'warn' : '', `${CARGO[s].name}: ${n0(g.stock[s])} of ${n0(e.cap[s])}, ${signed(d)} a month${s === 'food' && e.variety.length ? '. From ' + e.variety.map(c => CROPS[c].name.toLowerCase()).join(', ') : ''}`);
     };
     const spare = e.powerMade - e.powerUsed;
-    return `<header class="bar"><div class="when"><b>${dayText(g)}</b><small>${g.storm ? 'Dust storm' : 'Month ' + g.turn}${this.speed ? '' : ', paused'}</small></div>
+    return `<header class="bar"><div class="when"><b>${dayText(g)}</b><small>${g.storm ? 'Dust storm' : 'Month ' + g.turn}${this.speed ? this.speed < 3 ? `, ${g.hour}:00` : '' : ', paused'}</small></div>
       ${STOCKS.map(stock).join('')}
       ${cell('power', 'Power', n0(e.powerUsed) + `<i>/${n0(e.powerMade)}</i>`, e.chargeMax ? n0(g.charge) + ' stored' : signed(spare), spare < -0.01 ? (g.charge > 0 ? 'warn' : 'bad') : '', `Using ${n0(e.powerUsed)} of ${n0(e.powerMade)} made. Fuel cells hold ${n0(g.charge)} of ${n0(e.chargeMax)}.`)}
       ${cell('people', 'People', g.people + `<i>/${e.housing}</i>`, e.crewNeeded > g.people ? (e.crewNeeded - g.people) + ' short' : e.idle + ' free', g.people > e.housing || e.crewNeeded > g.people ? 'warn' : '', `${g.people} people, homes for ${e.housing}. Jobs need ${e.crewNeeded}. Free people help with construction. Click to meet them.`)}
@@ -514,7 +534,7 @@ export class UI {
     const g = this.g, groups = ['Life support', 'Power', 'People', 'Industry'];
     return `<nav class="card palette" aria-label="Build"><header><h2>Build</h2><button class="x" data-do="palette" aria-label="Close">${ICON.close}</button></header><p class="bots" title="Robots build, people supervise. Anyone manages 2 robots, builders 4 to 8">${ICON.robot}<span><b>${plural(g.robots, 'robot')}</b>, ${!g.buildings.some(x => x.todo > 0) ? 'waiting for work' : this.e.led === g.robots ? 'all supervised' : this.e.led + ' supervised'}</span></p><div class="scroll" data-scroll="build">${groups.map(k => `<h3>${k}</h3><div class="tiles">${BUILD_ORDER.filter(b => BUILDINGS[b].group === k).map(b => {
       const d = BUILDINGS[b], kit = b === 'dome' && g.kits > 0, least = kit ? 1 : sizesOf(b)[0], c = buildCost(b, least), locked = !!lacks(g, b, least), why = canBuildType(g, b, least);
-      return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : kit ? 'One free, ready' : `<span class="${g.stock.metals < c.metals ? 'bad' : ''}">${ICON.metals}${c.metals}</span>${c.mech ? `<span class="${g.stock.mech < c.mech ? 'bad' : ''}">${ICON.mech}${c.mech}</span>` : ''}${c.elec ? `<span class="${g.stock.elec < c.elec ? 'bad' : ''}">${ICON.elec}${c.elec}</span>` : ''}`}</small></button>`;
+      return `<button data-do="pick:${b}" class="${why ? 'off' : ''} ${locked ? 'locked' : ''}" aria-pressed="${this.placing === b}" title="${esc(d.desc + ' ' + this.facts(b) + (why ? ' (' + why + ')' : ''))}"><img src="${this.thumbs[b]}" alt=""><b>${d.name}</b><small>${locked ? 'Needs research' : kit ? 'One free, ready' : b === 'road' ? 'No materials' : `<span class="${g.stock.metals < c.metals ? 'bad' : ''}">${ICON.metals}${c.metals}</span>${c.mech ? `<span class="${g.stock.mech < c.mech ? 'bad' : ''}">${ICON.mech}${c.mech}</span>` : ''}${c.elec ? `<span class="${g.stock.elec < c.elec ? 'bad' : ''}">${ICON.elec}${c.elec}</span>` : ''}`}</small></button>`;
     }).join('')}</div>`).join('')}</div></nav>`;
   }
   /** The numbers of a new building of this size. */
@@ -555,6 +575,8 @@ export class UI {
   }
   private tileCard(t: Tile) {
     const g = this.g, b = buildingAt(g, t.q, t.r), x = `<button class="x" data-do="unselect" aria-label="Close">${ICON.close}</button>`;
+    const heap = !b && g.heaps.find(h => h.q === t.q && h.r === t.r && h.out);
+    if (heap) return `<aside class="card side"><header><h2>Goods on the ground</h2>${x}</header><p>Robots bring these to the nearest store when they can. Until then you cannot use them.</p>${this.cubeList(heap.out)}</aside>`;
     if (!b) {
       const dome = domeOver(g, t.q, t.r);
       if (dome) return `<aside class="card side"><header><h2>Free ground</h2>${x}</header><p>Inside an air dome${dome.todo ? ', still going up' : ''}. A habitat, laboratory, clinic, garden, electronics shop or open field can stand here.</p></aside>`;
@@ -569,35 +591,36 @@ export class UI {
       for (const s of Object.keys(d.uses || {}) as Stock[]) row(CARGO[s].name + ' used', '\u2212' + (d.uses![s]! * f).toFixed(1));
       if (d.robots) { row('Robots', run?.rate ? '1 in ' + months(Math.max(1, Math.round(1 / (d.robots * f * (run.boost || 1))))) : 'none'); row('Next one', n0(g.making * 100) + '% done'); }
       if (b.type === 'hub') row('Robots', String(g.robots));
+      if (d.storage) row('Charging here', String(g.bots.filter(r => r.at === b.id && r.to === undefined && !r.load && r.site === undefined && r.fix === undefined && r.clear === undefined).length));
       if (p) row('Power', signed(p)); if (crew) row('Crew', String(crew));
       const k = SIZE_OUT[b.level]; if (kind === 'ice' || kind === 'ore') { const mine = tilesOf(b); row(kind === 'ice' ? 'Ice below' : 'Ore below', `${mine.filter(h => g.tiles[h.q + ',' + h.r].terrain === kind).length} of ${mine.length} tiles`); }
       if (d.housing) row('Homes', n0(d.housing * k)); if (d.battery) row('Holds', n0(d.battery * k) + ' power'); if (d.storage) row('Storage', '+' + n0(d.storage * k)); if (d.science) row('Research', '+' + (d.science * k * (run?.boost ?? 1) * (run?.rate ? 1 : 0)).toFixed(1));
     }
     if (b.type === 'dome') row('Free tiles', `${plotsIn(g, b)} of ${tilesOf(b).length - 1}`);
     const leak = b.type === 'dome' && live && !run?.rate;
-    const can = b.type !== 'dome' && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && live;
+    const can = b.type !== 'dome' && b.type !== 'hub' && b.type !== 'pad' && b.type !== 'depot' && b.type !== 'road' && live;
     const team = this.e.jobs[b.id] || [], crewList = team.length ? `<div class="team">${team.map(q => `<button data-do="person:${q.id}">${q.skill ? ICON[q.skill] : ''}<span>${esc(q.name)}</span><small class="${fits(q, b) ? 'good' : 'warn'}">${fits(q, b) ? RANK[q.rank] : 'not their field'}</small></button>`).join('')}</div>` : '';
-    return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? tilesOf(b).length + (tilesOf(b).length === 1 ? ' tile' : ' tiles') : 'Under construction'}</small></div>${x}</header>
+    return `<aside class="card side" data-scroll="tile${b.id}"><header><img src="${this.thumbs[b.type]}" alt=""><div><h2>${d.name}</h2><small>${live ? tilesOf(b).length + (tilesOf(b).length === 1 ? ' tile' : ' tiles') : b.down ? 'Being taken down' : 'Under construction'}</small></div>${x}</header>
       <p>${d.desc}</p>${b.todo > 0 ? `${this.stage(b)}${this.team3(b)}` : ''}
-      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' || run.why === 'Enough robots' || run.why.startsWith('Its crew') ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${span(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${live && d.storage ? this.cubeList() : ''}${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && waitsForDome(g, b) ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${SIZE[b.level + 1].toLowerCase()} now: ${upWhy[0].toLowerCase() + upWhy.slice(1)}.</p>` : ''}<div class="acts">
+      ${live && run?.why ? `<p class="${run.why === 'Stores full' || run.why === 'New crop growing' || run.why === 'Enough robots' || run.why.startsWith('Its crew') ? 'info' : 'warn'}">${esc(run.why)}${b.grow ? `, first harvest in ${span(b.grow)}` : ''}.</p>` : ''}<dl>${rows.join('')}</dl>${live && d.storage ? this.cubeList() : ''}${b.out ? `<p class="info">Waiting outside for robots to bring it in:</p>${this.cubeList(b.out)}` : ''}${b.type === 'green' ? this.crops(b) : ''}${leak ? `<p class="warn">Air is escaping: ${LEAK * b.level} oxygen a month.</p>` : ''}${b.type === 'green' && indoors(g, b) ? '<p class="info">An open field in a dome yields 15% more.</p>' : ''}${b.todo > 0 && waitsForDome(g, b) ? '<p class="info">Work starts when the dome is up.</p>' : ''}${crewList}${up && live && !b.upgrading && upWhy ? `<p class="info">Cannot grow to ${SIZE[b.level + 1].toLowerCase()} now: ${upWhy[0].toLowerCase() + upWhy.slice(1)}.</p>` : ''}<div class="acts">
       ${b.todo > 0 && queue(g)[0] !== b ? `<button data-do="first">Build this first</button>` : ''}
-      ${b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
+      ${b.broken && fixing(g, b) ? '<p class="info">A robot is bringing the part.</p>' : b.broken ? `<button class="go" data-do="repair" ${g.stock[faultOf(b)] < repairCost(b) ? `aria-disabled="true" title="Needs ${repairCost(b)} ${CARGO[faultOf(b)].name.toLowerCase()}"` : ''}>Repair <small>${ICON[faultOf(b)]}${repairCost(b)}</small></button>` : ''}
       ${up && live && !b.upgrading ? `<button data-do="upgrade" ${upWhy ? `aria-disabled="true" title="${upWhy}"` : ''}>Enlarge to ${SIZE[b.level + 1].toLowerCase()} <small>${ICON.metals}${up.metals} ${up.mech ? ICON.mech + up.mech : ''} ${up.elec ? ICON.elec + up.elec : ''}</small></button>` : ''}
       ${can ? `<button data-do="onoff">${b.on ? 'Switch off' : 'Switch on'}</button>` : ''}
-      ${b.type !== 'hub' ? `<button data-do="demolish" ${cannotRemove(g, b) ? `aria-disabled="true" title="${cannotRemove(g, b)}"` : ''}>${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : 'Take down, half refund'}</button>` : ''}</div></aside>`;
+      ${b.down ? '<button data-do="keep">Stop, and keep it</button>' : b.type !== 'hub' ? `<button data-do="demolish" ${cannotRemove(g, b) ? `aria-disabled="true" title="${cannotRemove(g, b)}"` : ''}>${b.todo > 0 && !b.upgrading ? 'Cancel, full refund' : b.path ? 'Take up this road' : 'Take down, half the metals back'}</button>` : ''}</div></aside>`;
   }
   /** How far a building site is: materials first, then the work. */
   private stage(b: Building) {
     const m = materials(this.g, b), done = n0(100 * (m.ready ? 1 - b.todo / b.total : m.here / m.all));
-    return `<div class="work ${m.ready ? '' : 'haul'}"><i style="width:${done}%"></i><span>${m.ready ? `${b.upgrading ? 'Growing' : 'Construction'}: ${done}%` : `Materials: ${n0(m.here)} of ${n0(m.all)} brought here`}</span></div>`;
+    return `<div class="work ${m.ready ? '' : 'haul'}"><i style="width:${done}%"></i><span>${m.ready ? `${b.down ? 'Taking down' : b.upgrading ? 'Growing' : 'Construction'}: ${done}%` : `Materials: ${n0(m.here)} of ${n0(m.all)} brought here`}</span></div>`;
   }
   /** What lies in the stores, as cubes. */
-  private cubeList() { return `<p class="info">One cube is ${CUBE} units.</p><ul class="goods">${STOCKS.map(s => `<li class="g-${s}"><i></i>${CARGO[s].name}<b>${n0(this.g.stock[s])}</b></li>`).join('')}</ul>`; }
+  private cubeList(l: Load = this.g.stock) { return `<p class="info">One cube is ${CUBE} units.</p><ul class="goods">${STOCKS.filter(s => l === this.g.stock || (l[s] || 0) > 0.05).map(s => `<li class="g-${s}"><i></i>${CARGO[s].name}<b>${l === this.g.stock ? n0(l[s]!) : signed(l[s]!).slice(1)}</b></li>`).join('')}</ul>`; }
   /** Who is building this, and how long it will take. */
   private team3(b: Building) {
     const n = this.e.sites[b.id] || 0, boss = this.e.bosses[b.id] || [], each = this.e.work / Math.max(1, this.e.led);
     if (!n) return `<p class="info">${this.g.robots ? this.e.led ? 'Waiting for robots: they are busy elsewhere.' : 'Nobody is free to supervise the robots.' : 'There are no robots to build it.'}</p>`;
-    return `<p class="bots">${ICON.robot}<span><b>${plural(n, 'robot')}</b> ${materials(this.g, b).ready ? 'building' : 'bringing materials'}, about ${span(hoursLeft(this.g, b, n, each) / HOURS / DAYS)} to go. Supervised by ${boss.map(p => `<button class="link" data-do="person:${p.id}">${esc(p.name)}</button>`).join(' and ')}.</span></p>`;
+    return `<p class="bots">${ICON.robot}<span><b>${plural(n, 'robot')}</b> ${materials(this.g, b).ready ? b.down ? 'taking it down' : 'building' : 'bringing materials'}, about ${span(hoursLeft(this.g, b, n, each) / HOURS / DAYS)} to go. Supervised by ${boss.map(p => `<button class="link" data-do="person:${p.id}">${esc(p.name)}</button>`).join(' and ')}${watched(this.g, b) ? `, on site: ${n0((WATCHED - 1) * 100)}% faster` : ''}.</span></p>`;
   }
   /** Pictures of what this greenhouse could grow. */
   private crops(b: Building) {
@@ -661,6 +684,7 @@ export class UI {
     const at = (p: Person) => {
       const b = g.buildings.find(x => x.id === job.get(p.id));
       if (p.born) return 'Growing up';
+      if (p.trip?.arriving) return 'Walking home from the ship';
       if (!canWork(g, p)) return 'Away from work until ' + dateText(p.away!);
       return b ? BUILDINGS[b.type].name + (fits(p, b) ? '' : ', not their field') : Object.values(e.bosses).some(l => l.includes(p)) ? 'Supervising robots' : 'No job, can supervise ' + leads(g, p) + ' robots';
     };
@@ -704,6 +728,7 @@ export class UI {
       <h3>Sizes</h3><p>Every building covers one or more tiles. Most come in <b>small</b>, <b>medium</b>, <b>large</b> and <b>huge</b>. A small one costs about half as much as a medium one and makes half as much, and breaks down half as often, but still needs a whole crew, so it suits the first months. Enlarge it later by selecting it: that costs only the difference, and it needs free ground beside it. Large ones need research in their field, and huge ones need Modular expansion as well. While you place something, <b>T</b> turns it.</p><h3>Mines</h3><p>An ice or ore mine needs ice or ore under at least one of its tiles. The more tiles have it, the more it makes, so watch the yield above the buttons while you place it.</p><h3>Research</h3><p>The tree has five fields. Each technology builds on simpler ones to its left, sometimes from other fields. What you know also decides what can happen: some events come only with a technology, and some have a better way out if you know the right one. Points are never lost when you change your mind.</p><h3>Crops</h3><p>Select a greenhouse to choose what it grows. Each crop has its own strengths. After the first year people tire of a single crop, while three or more lift morale. A fungus attacks one crop at a time, so a mix is safer too.</p>
       <h3>Parts</h3><p><b>Mechanical</b> parts go into pumps, drills and rotors, <b>electrical</b> parts into solar arrays, fuel cells and laboratories. A broken building needs one or the other. Both come from Earth until you research machining, then electronics, and build the two shops.</p>
       <h3>Robots</h3><p>Robots do all the building, and people without another job supervise them. Anyone can manage 2 robots, a trained builder 4, an experienced one 6 and a master 8. While something is being built, one person is kept free for this, even if a laboratory or mine has to wait. You start with 4 robots. More come from Earth, or much later from your own <b>robot factory</b>.</p><p>Robots need time to get about: two hours for every tile. First they carry the materials from the lander or the nearest depot to the building site, up to 2 cubes at a time. Work starts when everything is there. So a depot close to where you build saves days.</p><p>They serve the first building under construction, and the next when there is no room for more of them. Drag the list on the right to change the order, or select a building and choose <b>Build this first</b>. The bar over a building shows how far it is: orange while materials come in, blue while robots build, grey while it waits.</p><h3>Stores</h3><p>The coloured cubes at the lander and in the depots are what you have. One cube is 5 units, and a flat one is less. The colours are those of the signs at the top of the screen. Materials for a new building lie there until a robot fetches them, although the number at the top no longer counts them.</p>
+      <h3>Fetching and carrying</h3><p>Robots also bring in what lies outside: the cargo of a ship, what ore mines and workshops have made, and what is left of a building. You can use it once it is in a store. Up to a quarter of the robots do this, and any that have nothing to build. A mine stops when its yard is full. Water, air and food need no carrying. Loading and unloading take an hour each.</p><p>A broken building works again once a robot has brought the part and put it in. Taking a building down takes time as well, and half its metals are carried back.</p><p>A robot works for about ten days, then charges for half a day at the lander or a depot. All of them are slower at night, and in dust storms.</p><p>Boulders take half as long again to cross. A <b>road</b> takes half the time and needs no materials: choose it in the Build list, click where it starts and then where it ends. You can build over it.</p><p>A supervisor walks out to the first of their sites. While they are there, work goes 15% faster. New people walk home from their ship, and start work when they get there.</p>
       <h3>People and work</h3><p>Most buildings need crew. Life support is staffed and powered first, laboratories and gardens last.</p>
       <p>Everyone has a field. People work best in it and improve with time, so bring the skills your buildings need. Open <b>People</b> to see who does what.</p><h3>Earth</h3><p>About every 26 months the planets line up, and for two or three months ships can carry a full load. Outside that they carry little or nothing. In the flight chart, lighter squares carry more. A quicker flight brings people sooner and healthier, but its fuel takes the place of cargo. You can book a ship ahead.</p><p>Things can go wrong on the way. <b>Spare fuel</b> puts most of them right, and an engineer or a doctor aboard helps too. Fuel left over is not wasted: the colony breathes its oxygen.</p>
       <h3>Dust storms</h3><p>They come mostly while Mars is near the Sun, and starve solar arrays. Wind turbines are weak on most days but strong then. Fuel cells and reactors carry you through as well.</p>

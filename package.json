@@ -1,13 +1,13 @@
 {
   "name": "mars-1",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "Turn-based Mars colony strategy game for the browser",
   "type": "module",
   "scripts": {
     "check": "tsc -p .",
     "build": "tsc -p . && node tools/build.mjs",
-    "test": "node tools/run.mjs tools/test.ts",
+    "test": "node tools/test-all.mjs",
     "balance": "node tools/run.mjs tools/balance.ts",
     "play-test": "node tools/play.cjs",
     "serve": "node tools/serve.mjs"

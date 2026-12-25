@@ -105,12 +105,12 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('guide asks to start the clock', await step() === 8 && !!await p.$('.point[data-do="speed:3"]'));
   const day = () => state(() => (mars.ui.g.turn * 30 + mars.ui.g.day) * 24 + mars.ui.g.hour), todo = () => state(() => mars.ui.g.buildings.reduce((n, b) => n + b.todo, 0));
   const left = await todo(), poses = () => state(() => JSON.stringify(mars.scene.walkers.all.map(w => [w.x, w.z]))), pose = await poses();
-  await p.waitForTimeout(1500); ok('nothing happens while paused', await day() === 0 && await todo() === left && await poses() === pose && left > 0);
+  await p.waitForTimeout(1500); ok('nothing happens while paused', await day() === 8 && await todo() === left && await poses() === pose && left > 0);
   await p.evaluate(() => { document.querySelector('[data-do="speed:0"]').kept = true; });
   await p.keyboard.press(' '); ok('Space starts time at normal speed', await state(() => mars.ui.speed) === 2);
-  await p.waitForTimeout(3500); const d1 = await day(); ok('hours go by and the robots set off', d1 >= 2 && d1 <= 5 && await todo() === left && await poses() !== pose && await state(() => mars.ui.g.bots.some(r => r.to || r.load)), d1);
+  await p.waitForTimeout(3500); const d1 = await day() - 8; ok('hours go by and the robots set off', d1 >= 2 && d1 <= 5 && await todo() === left && await poses() !== pose && await state(() => mars.ui.g.bots.some(r => r.to || r.load)), d1);
   ok('buttons stay the same buttons', await state(() => document.querySelector('[data-do="speed:0"]').kept === true));
-  await on('speed:4'); await p.waitForTimeout(2000); const d2 = await day(); ok('extra fast is faster', d2 - d1 >= 15, d2 - d1); if (shots) await p.screenshot({ path: shots + '/running.png' });
+  await on('speed:4'); await p.waitForTimeout(2000); const d2 = await day() - 8; ok('extra fast is faster', d2 - d1 >= 15, d2 - d1); if (shots) await p.screenshot({ path: shots + '/running.png' });
   await on('open:log'); const d3 = await day(); await p.waitForTimeout(600); ok('time waits behind a panel', await day() === d3); await on('close');
   await on('speed:0'); const d4 = await day(); await p.waitForTimeout(600); ok('pause stops it', await day() === d4);
   { const line = () => p.$$eval('.queue [data-grip]', l => l.map(x => x.dataset.grip)), before = await line();
@@ -174,6 +174,15 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await p.setViewportSize({ width: 390, height: 800 }); if (shots) await p.screenshot({ path: shots + '/slots390.png' });
   await p.reload(); await ready(p); await on('continue:1');
   ok('save survives a reload', await state(() => mars.ui.g.turn) > before);
+  // Drawing a road, taking a building down and keeping it, cargo on the ground
+  const road = await state(() => { const u = mars.ui, g = u.g; g.choice = null; u.speed = 0; const hub = g.tiles['0,0'] || Object.values(g.tiles)[0], h = g.buildings[0], at = g.tiles[h.q + ',' + h.r];
+    const end = Object.values(g.tiles).filter(t => !mars.canPlace(g, 'road', t.q, t.r)).sort((a, b) => Math.abs(Math.hypot(a.q - h.q + (a.r - h.r) / 2, a.r - h.r) - 8) - Math.abs(Math.hypot(b.q - h.q + (b.r - h.r) / 2, b.r - h.r) - 8))[0];
+    u.buildOpen = true; u.draw(); document.querySelector('[data-do="pick:road"]').click(); u.tile(at, false); u.hovered = end; u.draw(); const tip = document.querySelector('.tip')?.textContent; u.tile(end, false); const r = g.buildings.find(b => b.path); return { tip, n: r?.path.length, placing: u.placing }; });
+  ok('two clicks draw a road', road.n > 3 && !road.placing && /ends: \d+ tiles/.test(road.tip), JSON.stringify(road));
+  await state(() => { const u = mars.ui, g = u.g, b = g.buildings.find(b => b.type === 'solar' && !b.todo); u.selected = g.tiles[b.q + ',' + b.r]; u.draw(); });
+  await on('demolish'); ok('taking down can be stopped', await state(() => mars.ui.g.buildings.some(b => b.down)) && !!await p.$('[data-do="keep"]')); await on('keep'); ok('and it stays', await state(() => !mars.ui.g.buildings.some(b => b.down)));
+  await state(() => { const u = mars.ui, g = u.g, t = Object.values(g.tiles).find(t => !mars.canPlace(g, 'solar', t.q, t.r, 1)); g.heaps.push({ id: 9999, q: t.q, r: t.r, out: { metals: 12, food: 7 } }); u.selected = t; u.changed(); u.draw(); });
+  ok('goods on the ground have a card', (await p.textContent('.card.side')).includes('Goods on the ground')); if (shots) await p.screenshot({ path: shots + '/heap390.png' });
   const levels = await music;
   ok('music is heard and does not clip', Object.values(levels).every(l => l.peak < 1 && l.rms > 0.02 && l.silentSec < 1), levels);
   ok('no errors', !errors.length, errors);

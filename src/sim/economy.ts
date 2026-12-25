@@ -17,10 +17,10 @@
 
 // A month of the colony at today's pace, worked out without changing anything. The screen
 // shows it and nextDay() applies a thirtieth of it, so the two always agree.
-import { Amounts, BUILDINGS, CROPS, CropId, FIELD, LEADS, LEAK, RANK_WORK, ROBOT_MAX, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
+import { Amounts, BUILDINGS, CROPS, CropId, FIELD, HAULED, LEADS, LEAK, RANK_WORK, ROBOT_MAX, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
 import { Building, Game, has, indoors, running, share, tilesOf } from './state';
 import { Person, canWork } from './people';
-import { assign as sendRobots, openSites, pace } from './robots';
+import { assign as sendRobots, openSites, pace, YARD, outside } from './robots';
 import { DAYS, sunlight } from './orbits';
 
 /** `boost`: how much the crew's spirits and skills change the output. */
@@ -39,6 +39,8 @@ export interface Economy {
   /** Robots that someone supervises; robots made this month. */
   led: number; robots: number;
   run: Record<number, RunState>;
+  /** What each mine and workshop puts outside its door in a month. */
+  yards: Record<number, Amounts>;
   /** Who works where, and who has no job and can supervise robots. */
   jobs: Record<number, Person[]>; free: Person[];
 }
@@ -98,7 +100,7 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
   const live: Building[] = [];
   let made = 0, chargeMax = 0, housing = 0, storage = 0, care = 0, morale = 0, science = 1, robots = 0;
   for (const b of g.buildings) {
-    if (!running(b)) { run[b.id] = { rate: 0, why: 'Under construction', boost: 1 }; continue; }
+    if (!running(b)) { run[b.id] = { rate: 0, why: b.down ? 'Being taken down' : 'Under construction', boost: 1 }; continue; }
     const d = BUILDINGS[b.type], f = SIZE_OUT[b.level];
     if (d.housing) housing += Math.round(d.housing * f);
     if (d.storage) storage += d.storage * f;
@@ -143,6 +145,8 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
     now[s] -= got;
   };
   const harvest: Partial<Record<CropId, number>> = {};
+  const yards: Record<number, Amounts> = {}, piled = {} as Record<Stock, number>;
+  for (const s of STOCKS) piled[s] = g.robots && HAULED.includes(s) ? outside(g, s) * k : 0;
   const work1 = (b: Building, later: Amounts) => {
     const d = { ...BUILDINGS[b.type], ...recipe(b) }, f = outputFactor(g, b), lift = boost(b);
     let rate = 1, why = '';
@@ -156,16 +160,19 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
     if (goods.length) {
       const main = goods[0];
       const out = d.makes![main]! * f * lift * techLift(g, main);
-      const room = cap[main] - now[main] + (later[main] || 0);
+      const room = cap[main] - now[main] - piled[main] + (later[main] || 0), yard = g.robots && HAULED.includes(main) ? Math.max(0, YARD * f - (b.out?.[main] || 0)) * k : Infinity;
       if (room < out) { rate = Math.max(0, room / out); why = 'Stores full'; }
+      if (yard < out * rate) { rate = yard / out; why = 'Waiting for robots to clear its yard'; }
     }
     for (const s of Object.keys(d.uses || {}) as Stock[]) {
       const need = d.uses![s]! * f;
       if (now[s] < need * rate) { rate = Math.max(0, now[s] / need); why = 'Short of ' + s; }
     }
     for (const s of Object.keys(d.uses || {}) as Stock[]) now[s] -= d.uses![s]! * f * rate;
-    for (const s of goods)
-      now[s] += d.makes![s]! * f * rate * lift * techLift(g, s);
+    for (const s of goods) {
+      const n = d.makes![s]! * f * rate * lift * techLift(g, s);
+      if (g.robots && HAULED.includes(s)) { (yards[b.id] ||= {})[s] = n; piled[s] += n; } else now[s] += n;
+    }
     if (b.type === 'green') harvest[cropOf(b)] = (harvest[cropOf(b)] || 0) + d.makes!.food! * f * lift;
     if (d.robots) robots += d.robots * f * lift * rate;
     if (d.science) science += d.science * f * lift * (has(g, 'methods') ? 1.25 : 1);
@@ -192,18 +199,18 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
   // Robots go to the sites in the order of the queue, each with someone to watch it.
   const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = pace(productivity);
   const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}; let who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
-  for (const id of sendRobots(g, led, each)) if (id !== undefined) sites[id] = (sites[id] || 0) + 1;
+  for (const j of sendRobots(g, led, each)) if (j?.site !== undefined) sites[j.site] = (sites[j.site] || 0) + 1;
   for (const b of openSites(g)) {
     let n = sites[b.id] || 0; if (n) bosses[b.id] = [];
     while (n > 0) { if (!spare) spare = leads(g, able2[++who]); bosses[b.id].push(able2[who]); const k = Math.min(n, spare); n -= k; spare -= k; }
   }
   const delta = {} as Record<Stock, number>;
-  for (const s of STOCKS) { delta[s] = Math.min(Math.max(now[s], 0), Math.max(cap[s], g.stock[s] * k)) - g.stock[s] * k; cap[s] = storage; }
+  for (const s of STOCKS) { delta[s] = Math.min(Math.max(now[s], 0), Math.max(cap[s], g.stock[s] * k)) - g.stock[s] * k; cap[s] = storage; for (const y of Object.values(yards)) delta[s] += y[s] || 0; }
   return {
     powerMade: made, powerUsed: used, charge: Math.max(0, Math.min(chargeMax, g.charge + (made - used) * span)), chargeMax,
     crewNeeded, crewUsed: able.length - free, idle: free, cap, delta, short,
     variety, housing, science, morale, care, productivity,
-    work: led * each, sites, bosses, led, robots, run,
+    work: led * each, sites, bosses, led, robots, run, yards,
     jobs, free: rest,
   };
 }

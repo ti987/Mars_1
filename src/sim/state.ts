@@ -43,13 +43,23 @@ export interface Building extends Hex {
   need?: Load; got?: Load;
   /** Place in line while it is being built; the lowest comes first. */
   line?: number;
+  /** It is being taken down: `todo` counts what is left of that. */
+  down?: boolean;
+  /** A spare part to be fetched from the stores; what lies outside its door, made here or unloaded from ships. */
+  fix?: Load; out?: Load;
+  /** Roads: every tile. */
+  path?: Hex[];
   on: boolean; broken: boolean;
 }
+/** Goods on open ground: cargo where a ship came down, or what is left of a building. */
+export interface Heap extends Hex { id: number; out?: Load }
 export interface Ship {
   id: number; name: string;
   /** Turn it leaves (later than now: booked), planned months of flight, turn it lands. */
   left: number; months: number; due: number; paid: number; aboard: Person[];
   cargo: Partial<Record<CargoId, number>>; landed?: boolean;
+  /** Where it came down: a landing pad or a heap. */
+  at?: number;
   /** Tonnes of spare fuel, and of everything loaded. */
   spare?: number; load?: number;
   /** The path it has flown, when that is no longer the planned one: each part starts in month `from`. */
@@ -77,7 +87,7 @@ export interface Game extends Record<string, unknown> {
   /** Construction robots, and how far the next one is (0..1). */
   robots: number; making: number;
   /** Where each robot is and what it carries. */
-  bots: Bot[];
+  bots: Bot[]; heaps: Heap[];
   /** Day of this month, 0 to 29, and hour of the day. */
   day: number; hour: number;
   /** People close to death, while health is under 30. */
@@ -134,7 +144,7 @@ function makeTiles(g: { rng: number }, seed: number): Record<string, Tile> {
 
 /** What a building of this kind and size would cover. */
 export const cover = (type: BuildingId, at: Hex, size: number, turn = 0) => (type === 'dome' ? within(at, DOMES[size].reach) : footprint(at, TILES[type][size], turn));
-export const tilesOf = (b: Building) => cover(b.type, b, b.level, b.turn);
+export const tilesOf = (b: Building) => b.path || cover(b.type, b, b.level, b.turn);
 /** Tiles just outside a dome that its wall runs over. */
 export const wallTiles = (at: Hex, size: number) => within(at, domeWall(size) + 0.42).filter(h => apart(h, at) > DOMES[size].reach + 1e-9);
 
@@ -158,7 +168,7 @@ export function layout(g: Game): Layout {
   }
   let edge: Hex[] = [];
   const add = (k: string, h: Hex) => { if (g.tiles[k] && !l.reach.has(k)) { l.reach.add(k); edge.push(h); } };
-  for (const m of [l.at, l.roof]) for (const k of m.keys()) { const [q, r] = k.split(',').map(Number); add(k, { q, r }); }
+  for (const m of [l.at, l.roof]) for (const k of m.keys()) if (m.get(k)!.type !== 'road') { const [q, r] = k.split(',').map(Number); add(k, { q, r }); }
   for (let i = 0; i < REACH; i++) { const now = edge; edge = []; for (const h of now) for (const n of neighbours(h)) add(key(n.q, n.r), n); }
   layouts.set(g, l);
   return l;
@@ -175,6 +185,13 @@ export const domeGround = (g: Game, t: Hex, size = 1) => within(t, domeWall(size
 /** How much of the ground under these tiles is of a kind, 0 to 1 and a little above where it is rich. */
 export const share = (g: Game, tiles: Hex[], kind: Terrain) => tiles.reduce((n, h) => { const t = g.tiles[key(h.q, h.r)]; return n + (t?.terrain === kind ? t.rich : 0); }, 0) / tiles.length;
 
+/** Where the next ship comes down when there is no pad: open ground a few steps from the lander, clear of other cargo. */
+export function landingSpot(g: Game): Hex {
+  const l = layout(g), hub = g.buildings[0], clear = (h: Hex) => { const k = key(h.q, h.r); return !!g.tiles[k] && !l.at.has(k) && !l.roof.has(k) && !l.wall.has(k); };
+  const free = Object.values(g.tiles).filter(t => t.terrain === 'plain' && l.reach.has(key(t.q, t.r)) && clear(t) && around(t, 1).every(clear) && !g.heaps.some(h => dist(h, t) < 3)).sort((a, b) => apart(a, hub) - apart(b, hub));
+  const t = free[Math.min(free.length - 1, 6)] || Object.values(g.tiles).filter(clear).sort((a, b) => apart(a, hub) - apart(b, hub))[0];
+  return { q: t.q, r: t.r };
+}
 const scores = new WeakMap<Game['tiles'], Map<string, number>>();
 /** How good a landing site is; higher is better, below 0 is not allowed. */
 export function siteScore(g: Game, t: Tile): number {
@@ -206,7 +223,7 @@ export function newGame(seed: number, difficulty: keyof typeof DIFFICULTY = 'nor
       stock: { water: 45 * k, oxygen: 45 * k, food: 60 * k, metals: 75 * k, mech: 16 * k, elec: 16 * k }, charge: 15,
       people: 0, crew: [], lost: [], health: 90, morale: 75, births: 0, deaths: 0,
       funds: Math.round(60 * d.funds), science: 0, research: null, techs: [], storm: null,
-      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0, day: 0, hour: 0, bots: [],
+      selfStreak: 0, milestones: [], choice: null, log: [], autoRepair: true, birthPool: 0, kits: 1, robots: ROBOTS, making: 0, day: 0, hour: 8, bots: [], heaps: [],
       history: { people: [], water: [], oxygen: [], food: [] },
     };
     const good = Object.values(tiles).filter(t => siteScore(g, t) > 7).length;
@@ -231,7 +248,7 @@ export function say(g: Game, text: string, tone: LogEntry['tone'] = 'info') {
   if (g.log.length > 200) g.log.shift();
 }
 export const has = (g: Game, t: TechId) => g.techs.includes(t);
-export const running = (b: Building) => b.todo === 0 || b.upgrading;
+export const running = (b: Building) => !b.down && (b.todo === 0 || b.upgrading);
 export const roll = (g: Game, p: number) => chance(g, p);
 
 /** A saved game, if this version can still read it. Older ones cannot be opened: their land had bigger tiles. */
@@ -239,7 +256,7 @@ export function migrate(data: unknown): Game | null {
   const g = data as Game;
   if (!g || typeof g !== 'object' || !g.tiles || !g.buildings || g.version !== 6) return null;
   // Colonies from before 0.12.0 had no robots to count.
-  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0; g.day ??= 0; g.hour ??= 0; g.bots ??= [];
+  g.robots ??= ROBOTS + Math.floor(g.people / 12); g.making ??= 0; g.day ??= 0; g.hour ??= 0; g.bots ??= []; g.heaps ??= [];
   // Before 0.14.0 the robots simply went down the list.
   if (g.buildings.some(b => b.todo > 0 && b.line === undefined)) g.buildings.filter(b => b.todo > 0).forEach((b, i) => { b.line = i; });
   return g;

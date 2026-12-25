@@ -19,8 +19,10 @@
 import { build } from 'esbuild';
 import { pathToFileURL } from 'url';
 import path from 'path';
+import { rmSync } from 'fs';
 const src = process.argv[2];
-const out = path.resolve('dist', path.basename(src, '.ts') + '.mjs');
+const out = path.resolve('dist', path.basename(src, '.ts') + '-' + process.pid + '.mjs');
 await build({ entryPoints: [src], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'warning' });
 process.argv.splice(1, 1);
 await import(pathToFileURL(out).href);
+rmSync(out, { force: true });

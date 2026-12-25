@@ -50,7 +50,7 @@ export interface BuildingDef {
   priority: number;         // low number = staffed and powered first
 }
 export type BuildingId = 'hub' | 'dome' | 'ice' | 'electro' | 'green' | 'solar' | 'wind' | 'battery' | 'reactor' | 'mine'
-  | 'shop' | 'fab' | 'robofab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'pad';
+  | 'shop' | 'fab' | 'robofab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'pad' | 'road';
 
 export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   hub: { name: 'Lander', desc: 'Your first home, with a small reactor, stores and construction robots.', group: 'People',
@@ -77,6 +77,8 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 18, mech: 3, elec: 7, work: 16, power: -7, workers: 2, uses: { metals: 3 }, makes: { elec: 2.5 }, tech: 'electronics', priority: 7 },
   robofab: { name: 'Robot factory', desc: 'Builds construction robots, slowly and with great care.', group: 'Industry',
     metals: 36, mech: 10, elec: 10, work: 26, power: -8, workers: 2, uses: { metals: 4, mech: 0.5, elec: 0.5 }, robots: 0.25, tech: 'robofab', priority: 8 },
+  road: { name: 'Road', desc: 'Packed ground that robots and people cross in half the time. It needs no materials. Click where it starts, then where it ends.', group: 'Industry',
+    metals: 0, mech: 0, elec: 0, work: 0.3, priority: 9 },
   depot: { name: 'Depot', desc: 'Adds room for every kind of store. Robots fetch materials from the nearest one, so put it where you build.', group: 'Industry',
     metals: 12, mech: 0, elec: 0, work: 6, storage: 100, priority: 9 },
   pad: { name: 'Landing pad', desc: 'Ships land safely, and unload a fifth more cargo.', group: 'Industry',
@@ -95,7 +97,7 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 12, mech: 1, elec: 1, work: 12, power: -3, uses: { water: 1 }, morale: 9, priority: 8 },
 };
 export const BUILD_ORDER: BuildingId[] = ['dome', 'ice', 'electro', 'green', 'solar', 'wind', 'battery', 'reactor',
-  'mine', 'shop', 'fab', 'robofab', 'depot', 'pad', 'habitat', 'tube', 'lab', 'med', 'park'];
+  'mine', 'shop', 'fab', 'robofab', 'depot', 'pad', 'road', 'habitat', 'tube', 'lab', 'med', 'park'];
 
 /** What a greenhouse can grow, each month at medium size. */
 export type CropId = 'potato' | 'wheat' | 'soy' | 'salad' | 'mushroom';
@@ -115,11 +117,13 @@ export const VARIETY = [0, -5, 0, 4, 6, 8];
 
 /** Oxygen a dome loses each month when it is broken or has no power, times its size. */
 export const LEAK = 6;
+/** Goods that lie outside the mine or workshop that makes them until robots bring them in. Water, air and food go by pipe and passage. */
+export const HAULED: Stock[] = ['metals', 'mech', 'elec'];
 /** Sizes of buildings: this is a building's `level`. Only domes come extra small. A few facilities come in one size only, which counts as medium. */
 export const SIZE = ['Extra small', 'Small', 'Medium', 'Large', 'Huge'];
 /** How many tiles each size covers; 0 where there is no such size. Domes are in DOMES. */
 export const TILES: Record<BuildingId, number[]> = {
-  hub: [0, 0, 7], pad: [0, 0, 7], dome: [1, 1, 1, 1, 1],
+  hub: [0, 0, 7], pad: [0, 0, 7], road: [0, 0, 1], dome: [1, 1, 1, 1, 1],
   ice: [0, 2, 3, 7, 10], mine: [0, 2, 3, 7, 10], electro: [0, 1, 2, 4, 7], green: [0, 2, 4, 7, 10],
   solar: [0, 2, 4, 7, 10], wind: [0, 1, 2, 3], battery: [0, 1, 2, 3], reactor: [0, 3, 5, 7, 10],
   shop: [0, 2, 4, 7], fab: [0, 2, 4, 7], robofab: [0, 2, 4, 7], depot: [0, 2, 3, 5, 7],

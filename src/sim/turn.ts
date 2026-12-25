@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS, TechId } from './data';
-import { Building, Game, Ship, has, nameOf, queue, running, say } from './state';
+import { Building, Game, Heap, Ship, has, landingSpot, nameOf, queue, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
 import { DAYS, stormSeason } from './orbits';
@@ -25,11 +25,11 @@ import { add, learn, lose, makePerson, namesOf } from './people';
 import { maybeEvent } from './events';
 import { maybeTrouble } from './trouble';
 import { finish, repair, repairCost } from './actions';
-import { HOURS, pace, robotsHour } from './robots';
+import { HOURS, Load, muster, pace, peopleHour, pour, robotsHour, welcome } from './robots';
 
 /** What happened in a day, for sounds, animations and to stop the clock. */
 export interface Report {
-  built: Building[]; landed: Ship[]; broke: Building[]; tech: TechId[];
+  built: Building[]; fixed: Building[]; landed: Ship[]; broke: Building[]; tech: TechId[];
   stormStart: boolean; stormEnd: boolean; windowOpened: boolean;
   died: number; born: number; shortage: string[]; milestone: string[];
 }
@@ -66,7 +66,7 @@ export function selfSufficient(g: Game, e: Economy): { food: boolean; power: boo
 export const dietMorale = (g: Game, e: Economy) => (g.turn < 15 ? Math.max(0, VARIETY[e.variety.length]) : VARIETY[e.variety.length]);
 export const income = (g: Game) => (7 + g.people * 0.13 + g.milestones.length * 0.4) * DIFFICULTY[g.difficulty].funds;
 
-const nothing = (): Report => ({ built: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] });
+const nothing = (): Report => ({ built: [], fixed: [], landed: [], broke: [], tech: [], stormStart: false, stormEnd: false, windowOpened: false, died: 0, born: 0, shortage: [], milestone: [] });
 /** Add what happened in `more` to `all`. */
 function merge(all: Report, more: Report): Report {
   const sum = all as unknown as Record<string, unknown>, r = more as unknown as Record<string, unknown>;
@@ -74,21 +74,26 @@ function merge(all: Report, more: Report): Report {
   return all;
 }
 /** How many robots are supervised and how fast they work: looked up once a day, or when there is a change. */
-const teams = new WeakMap<Game, { key: string; led: number; each: number }>();
+const teams = new WeakMap<Game, { key: string; led: number; each: number; bosses: Economy['bosses'] }>();
 function team(g: Game) {
   const key = [g.turn, g.day, g.robots, g.crew.length, ...queue(g).map(b => b.id)].join(), old = teams.get(g);
   if (old?.key === key) return old;
-  const e = economy(g), now = { key, led: e.led, each: pace(e.productivity) };
+  const e = economy(g), now = { key, led: e.led, each: pace(e.productivity), bosses: e.bosses };
   teams.set(g, now); return now;
 }
 /** One hour goes by: robots walk, carry and build. Everything else happens at the end of the day. */
 export function nextHour(g: Game): Report {
   const rep = nothing();
   if (g.phase !== 'play' || g.choice) return rep;
-  if (g.robots && queue(g).length || g.bots.some(r => r.to !== undefined)) {
-    const { led, each } = team(g);
-    for (const b of robotsHour(g, led, each)) { finish(g, b); rep.built.push(b); say(g, nameOf(b) + ' finished.', 'good'); }
+  const { led, each, bosses } = team(g);
+  peopleHour(g, bosses);
+  if (g.robots || g.bots.length) {
+    const { done, fixed } = robotsHour(g, led, each);
+    for (const b of done) { const down = b.down; finish(g, b); rep.built.push(b); say(g, nameOf(b) + (down ? ' has been taken down.' : ' finished.'), 'good'); }
+    for (const b of fixed) { rep.fixed.push(b); say(g, nameOf(b) + ' has been repaired.', 'good'); }
   }
+  // Nobody to carry: people bring everything in by hand.
+  if (!g.robots) for (const p of [...g.buildings, ...g.heaps]) if (p.out) { pour(p.out, g.stock); delete p.out; }
   if (++g.hour < HOURS) return rep;
   g.hour = 0;
   return merge(rep, dayEnds(g));
@@ -104,7 +109,8 @@ function dayEnds(g: Game): Report {
   const part = 1 / DAYS, rep = nothing();
   const e = economy(g), trouble = DIFFICULTY[g.difficulty].trouble;
 
-  for (const s of STOCKS) g.stock[s] = Math.max(0, g.stock[s] + e.delta[s] * part);
+  for (const s of STOCKS) g.stock[s] = Math.max(0, g.stock[s] + (e.delta[s] - Object.values(e.yards).reduce((n, y) => n + (y[s] || 0), 0)) * part);
+  for (const b of g.buildings) if (e.yards[b.id]) for (const s of STOCKS) if (e.yards[b.id][s]) (b.out ||= {})[s] = (b.out[s] || 0) + e.yards[b.id][s]! * part;
   g.charge = e.charge;
   g.funds += income(g) * part;
 
@@ -176,12 +182,12 @@ function dayEnds(g: Game): Report {
   const hands = g.crew.reduce((n, p) => n + (p.skill === 'engineer' ? p.rank : 0), 0), watch = 1 - 0.4 * Math.min(1, hands / Math.max(4, g.buildings.length * 0.4));
   for (const b of g.buildings) {
     const wear = b.level === 1 && b.type !== 'dome' ? 0.5 : 1;       // half the machinery
-    if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot') continue;
+    if (!running(b) || b.broken || b.type === 'hub' || b.type === 'pad' || b.type === 'depot' || b.type === 'road') continue;
     if (chance(g, part * 0.016 * wear * watch * trouble * (g.storm ? 1.8 : 1) * (has(g, 'upkeep') ? 0.5 : 1))) {
       const d = BUILDINGS[b.type];
       b.broken = true; b.fault = rand(g) * (d.mech + d.elec) < d.mech ? 'mech' : 'elec';
       const need = repairCost(b), kind = CARGO[b.fault].name.toLowerCase();
-      if (g.autoRepair && repair(g, b)) { say(g, BUILDINGS[b.type].name + ' broke down and was fixed with ' + need + ' ' + kind + '.'); continue; }
+      if (g.autoRepair && repair(g, b)) { say(g, BUILDINGS[b.type].name + ' broke down. ' + (g.robots ? 'A robot is bringing ' : 'It was fixed with ') + need + ' ' + kind + '.'); continue; }
       rep.broke.push(b);
       say(g, BUILDINGS[b.type].name + ' has broken down. It needs ' + need + ' ' + kind + '.', 'bad');
     }
@@ -189,7 +195,7 @@ function dayEnds(g: Game): Report {
   if (g.autoRepair) for (const b of g.buildings) if (b.broken && !rep.broke.includes(b)) repair(g, b);
 
   // Ships
-  const pad = g.buildings.some(b => b.type === 'pad' && !b.todo);
+  const pads = g.buildings.filter(b => b.type === 'pad' && !b.todo), pad = pads.length > 0;
   for (const s of g.ships) {
     if (month && s.left === g.turn && s.due > g.turn) say(g, s.name + ' has left Earth.');
     if (s.landed || g.turn < s.due) continue;
@@ -201,7 +207,10 @@ function dayEnds(g: Game): Report {
       if (spare >= 2) { spare -= 2; say(g, s.name + ' used spare fuel to pick a smoother place to land.', 'good'); }
       else { k = 0.6; say(g, s.name + ' landed hard on open ground. Part of the cargo is lost.', 'bad'); }
     }
-    g.stock.oxygen += spare * 2;             // spare fuel is mostly liquid oxygen
+    const place: Building | Heap = pads.length ? pads[rep.landed.length % pads.length] : { id: g.nextId++, ...landingSpot(g) };
+    if (!pads.length) g.heaps.push(place);
+    const out: Load = {}; s.at = place.id; muster(g);
+    if (spare) out.oxygen = spare * 2;       // spare fuel is mostly liquid oxygen
     const list: string[] = [];
     for (const c of Object.keys(s.cargo) as CargoId[]) {
       const n = c === 'crew' ? s.cargo[c]! : Math.round(s.cargo[c]! * k);
@@ -209,12 +218,13 @@ function dayEnds(g: Game): Report {
       if (c === 'crew') {
         const h = Math.max(20, landingHealth(s.due - s.left) - (s.worn || 0));
         g.health = (g.health * g.people + h * n) / (g.people + n);
-        add(g, s.aboard);
-      } else if (c === 'robot') g.robots += n;
-      else g.stock[c as Stock] += n;
+        add(g, s.aboard); welcome(g, s.aboard, place);
+      } else if (c === 'robot') { g.robots += n; for (let i = 0; i < n; i++) g.bots.push({ at: place.id, far: 0, gone: 0 }); }
+      else out[c as Stock] = (out[c as Stock] || 0) + n;
       list.push(n + ' ' + CARGO[c].name.toLowerCase());
     }
     if (spare) list.push(spare * 2 + ' oxygen from the spare fuel');
+    if (Object.keys(out).length) pour(out, place.out ||= {});
     say(g, s.name + ' has landed with ' + list.join(', ') + '.', 'good');
   }
   g.ships = g.ships.filter(s => !s.landed);

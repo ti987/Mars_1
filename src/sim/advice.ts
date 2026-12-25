@@ -19,7 +19,7 @@
 import { BUILDINGS, CARGO, CROPS, ROBOT_MAX, TECH_ORDER, roomFor } from './data';
 import { Game, running } from './state';
 import { Economy, fits } from './economy';
-import { openSites } from './robots';
+import { fixing, openSites } from './robots';
 import { buildCost, canResearch, plots } from './actions';
 import { stormSeason } from './orbits';
 import { bestFlight, monthsToWindow, windowOpen } from './transfer';
@@ -36,7 +36,7 @@ export function advice(g: Game, e: Economy): Advice[] {
     else if (e.delta[s] < -0.05 && n <= 8) out.push({ tone: n <= 3 ? 'bad' : 'warn', text: cap(s) + ' runs out in ' + plural(n, 'month') + '. ' + cure[s], open: 'build' });
   }
   const run = g.buildings.map(b => ({ b, why: e.run[b.id]?.why || '' }));
-  const broken = run.filter(x => x.b.broken), dark = run.filter(x => x.why === 'No power'), empty = run.filter(x => x.why.startsWith('Needs'));
+  const broken = run.filter(x => x.b.broken && !fixing(g, x.b)), dark = run.filter(x => x.why === 'No power'), empty = run.filter(x => x.why.startsWith('Needs'));
   const stuck = g.stock.metals < buildCost('solar').metals && e.delta.metals <= 0 && dark.some(x => x.b.type === 'mine');
   if (stuck) out.push({ tone: 'bad', text: 'No metals for a solar array, and the ore mines have no power. Switch off a laboratory, clinic or garden until they run again.', tile: dark.find(x => x.b.type === 'mine')!.b });
   else if (dark.length) out.push({ tone: 'bad', text: plural(dark.length, 'building') + ' without power. Add solar arrays or switch something off.', tile: dark[0].b });
@@ -49,7 +49,7 @@ export function advice(g: Game, e: Economy): Advice[] {
   else if (g.robots < ROBOT_MAX && sites.reduce((n, b) => n + b.todo, 0) > e.work * 6) out.push({ tone: 'info', text: 'Your robots have work for half a year. More of them would build faster.', open: 'earth' });
   if (e.powerUsed > e.powerMade + 0.01 && !dark.length) out.push({ tone: 'warn', text: 'Using more power than you make. Fuel cells last ' + plural(Math.floor(g.charge / (e.powerUsed - e.powerMade)), 'month') + '.' });
   const leaking = run.filter(x => x.b.type === 'dome' && running(x.b) && x.why);
-  if (leaking.length) out.push({ tone: 'bad', text: 'Air is escaping from an air dome. ' + (leaking[0].b.broken ? 'Repair it.' : 'It has no power.'), tile: leaking[0].b });
+  if (leaking.length) out.push({ tone: 'bad', text: 'Air is escaping from an air dome. ' + (leaking[0].b.broken ? fixing(g, leaking[0].b) ? 'A robot is bringing the part.' : 'Repair it.' : 'It has no power.'), tile: leaking[0].b });
   const home = plots(g) ? 'Build a habitat.' : 'Build an air dome, then a habitat inside.';
   const coming = g.ships.reduce((n, s) => n + (s.cargo.crew || 0), 0), room = e.housing - g.people;
   const soon = Math.min(...g.ships.filter(s => s.cargo.crew).map(s => s.due - g.turn));

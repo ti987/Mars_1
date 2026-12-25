@@ -214,6 +214,7 @@ const UNIT: Record<BuildingId, (k: Kit, crop: CropId) => void> = {
     k.cyl('grey', 0.1, 0.13, 0.5, [0.75, 0, 0.6]).add('trim', new THREE.BoxGeometry(0.55, 0.09, 0.09), [0.52, 0.62, 0.6], [0, 0, -0.45]).add('trim', new THREE.BoxGeometry(0.4, 0.07, 0.07), [0.14, 0.62, 0.6], [0, 0, 0.7]).ball('dark', 0.08, [0.75, 0.5, 0.6]).ball('dark', 0.06, [0.29, 0.74, 0.6]);
     k.box('grey', 1.2, 0.1, 0.4, [-0.4, 0, 0.62]); robot(k, -0.15, 0.1, 0.62, 0.9); robot(k, -0.7, 0.1, 0.62, 0.9);
   },
+  road(k) { for (const x of [-0.9, 0, 0.9]) k.cyl('slab', 0.5, 0.52, 0.06, [x, 0, x * 0.35], undefined, 6); },
   depot(k) {
     // An open yard with lights at its corners; what lies in it are the cubes of scene.ts.
     k.box('slab', 2.5, 0.05, 1.8, [0, 0, 0]);

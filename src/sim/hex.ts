@@ -58,3 +58,14 @@ export function roundHex(qf: number, rf: number): Hex {
   if (dq > dr && dq > ds) q = -r - s; else if (dr > ds) r = -q - s;
   return { q: q + 0, r: r + 0 };
 }
+/** The cheapest way from any of these places to a goal. Steps cost small whole numbers. The way leaves out where it starts. */
+export function cheapest<T>(from: T[], id: (t: T) => string, next: (t: T) => [T, number][], goal: (t: T) => boolean): { way: T[]; cost: number } | null {
+  const best = new Map<string, number>(), back = new Map<string, T>(), rings: T[][] = [from.slice()];
+  for (const t of from) best.set(id(t), 0);
+  for (let cost = 0; cost < rings.length; cost++) for (const t of rings[cost] || []) {
+    const k = id(t); if (best.get(k)! < cost) continue;
+    if (goal(t)) { const way: T[] = []; for (let x: T | undefined = t; x !== undefined && back.has(id(x)); x = back.get(id(x))) way.unshift(x); return { way, cost }; }
+    for (const [o, n] of next(t)) { const i = id(o), c = cost + n; if (c < (best.get(i) ?? Infinity)) { best.set(i, c); back.set(i, t); (rings[c] ||= []).push(o); } }
+  }
+  return null;
+}

@@ -19,7 +19,8 @@
 import { BUILDINGS, BuildingId, CARGO, CargoId, CropId, DOMES, SHIP_PRICE, SIZE_COST, SKILLS, SKILL_ORDER, SOW, SkillId, TECHS, TILES, TechId, domeWall, sizesOf, techsFor, usual } from './data';
 import { crewOf, cropOf } from './economy';
 import { Building, Game, REACH, Ship, Tile, buildingAt, cover, domeGround, domeOver, domeSize, has, layout, running, say, share, tilesOf, touch, lastInLine, queue } from './state';
-import { Hex, apart, around, footprint, key, neighbours, within } from './hex';
+import { fixing, muster, pour, units } from './robots';
+import { Hex, apart, around, cheapest, footprint, key, neighbours, within } from './hex';
 import { dateText } from './orbits';
 import { flight } from './transfer';
 import { mixedSkills, recruit } from './people';
@@ -59,7 +60,7 @@ function domeRoom(g: Game, at: Hex, size: number, own?: Building): string {
   if (!domeGround(g, at, size)) return `A dome this size needs a circle ${Math.round(domeWall(size) * 2 + 1)} tiles wide without cliffs`;
   if (g.buildings.some(b => b !== own && b.type === 'dome' && apart(b, at) < domeWall(size) + domeWall(domeSize(b)) + 0.6)) return 'Too close to another dome';
   const l = layout(g);
-  if (within(at, domeWall(size) + 0.42).some(h => { const k = key(h.q, h.r), b = l.at.get(k); return !!b && b !== own && (!own || l.roof.get(k) !== own); })) return 'Something in the way';
+  if (within(at, domeWall(size) + 0.42).some(h => { const k = key(h.q, h.r), b = l.at.get(k); return !!b && b.type !== 'road' && b !== own && (!own || l.roof.get(k) !== own); })) return 'Something in the way';
   return '';
 }
 /** Why a building cannot cover these tiles, if so. `own`: the one that wants to grow. */
@@ -68,8 +69,10 @@ function noRoom(g: Game, type: BuildingId, tiles: Hex[], own?: Building): string
   for (const h of tiles) {
     const k = key(h.q, h.r), t = g.tiles[k], over = l.roof.get(k), there = l.at.get(k);
     if (!t) return 'Outside the survey area';
-    if (there && there !== own) return there.type === 'dome' ? 'The square stays free' : 'Already built on';
+    if (there && there !== own && (there.type !== 'road' || type === 'road')) return there.type === 'dome' ? 'The square stays free' : 'Already built on';
     if (t.terrain === 'mountain' || t.terrain === 'crater' && !over) return 'Too steep to build on';
+    if (over?.down) return 'This dome is being taken down';
+    if (g.heaps.some(p => p.out && p.q === h.q && p.r === h.r)) return 'Cargo lies here until robots have brought it in';
     if (d.indoor && !over) return l.wall.has(k) ? 'The dome wall is in the way' : 'Stands inside an air dome';
     if (over && !d.indoor && type !== 'green') return 'Stands outside the domes';
     if (over !== inside || l.wall.has(k)) return 'The dome wall is in the way';
@@ -114,6 +117,7 @@ function haul(b: Building, c: { metals: number; mech: number; elec: number }) {
   if (c.metals + c.mech + c.elec > 0) b.need = { metals: c.metals, mech: c.mech, elec: c.elec };
 }
 export function build(g: Game, type: BuildingId, q: number, r: number, size = usual(type), turn?: number): Building | null {
+  if (type === 'road') return buildRoad(g, [{ q, r }]);
   if (g.phase === 'landing' || type === 'hub' || !TILES[type][size] || canBuildType(g, type, size)) return null;
   const f = fit(g, type, q, r, size, turn);
   if (f.why) return null;
@@ -124,7 +128,31 @@ export function build(g: Game, type: BuildingId, q: number, r: number, size = us
   const b: Building = { id: g.nextId++, type, q, r, turn: f.turn, level: size, todo: work, total: work, upgrading: false, on: true, broken: false };
   if (kit) b.kit = true;
   b.line = lastInLine(g); haul(b, c);
-  g.buildings.push(b); touch(g);
+  clearRoad(g, type === 'dome' ? within(b, domeWall(size) + 0.42) : f.tiles); g.buildings.push(b); touch(g);
+  return b;
+}
+/** A new building takes the place of the road under it. */
+function clearRoad(g: Game, tiles: Hex[]) {
+  const gone = new Set(tiles.map(h => key(h.q, h.r)));
+  for (const b of g.buildings.filter(x => x.path)) {
+    const left = b.path!.filter(h => !gone.has(key(h.q, h.r))); if (left.length === b.path!.length) continue;
+    if (!left.length) { remove(g, b); continue; }
+    if (b.todo) { b.todo *= left.length / b.path!.length; b.total *= left.length / b.path!.length; }
+    b.path = left; b.q = left[0].q; b.r = left[0].r;
+  }
+}
+/** The tiles of a new road between two tiles, which may have something on them; or none if there is no way. Roads that exist already are used. */
+export function routeRoad(g: Game, a: Hex, z: Hex): Hex[] {
+  const l = layout(g), id = (h: Hex) => key(h.q, h.r), end = (h: Hex) => { const b = l.at.get(id(h)); return b && b.type !== 'road' && b.type !== 'dome' ? tilesOf(b) : [h]; };
+  const from = end(a), to = new Set(end(z).map(id)), road = (h: Hex) => l.at.get(id(h))?.type === 'road', free = (h: Hex) => !noRoom(g, 'road', [h]);
+  const found = cheapest<Hex>(from, id, h => neighbours(h).filter(o => g.tiles[id(o)] && (to.has(id(o)) || road(o) || free(o))).map((o): [Hex, number] => [o, road(o) ? 1 : 3]), h => to.has(id(h)));
+  return found ? [...(from.length === 1 ? from : []), ...found.way].filter(h => g.tiles[id(h)] && free(h)) : [];
+}
+export function buildRoad(g: Game, path: Hex[]): Building | null {
+  if (g.phase === 'landing' || !path.length || path.some(h => noRoom(g, 'road', [h]))) return null;
+  const work = BUILDINGS.road.work * path.reduce((n, h) => n + (g.tiles[key(h.q, h.r)].terrain === 'rough' ? 1.5 : 1), 0);
+  const b: Building = { id: g.nextId++, type: 'road', q: path[0].q, r: path[0].r, path: path.map(h => ({ q: h.q, r: h.r })), turn: 0, level: 2, todo: work, total: work, upgrading: false, on: true, broken: false };
+  b.line = lastInLine(g); g.buildings.push(b); touch(g);
   return b;
 }
 /** Where a building could stand one size bigger, over the tiles it has now; or why it cannot. */
@@ -153,7 +181,7 @@ export function upgrade(g: Game, b: Building): boolean {
   const c = upgradeCost(b);
   if (b.type !== 'dome') b.next = growth(g, b).next;
   g.stock.metals -= c.metals; g.stock.mech -= c.mech; g.stock.elec -= c.elec;
-  b.line = lastInLine(g); b.todo = b.total = c.work; b.upgrading = true; haul(b, c); touch(g);
+  b.line = lastInLine(g); b.todo = b.total = c.work; b.upgrading = true; haul(b, c); if (b.next) clearRoad(g, cover(b.type, b.next, b.level + 1, b.next.turn)); else if (b.type === 'dome') clearRoad(g, within(b, domeWall(b.level + 1) + 0.42)); touch(g);
   return true;
 }
 /** Move something under construction to this place in the queue. */
@@ -164,8 +192,17 @@ export function moveInLine(g: Game, b: Building, to: number): boolean {
   list.splice(from, 1); list.splice(to, 0, b); list.forEach((x, i) => { x.line = i; });
   return true;
 }
-/** The work is done: a building stands as it was planned. */
+/** Off the map. What lay here, and whoever stands here, stay on the spot. */
+function remove(g: Game, b: Building, left: Partial<Record<'metals' | 'mech' | 'elec', number>> = {}) {
+  const out = { ...b.out }; pour(left, out); pour(b.got, out); if (b.fix) pour(b.fix, g.stock);
+  g.buildings.splice(g.buildings.indexOf(b), 1); touch(g);
+  if (!g.robots) pour(out, g.stock);
+  else g.heaps.push({ id: b.id, q: b.q, r: b.r, ...(units(out) > 0 ? { out } : {}) });
+  for (const p of g.crew) if (p.pin === b.id) delete p.pin;
+}
+/** The work is done: a building stands as it was planned, or is gone. */
 export function finish(g: Game, b: Building) {
+  if (b.down) { remove(g, b, { metals: Math.floor(buildCost(b.type, b.level).metals / 2) }); return; }
   b.todo = 0; delete b.line; delete b.need; delete b.got;
   if (b.upgrading) { b.upgrading = false; b.level++; if (b.next) Object.assign(b, b.next); delete b.next; }
   touch(g);
@@ -183,22 +220,33 @@ export function setCrop(g: Game, b: Building, crop: CropId): boolean {
   return true;
 }
 export const repairCost = (b: Building) => Math.max(1, b.level - 1);
+/** Pay for the part. A robot brings it and puts it in; without robots people do it at once. */
 export function repair(g: Game, b: Building): boolean {
-  if (!b.broken || g.stock[faultOf(b)] < repairCost(b)) return false;
-  g.stock[faultOf(b)] -= repairCost(b); b.broken = false; delete b.fault;
+  if (!b.broken || fixing(g, b) || g.stock[faultOf(b)] < repairCost(b)) return false;
+  g.stock[faultOf(b)] -= repairCost(b);
+  if (g.robots) b.fix = { [faultOf(b)]: repairCost(b) }; else { b.broken = false; delete b.fault; }
   return true;
 }
 /** Why a building cannot be taken down, if so. */
 export const cannotRemove = (g: Game, b: Building) => (b.type === 'dome' && g.buildings.some(x => x !== b && domeOver(g, x.q, x.r) === b) ? 'Clear what stands inside first' : '');
+/** Taking a finished building down takes two fifths of the work of building it, and gives back half its metals. An unfinished one is called off:
+ *  what still lay in the stores is free again, and robots bring back the rest. */
 export function demolish(g: Game, b: Building): boolean {
-  if (b.type === 'hub' || cannotRemove(g, b)) return false;
-  // An unfinished building gives everything back, a finished one half its metals.
-  const c = buildCost(b.type, b.level), fresh = b.todo > 0 && !b.upgrading;
-  if (fresh && b.kit) { g.kits++; c.metals = c.mech = c.elec = 0; }
-  g.stock.metals += fresh ? c.metals : Math.floor(c.metals / 2);
-  if (fresh) { g.stock.mech += c.mech; g.stock.elec += c.elec; }
-  g.buildings.splice(g.buildings.indexOf(b), 1); touch(g);
-  for (const p of g.crew) if (p.pin === b.id) delete p.pin;
+  if (b.type === 'hub' || b.down || cannotRemove(g, b)) return false;
+  muster(g);
+  if (b.need) pour(b.need, g.stock);
+  delete b.need;
+  if (b.todo > 0 && !b.upgrading) { if (b.kit) g.kits++; remove(g, b); return true; }
+  if (b.got) { pour(b.got, b.out ||= {}); delete b.got; }
+  if (b.fix) { pour(b.fix, g.stock); delete b.fix; }
+  b.upgrading = false; delete b.next;
+  b.down = true; b.todo = b.total = Math.max(0.5, (b.path ? BUILDINGS.road.work * b.path.length : buildCost(b.type, b.level).work) * 0.4); b.line = lastInLine(g); touch(g);
+  return true;
+}
+/** Think again: it stays. */
+export function keep(g: Game, b: Building): boolean {
+  if (!b.down) return false;
+  delete b.down; delete b.line; b.todo = 0; touch(g);
   return true;
 }
 export function canResearch(g: Game, t: TechId): string {

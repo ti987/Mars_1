@@ -7,7 +7,7 @@ GPL v3 or later, like Orbits: start each new source file with the same notice.
 ## Commands
 
 - `npm run build`: type check, then bundle. `npm run serve`: http://localhost:8766/
-- `npm test`: rule checks in Node (seconds).
+- `npm test`: rule checks in Node, `test.ts` and twelve whole games (`games.ts`) side by side (about a minute).
 - `npm run balance [games] [easy|normal|hard]`: a rule-following bot plays whole
   games. Add `-- --trace` to print one. Run the three levels in parallel.
 - `npm run play-test [-- FOLDER]`: plays the built game in headless Chromium with
@@ -102,6 +102,18 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   with `moveInLine()`. New sites and extensions join the end; a room waits for its dome whatever its place.
   Screen: `queueList()` in the side panel (drag, or arrow keys on the grip) and "Build this first" on the card.
   Bars over the sites: `progress()` in `scene.ts`, sprites of fixed screen size.
+- More physical delays (0.16.0, the user's rules; supervisors deliberately need NOT be there first, they only help):
+  - What lies outside is in `out` of a building (mine, workshop, pad) or a `g.heaps` entry (a ship without a pad, a building
+    taken down). It counts only once it is in a store. `HAULED` goods only; water, air and food go by pipe, except a ship's cargo.
+    `economy().delta` still includes what goes to the yards (`yards`); a yard of `YARD` full stops its building.
+  - `assign()`: repairs first (`b.fix` is the part on its way, `FIXING` hours), then a quarter of the robots plus all idle ones fetch.
+  - `BATTERY` hours of work, `CHARGE` to fill, at a store. Keep it long: at 60 hours half the robots were always charging.
+  - `vigour()` is less at night and in dust; `AVERAGE` puts the mean back at `ROBOT_WORK`. `WATCHED`: a supervisor on site.
+  - Roads are one building with a `path`, no materials, drawn by `roads()` in `scene.ts`. A new building takes over their tiles.
+    `stepCost()` 1 road, 2 plain, 3 rough. `knownWays()` keeps ways until a road or a dome changes.
+  - `demolish()` sets `down`; it is work like building, `keep()` stops it. `finish()` of a `down` building removes it.
+  - Newcomers have a `trip` with `arriving` and cannot work until they are home. Without robots people carry by hand.
+  - The sun follows `scene.hour` up to normal speed; faster it stands still, or it would flicker. A new game starts at 8:00.
 - `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
   domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
 - `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and

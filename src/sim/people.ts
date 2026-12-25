@@ -19,6 +19,7 @@
 import { RANK_MONTHS, SKILLS, SkillId } from './data';
 import { Game, say } from './state';
 import { pick, rand } from './rng';
+import type { Trip } from './robots';
 
 export interface Person {
   id: number; name: string; home: string;
@@ -27,6 +28,8 @@ export interface Person {
   since: number; born?: boolean;            // turn they arrived, or were born here
   pin?: number;                             // building the player sent them to
   away?: number;                            // cannot work before this turn
+  /** On foot: home from the ship (no work until then), or out to the building site to supervise. */
+  trip?: Trip & { arriving?: boolean };
 }
 // Family names go with given names from the same place.
 const PLACES: { homes: string; given: string; family: string }[] = [
@@ -58,7 +61,7 @@ export function makePerson(g: Game, skill: SkillId | null, rank = 1): Person {
 /** New arrivals are mostly freshly trained; one in five has done this before. */
 export const recruit = (g: Game, skill: SkillId) => makePerson(g, skill, rand(g) < 0.2 ? 2 : 1);
 export const firstName = (p: Person) => p.name.split(' ')[0];
-export const canWork = (g: Game, p: Person) => !p.born && (p.away || 0) <= g.turn;
+export const canWork = (g: Game, p: Person) => !p.born && !p.trip?.arriving && (p.away || 0) <= g.turn;
 
 /** A sensible mix for when nobody chose. */
 export function mixedSkills(n: number): Partial<Record<SkillId, number>> {
