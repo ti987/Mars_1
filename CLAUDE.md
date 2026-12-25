@@ -112,6 +112,8 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   - Roads are one building with a `path`, no materials, drawn by `roads()` in `scene.ts`. A new building takes over their tiles.
     `stepCost()` 1 road, 2 plain, 3 rough. `knownWays()` keeps ways until a road or a dome changes.
   - `demolish()` sets `down`; it is work like building, `keep()` stops it. `finish()` of a `down` building removes it.
+  - Drawing a trip: robots cover only `vigour()` of an hour's walk per hour, so `follow()` must scale `part` with it, or they
+    snap back every hour at night and in storms. `claim()` gives everyone on a trip a place of their own to stand.
   - Newcomers have a `trip` with `arriving` and cannot work until they are home. Without robots people carry by hand.
   - The sun follows `scene.hour` up to normal speed; faster it stands still, or it would flicker. A new game starts at 8:00.
 - `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;

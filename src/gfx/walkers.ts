@@ -22,7 +22,7 @@ import { Building, Game, indoors, layout, running, tilesOf } from '../sim/state'
 import { Economy } from '../sim/economy';
 import { Hex, cheapest, key, neighbours } from '../sim/hex';
 import { Person } from '../sim/people';
-import { Trip, cubes, homes, materials, stepCost } from '../sim/robots';
+import { Trip, cubes, homes, materials, stepCost, vigour } from '../sim/robots';
 import { EDGE, GOODS, HIGH, SHIRT, skinOf } from './looks';
 import { domeR, figures } from './models';
 import { Terrain, corner, hexOf, hexX, hexZ } from './terrain';
@@ -34,8 +34,10 @@ interface Walker {
   id: number; robot: boolean; person?: Person; at: Node; x: number; y: number; z: number; dir: number;
   path: Node[]; wait: number; inside: boolean; busy: boolean; look?: Spot; phase: number; off: number; goal: number;
   /** Robots: the trip being drawn, and its way with the distance to each point. */
-  trip?: string; way?: { n: Spot & { y: number }; far: number }[];
+  trip?: string; stand?: Stand; way?: { n: Spot & { y: number }; far: number }[];
 }
+/** A place to stand that nobody else has: at a corner, or behind it where it is crowded. */
+interface Stand { id: number; node: Node; x: number; y: number; z: number }
 export interface Walk { a: Building; b: Building; from: THREE.Vector3; to: THREE.Vector3 }
 const PEOPLE = 70, ROBOTS = 40, TALL = 0.4;
 const AXIS = new THREE.Vector3(0, 1, 0), HIP = new THREE.Vector3(0, 0, 1);
@@ -133,7 +135,7 @@ export class Walkers {
     this.list = list; for (const h of g.heaps) this.beside(h);
     // Everyone stays where they were, as far as that is still a place.
     if (list.length) for (const w of this.all) {
-      const same = this.nodes.get(w.at.id); w.path = []; w.trip = undefined; if (was !== this.nodes) w.busy = false;
+      const same = this.nodes.get(w.at.id); w.path = []; w.trip = w.stand = undefined; if (was !== this.nodes) w.busy = false;
       w.at = same?.links.length && same.zone === w.at.zone ? same : closest(w, w.at.zone) || closest(w, 0) || list[0];
       if (gap(w, w.at) > 0.05) w.path = [w.at];
     }
@@ -149,18 +151,31 @@ export class Walkers {
     let last = from;
     return found.way.flatMap(n => { const via = last.links.find(l => l.to === n)?.via || []; last = n; return [...via, n]; });
   }
+  /** Find a free place to stand at a building or a heap, away from the others there. */
+  private claim(w: Walker, id: number): Stand | undefined {
+    if (w.stand?.id === id) return w.stand;
+    const taken = this.all.filter(o => o !== w && o.stand).map(o => o.stand!), at = this.building(id) || this.g.heaps.find(h => h.id === id), free = (p: Spot) => Math.min(9, ...taken.map(o => Math.hypot(o.x - p.x, o.z - p.z)));
+    for (let ring = 0; ring < 8; ring++) {
+      const list = this.around(id).map(n => {
+        const dx = at ? n.x - hexX(at) : 1, dz = at ? n.z - hexZ(at) : 0, d = Math.hypot(dx, dz) || 1, x = n.x + dx / d * ring * 0.55, z = n.z + dz / d * ring * 0.55;
+        return { id, node: n, x, y: ring ? this.terrain.groundAt(x, z) + (n.zone ? 0.1 : 0.03) : n.y, z };
+      }), gap = Math.max(...list.map(free)), best = list.find(o => free(o) === gap);
+      if (!best) return undefined;
+      if (gap > 0.5 || ring === 7) return w.stand = best;
+    }
+  }
   /** Robots, and people with somewhere to be, are where the rules say: at a place, or so far along the way to the next. */
   private follow(w: Walker, r: Trip, dt: number) {
-    const i = Math.abs(w.id) - 1, spot = (id: number) => { const l = this.around(id); return l.length ? l[(i * 5 + id * 3) % l.length] : undefined; };
+    const i = Math.abs(w.id) - 1;
     const trip = r.at + '>' + (r.to ?? ''), fresh = w.trip === undefined;
     if (w.trip !== trip) {
-      w.trip = trip; w.way = undefined; const from = spot(r.at) || w.at, to = r.to === undefined ? undefined : spot(r.to);
-      w.at = from;
-      if (to) { let far = 0, last: Spot = from; w.way = [from, ...(this.way(from, [to]) || [to])].map(n => { far += Math.hypot(n.x - last.x, n.z - last.z); last = n; return { n, far }; }); }
+      w.trip = trip; w.way = undefined; const from = this.claim(w, r.at), to = r.to === undefined ? undefined : this.claim(w, r.to), first: Spot & { y: number } = from || w.at;
+      w.at = to?.node || from?.node || w.at;
+      if (to) { let far = 0, last: Spot = first; w.way = [first, ...(from && this.way(from.node, [to.node]) || []), to].map(n => { far += Math.hypot(n.x - last.x, n.z - last.z); last = n; return { n, far }; }); }
     }
-    let x = w.at.x, y = w.at.y, z = w.at.z, going = false;
+    const here = w.stand || w.at; let x = here.x, y = here.y, z = here.z, going = false;
     if (w.way && r.to !== undefined) {
-      const l = w.way, d = Math.min(1, (r.gone + this.part) / r.far) * l[l.length - 1].far, k = Math.max(1, l.findIndex(o => o.far >= d - 1e-6)), a = l[k - 1] || l[0], b = l[k] || a, f = b.far > a.far ? (d - a.far) / (b.far - a.far) : 1;
+      const l = w.way, d = Math.min(1, (r.gone + this.part * (w.robot ? vigour(this.g) : 1)) / r.far) * l[l.length - 1].far, k = Math.max(1, l.findIndex(o => o.far >= d - 1e-6)), a = l[k - 1] || l[0], b = l[k] || a, f = b.far > a.far ? (d - a.far) / (b.far - a.far) : 1;
       x = a.n.x + (b.n.x - a.n.x) * f; y = a.n.y + (b.n.y - a.n.y) * f; z = a.n.z + (b.n.z - a.n.z) * f; going = true;
       if (b.far > a.far) this.face(w, Math.atan2(-(b.n.z - a.n.z), b.n.x - a.n.x), fresh ? 1 : dt * 9);
     }

@@ -174,6 +174,23 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await p.setViewportSize({ width: 390, height: 800 }); if (shots) await p.screenshot({ path: shots + '/slots390.png' });
   await p.reload(); await ready(p); await on('continue:1');
   ok('save survives a reload', await state(() => mars.ui.g.turn) > before);
+  // Robots walk on steadily, also when a storm slows them down, and each has a place of its own to work.
+  const gait = await state(() => {
+    const u = mars.ui, W = mars.scene.walkers, keep = JSON.stringify(u.g), r = { moves: 0, back: 0, pairs: 0, over: 0 }; u.speed = 0;
+    for (const n of [4, 9]) {
+      const g = Object.assign(u.g, JSON.parse(keep)); g.choice = null; g.robots = n; g.bots = []; Object.assign(g.stock, { metals: 98, mech: 43, elec: 37, food: 90, water: 90, oxygen: 90 });
+      for (const b of g.buildings) b.todo = 0; const h = g.buildings[0], put = (size, want) => { const t = Object.values(g.tiles).filter(t => !mars.canPlace(g, 'electro', t.q, t.r, size)).sort((a, b) => Math.abs(Math.hypot(a.q - h.q, a.r - h.r) - want) - Math.abs(Math.hypot(b.q - h.q, b.r - h.r) - want))[0]; return t && mars.build(g, 'electro', t.q, t.r, size); };
+      const site = put(2, 7); if (!site) continue; g.crew.forEach(p => { p.skill = 'builder'; p.rank = 3; }); u.changed(); const was = {};
+      for (let i = 0; i < 24 * 5; i++) {
+        g.choice = null; g.storm = { left: 3, strength: 0.8 }; site.todo = Math.max(site.todo, 1); u.hour();
+        for (let p = 0; p < 6; p++) {
+          W.part = p / 6; W.step(1 / 6, 1); const all = W.all.filter(w => w.robot);
+          all.forEach((w, j) => { const b = g.bots[j], id = b.at + '>' + b.to, q = was[w.id], dx = q ? w.x - q.x : 0, dz = q ? w.z - q.z : 0, d = Math.hypot(dx, dz); let dir = q?.dir;
+            if (q?.id === id && b.to !== undefined && d > 1e-3) { r.moves++; if (dir && dx * dir[0] + dz * dir[1] < -0.5 * d) r.back++; dir = [dx / d, dz / d]; } was[w.id] = { id, x: w.x, z: w.z, dir: q?.id === id ? dir : undefined }; });
+          const busy = all.filter(w => w.busy); busy.forEach((a, i) => busy.slice(i + 1).forEach(c => { r.pairs++; if (Math.hypot(a.x - c.x, a.z - c.z) < 0.3) r.over++; }));
+        } } }
+    Object.assign(u.g, JSON.parse(keep)); u.changed(); return r; });
+  ok('robots never walk backwards in a storm', gait.moves > 100 && !gait.back, JSON.stringify(gait)); ok('no two robots work in the same place', gait.pairs > 100 && !gait.over, JSON.stringify(gait));
   // Drawing a road, taking a building down and keeping it, cargo on the ground
   const road = await state(() => { const u = mars.ui, g = u.g; g.choice = null; u.speed = 0; const hub = g.tiles['0,0'] || Object.values(g.tiles)[0], h = g.buildings[0], at = g.tiles[h.q + ',' + h.r];
     const end = Object.values(g.tiles).filter(t => !mars.canPlace(g, 'road', t.q, t.r)).sort((a, b) => Math.abs(Math.hypot(a.q - h.q + (a.r - h.r) / 2, a.r - h.r) - 8) - Math.abs(Math.hypot(b.q - h.q + (b.r - h.r) / 2, b.r - h.r) - 8))[0];
