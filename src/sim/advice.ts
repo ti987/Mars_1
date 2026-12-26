@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // What needs the player's attention, most urgent first.
-import { BUILDINGS, CARGO, CROPS, ROBOT_MAX, TECH_ORDER, roomFor } from './data';
+import { BUILDINGS, CARGO, CROPS, ROBOT_MAX, TECH_ORDER, roomFor, techsFor } from './data';
 import { Game, running } from './state';
 import { Economy, fits } from './economy';
 import { fixing, openSites } from './robots';
@@ -38,7 +38,7 @@ export function advice(g: Game, e: Economy): Advice[] {
   const run = g.buildings.map(b => ({ b, why: e.run[b.id]?.why || '' }));
   const broken = run.filter(x => x.b.broken && !fixing(g, x.b)), dark = run.filter(x => x.why === 'No power'), empty = run.filter(x => x.why.startsWith('Needs'));
   const stuck = g.stock.metals < buildCost('solar').metals && e.delta.metals <= 0 && dark.some(x => x.b.type === 'mine');
-  if (stuck) out.push({ tone: 'bad', text: 'No metals for a solar array, and the ore mines have no power. Switch off a laboratory, clinic or garden until they run again.', tile: dark.find(x => x.b.type === 'mine')!.b });
+  if (stuck) out.push({ tone: 'bad', text: 'No metals for a solar array, and the ore mines have no power. Switch off a laboratory, clinic or something for leisure until they run again.', tile: dark.find(x => x.b.type === 'mine')!.b });
   else if (dark.length) out.push({ tone: 'bad', text: plural(dark.length, 'building') + ' without power. Add solar arrays or switch something off.', tile: dark[0].b });
   if (broken.length) out.push({ tone: 'warn', text: BUILDINGS[broken[0].b.type].name + (broken.length > 1 ? ' and ' + (broken.length - 1) + ' more need' : ' needs') + ' repair.', tile: broken[0].b });
   if (empty.length) out.push({ tone: 'warn', text: plural(empty.length, 'building') + ' without crew. Bring more people, or switch off what you need least.', tile: empty[0].b });
@@ -58,6 +58,8 @@ export function advice(g: Game, e: Economy): Advice[] {
     const later = g.buildings.filter(b => b.todo > 0 && BUILDINGS[b.type].housing).length;
     out.push({ tone: 'warn', text: coming + ' people arrive in ' + plural(soon, 'month') + ', but there is room for ' + room + (later ? ' until the new homes are done.' : '. ' + home), open: 'build' });
   }
+  if (g.people >= 10 && g.morale < 60 && plots(g)) { const next = (['park', 'cafe', 'cinema', 'pool', 'gym'] as const).find(t => !g.buildings.some(b => b.type === t) && !techsFor(t, 1).some(x => !g.techs.includes(x)));
+    if (next) out.push({ tone: g.morale < 45 ? 'warn' : 'info', text: `Morale is low. People need some fun: build a ${BUILDINGS[next].name.toLowerCase().replace('3d', '3D')} in a dome.`, open: 'build' }); }
   if (windowOpen(g.turn)) out.push({ tone: 'info', text: 'A good time to launch: ships leaving now carry up to ' + loadOf(g, bestFlight(g.turn)) + ' t.', open: 'earth' });
   else if (monthsToWindow(g.turn) <= 3) out.push({ tone: 'info', text: 'The next good launch window opens in ' + plural(monthsToWindow(g.turn), 'month') + '.', open: 'earth' });
   const off = Object.entries(e.jobs).reduce((n, [id, list]) => { const b = g.buildings.find(x => x.id === Number(id))!; return n + list.filter(p => !fits(p, b)).length; }, 0);

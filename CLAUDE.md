@@ -140,6 +140,19 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
   an option that only they can choose it (shown locked to others). Give every event an option with
   neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.
+- Domes (1.0.0, the user wanted them more futuristic, with a metallic gray frame): a thin honeycomb (the dual of a split icosahedron),
+  six ribs up to a ring, `steel` metal and cyan `neon` rings, brighter at night. `steel` mirrors `skyline()`; without it metal looks black.
+  The glass (`bubble`) has its own bit of shader: blue at the edge, clear in the middle, so that one can see inside.
+- `docs/` holds the snapshots of `README.md`. Take new ones when the look changes.
+- Leisure (0.20.0, the user wanted entertainment for morale): group 'Leisure' = `park`, `cafe`, `pool`, `gym`, `cinema`. All feed
+  `economy().morale`; `economy().fun` lists the different kinds that run and `FUN` adds to the morale target, so variety pays.
+  `MENU`: a restaurant does better with more crops. None is needed to survive.
+- Building colours (0.20.0, the user could not tell them apart, then found the first ones too bright): `PAINT` in `models.ts` swaps the
+  materials of a model per type, `soft()` calms them. They match the goods: ice mine blue, machine shop yellow, electronics purple.
+  Give a new kind of building a colour no other has.
+- Robots see a building through (0.20.0, the user saw them leave at "100%"): those at work stay (`there()` in `assign()`), go on past an
+  empty battery within `STAY` hours of the end, fill up at a store below `TOP_UP`, and nobody sets off who would come too late.
+  Progress is rounded down, so 100% is never shown before it is done.
 - Dome sizes are named one step up (0.18.0): level 0 is "Small", 1 "Medium", up to 3 "Extra large", 4 "Huge". Always
   use `sizeWord(type, level)`. The free one is level 0. The smallest dome is level 0 (only domes have one), so never test a size with `||`.
 - Research tree (0.10.0, the user wanted categories, a tree, needs across them, pictures, and
@@ -203,6 +216,7 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     cost. Shops: `shop` (Machining) and `fab` (Electronics, needs Machining); the goal needs both.
   - Wind turbine: 5 power, 2-2.5 times that in a storm.
 - Parts come only from Earth until Machining and Electronics: that is the dependence to escape.
+- Balance with 0.20.0 (leisure, robots finish the job, same seeds): Calm 8 of 10, Standard 22 of 30, Harsh 1 of 30. Not retuned.
 - Balance with 0.18.1 (real path lengths, same seeds as below): Calm 9 of 10, Standard 18 of 30, Harsh 1 of 30.
 - Balance with 0.18.0, 30 games each on seeds 20 to 49 (Calm 10): Calm won 9, Standard 20 of 30, Harsh 2 of 30 (5 of 20 on seeds
   0 to 19 with `funds` 0.85). The user chose to leave Harsh as it is for now. Keep every setting of Harsh equal to or worse

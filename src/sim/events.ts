@@ -91,6 +91,7 @@ export const EVENTS: Record<string, EventDef> = {
     text: (_g, _b, p) => 'Months in small rooms are wearing on people. ' + p.name + ' speaks for a group that is asking for a holiday.',
     options: [
       { label: 'Give them a feast', note: 'Use 12 food, morale rises', can: g => g.stock.food >= 12, go: g => { g.stock.food -= 12; bump(g, 10); say(g, 'A long dinner did everyone good.', 'good'); } },
+      { label: 'A night at the cinema', note: 'Morale rises, and it costs nothing. Needs a working 3D cinema', tech: 'electronics', can: g => g.buildings.some(b => b.type === 'cinema' && running(b) && b.on && !b.broken), go: g => { bump(g, 11); say(g, 'They showed an old film about Mars. Everyone laughed in the wrong places.', 'good'); } },
       { label: 'Back to work', note: 'Morale falls', go: g => { bump(g, -9); say(g, 'The holiday was refused. People are grumbling.', 'bad'); } },
       { label: 'A picnic in the great dome', note: 'Morale rises, and it costs nothing. Needs an extra large dome', tech: 'domes2', can: g => g.buildings.some(b => b.type === 'dome' && b.level > 2 && running(b)), go: g => { bump(g, 10); say(g, 'Grass, trees and a wide sky of glass. Nobody wanted to go home.', 'good'); } },
     ],

@@ -34,7 +34,7 @@ export const TERRAIN_NOTE: Record<Terrain, string> = {
 };
 
 export interface BuildingDef {
-  name: string; desc: string; group: 'Life support' | 'Power' | 'Industry' | 'People';
+  name: string; desc: string; group: 'Life support' | 'Power' | 'Industry' | 'People' | 'Leisure';
   metals: number; mech: number; elec: number; work: number;
   power?: number;           // made (+) or used (-) each month
   solar?: boolean;          // power follows sunlight and dust
@@ -50,7 +50,7 @@ export interface BuildingDef {
   priority: number;         // low number = staffed and powered first
 }
 export type BuildingId = 'hub' | 'dome' | 'ice' | 'electro' | 'green' | 'solar' | 'wind' | 'battery' | 'reactor' | 'mine'
-  | 'shop' | 'fab' | 'robofab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'pad' | 'road';
+  | 'shop' | 'fab' | 'robofab' | 'depot' | 'lab' | 'habitat' | 'tube' | 'med' | 'park' | 'cafe' | 'pool' | 'gym' | 'cinema' | 'pad' | 'road';
 
 export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   hub: { name: 'Lander', desc: 'Your first home, with a small reactor, stores and construction robots.', group: 'People',
@@ -93,11 +93,19 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
     metals: 12, mech: 1, elec: 4, work: 10, power: -3, workers: 1, science: 3, priority: 8 },
   med: { name: 'Clinic', desc: 'Keeps people healthy and makes births possible.', group: 'People', indoor: true,
     metals: 12, mech: 2, elec: 3, work: 10, power: -2, workers: 1, health: 3, priority: 5 },
-  park: { name: 'Garden', desc: 'Trees, grass and a place to meet. Lifts morale.', group: 'People', indoor: true,
+  park: { name: 'Garden', desc: 'Trees, grass and a place to meet.', group: 'Leisure', indoor: true,
     metals: 12, mech: 1, elec: 1, work: 12, power: -3, uses: { water: 1 }, morale: 9, priority: 8 },
+  cafe: { name: 'Restaurant', desc: 'A real cook and a table for two. The more crops you grow, the better the menu.', group: 'Leisure', indoor: true,
+    metals: 14, mech: 1, elec: 1, work: 12, power: -2, workers: 1, uses: { food: 1.5 }, morale: 14, priority: 9 },
+  pool: { name: 'Swimming pool', desc: 'In a third of the weight, every dive is a high dive.', group: 'Leisure', indoor: true,
+    metals: 18, mech: 3, elec: 1, work: 14, power: -4, uses: { water: 2 }, morale: 14, health: 1, tech: 'closedair', priority: 9 },
+  gym: { name: 'Sports hall', desc: 'Basketball with a hoop four metres up. Keeps people healthy, too.', group: 'Leisure', indoor: true,
+    metals: 18, mech: 1, elec: 1, work: 14, power: -2, morale: 11, health: 2, tech: 'medicine', priority: 9 },
+  cinema: { name: '3D cinema', desc: 'Forests, seas and cities, close enough to touch.', group: 'Leisure', indoor: true,
+    metals: 16, mech: 1, elec: 6, work: 14, power: -6, morale: 20, tech: 'electronics', priority: 9 },
 };
 export const BUILD_ORDER: BuildingId[] = ['dome', 'ice', 'electro', 'green', 'solar', 'wind', 'battery', 'reactor',
-  'mine', 'shop', 'fab', 'robofab', 'depot', 'pad', 'road', 'habitat', 'tube', 'lab', 'med', 'park'];
+  'mine', 'shop', 'fab', 'robofab', 'depot', 'pad', 'road', 'habitat', 'tube', 'lab', 'med', 'park', 'cafe', 'pool', 'gym', 'cinema'];
 
 /** What a greenhouse can grow, each month at medium size. */
 export type CropId = 'potato' | 'wheat' | 'soy' | 'salad' | 'mushroom';
@@ -115,6 +123,9 @@ export const SOW = 2;
 /** Morale by the number of different crops on the table. */
 export const VARIETY = [0, -5, 0, 4, 6, 8];
 
+/** How well a restaurant does by the number of different crops, and morale by the number of different kinds of leisure. */
+export const MENU = [0.6, 0.7, 1, 1.2, 1.35, 1.5], FUN = [0, 0, 3, 6, 8, 10];
+
 /** Oxygen a dome loses each month when it is broken or has no power, times its size. */
 export const LEAK = 6;
 /** Goods that lie outside the mine or workshop that makes them until robots bring them in. Water, air and food go by pipe and passage. */
@@ -129,6 +140,7 @@ export const TILES: Record<BuildingId, number[]> = {
   solar: [0, 2, 4, 7, 10], wind: [0, 1, 2, 3], battery: [0, 1, 2, 3], reactor: [0, 3, 5, 7, 10],
   shop: [0, 2, 4, 7], fab: [0, 2, 4, 7], robofab: [0, 2, 4, 7], depot: [0, 2, 3, 5, 7],
   habitat: [0, 2, 3, 5, 7], tube: [0, 2, 4, 7], lab: [0, 2, 3, 5, 7], med: [0, 2, 3, 5], park: [0, 1, 2, 4, 7],
+  cafe: [0, 1, 2, 4], pool: [0, 2, 3, 5], gym: [0, 2, 3, 5], cinema: [0, 2, 3, 5],
 };
 export const sizesOf = (t: BuildingId) => [0, 1, 2, 3, 4].filter(n => TILES[t][n]);
 /** The size meant where none is given: small, or the only one there is. */
@@ -159,7 +171,7 @@ export interface TechDef { name: string; desc: string; cost: number; field: Fiel
 export const TECHS: Record<TechId, TechDef> = {
   recycling: { name: 'Water recycling', desc: 'People use 30% less water.', cost: 25, field: 'life', tier: 1, row: 0 },
   crops: { name: 'Martian crops', desc: 'Greenhouses grow 35% more food.', cost: 35, field: 'life', tier: 1, row: 1 },
-  closedair: { name: 'Closed-loop air', desc: 'People use 30% less oxygen.', cost: 70, field: 'life', tier: 2, row: 0, needs: ['recycling'] },
+  closedair: { name: 'Closed-loop air', desc: 'People use 30% less oxygen. Unlocks the swimming pool.', cost: 70, field: 'life', tier: 2, row: 0, needs: ['recycling'] },
   biglife: { name: 'Industrial life support', desc: 'Unlocks large ice mines, oxygen plants and greenhouses.', cost: 60, field: 'life', tier: 2, row: 1, needs: ['recycling', 'crops'] },
   farms: { name: 'Stacked farming', desc: 'Greenhouses grow another 25% more food.', cost: 110, field: 'life', tier: 3, row: 1, needs: ['biglife', 'grid'] },
   biosphere: { name: 'Living biosphere', desc: 'People use another 20% less water and oxygen, and life among the plants lifts morale.', cost: 190, field: 'life', tier: 4, row: 0, needs: ['closedair', 'farms', 'domes2'] },
@@ -171,7 +183,7 @@ export const TECHS: Record<TechId, TechDef> = {
   fusion: { name: 'Fusion', desc: 'Reactors make 60% more power.', cost: 210, field: 'power', tier: 4, row: 1, needs: ['super', 'fission'] },
 
   machining: { name: 'Machining', desc: 'Unlocks the machine shop, which makes mechanical parts.', cost: 45, field: 'industry', tier: 1, row: 0 },
-  electronics: { name: 'Electronics', desc: 'Unlocks the electronics shop, which makes electrical parts.', cost: 45, field: 'industry', tier: 2, row: 0, needs: ['machining'] },
+  electronics: { name: 'Electronics', desc: 'Unlocks the electronics shop, which makes electrical parts, and the 3D cinema.', cost: 45, field: 'industry', tier: 2, row: 0, needs: ['machining'] },
   heavy: { name: 'Heavy industry', desc: 'Unlocks large ore mines, machine shops, electronics shops and depots.', cost: 60, field: 'industry', tier: 2, row: 1, needs: ['machining'] },
   upkeep: { name: 'Predictive upkeep', desc: 'Half as many breakdowns.', cost: 75, field: 'industry', tier: 3, row: 0, needs: ['electronics'] },
   drilling: { name: 'Deep drilling', desc: 'Ice and ore mines produce 40% more.', cost: 85, field: 'industry', tier: 3, row: 1, needs: ['heavy'] },
@@ -180,7 +192,7 @@ export const TECHS: Record<TechId, TechDef> = {
 
   domes: { name: 'Dome building', desc: 'Unlocks large air domes, with three times the room of a medium one.', cost: 30, field: 'building', tier: 1, row: 0 },
   tubes: { name: 'Cave engineering', desc: 'Unlocks lava tube habitats.', cost: 50, field: 'building', tier: 1, row: 1 },
-  highrise: { name: 'Tall buildings', desc: 'Unlocks large habitats, lava tube habitats, laboratories, clinics and gardens.', cost: 60, field: 'building', tier: 2, row: 0, needs: ['domes'] },
+  highrise: { name: 'Tall buildings', desc: 'Unlocks large habitats, lava tube habitats, laboratories, clinics and everything for leisure.', cost: 60, field: 'building', tier: 2, row: 0, needs: ['domes'] },
   robots: { name: 'Smart robots', desc: 'Robots that think ahead: everyone can supervise two more of them.', cost: 55, field: 'building', tier: 2, row: 1, needs: ['machining'] },
   domes2: { name: 'Great domes', desc: 'Unlocks extra large air domes.', cost: 95, field: 'building', tier: 3, row: 0, needs: ['highrise', 'heavy'] },
   modular: { name: 'Modular expansion', desc: 'Unlocks huge facilities, wherever you already know how to build large ones.', cost: 110, field: 'building', tier: 3, row: 1, needs: ['robots', 'heavy'] },
@@ -188,7 +200,7 @@ export const TECHS: Record<TechId, TechDef> = {
 
   methods: { name: 'Field science', desc: 'Laboratories do 25% more research.', cost: 30, field: 'science', tier: 1, row: 0 },
   training: { name: 'Simulators', desc: 'People learn their trade twice as fast.', cost: 55, field: 'science', tier: 2, row: 0, needs: ['methods'] },
-  medicine: { name: 'Low-gravity medicine', desc: 'Better health and twice as many births.', cost: 85, field: 'science', tier: 2, row: 1, needs: ['methods', 'crops'] },
+  medicine: { name: 'Low-gravity medicine', desc: 'Better health and twice as many births. Unlocks the sports hall.', cost: 85, field: 'science', tier: 2, row: 1, needs: ['methods', 'crops'] },
   ai: { name: 'Colony computer', desc: 'It plans the day: everyone gets 8% more done.', cost: 120, field: 'science', tier: 3, row: 0, needs: ['training', 'electronics'] },
   fuel: { name: 'Fuel from thin air', desc: 'Ships refuel on Mars. Every launch costs a third less.', cost: 110, field: 'science', tier: 3, row: 1, needs: ['closedair', 'fission'] },
   gravity: { name: 'Spin beds', desc: 'Sleeping under full Earth weight keeps people healthier, with half again as many births.', cost: 180, field: 'science', tier: 4, row: 1, needs: ['medicine', 'ai'] },
@@ -196,7 +208,7 @@ export const TECHS: Record<TechId, TechDef> = {
 export const TECH_ORDER = Object.keys(TECHS) as TechId[];
 /** What large ones of each kind need. Huge ones need `modular` as well. */
 const LARGE: Partial<Record<BuildingId, TechId>> = { ice: 'biglife', electro: 'biglife', green: 'biglife', solar: 'grid', wind: 'grid', battery: 'grid', reactor: 'super',
-  mine: 'heavy', shop: 'heavy', fab: 'heavy', robofab: 'heavy', depot: 'heavy', habitat: 'highrise', tube: 'highrise', lab: 'highrise', med: 'highrise', park: 'highrise' };
+  mine: 'heavy', shop: 'heavy', fab: 'heavy', robofab: 'heavy', depot: 'heavy', habitat: 'highrise', tube: 'highrise', lab: 'highrise', med: 'highrise', park: 'highrise', cafe: 'highrise', pool: 'highrise', gym: 'highrise', cinema: 'highrise' };
 /** All it takes to build one of this size. */
 export function techsFor(type: BuildingId, size: number): TechId[] {
   if (type === 'dome') return size > 3 ? ['domes3'] : size > 2 ? ['domes2'] : size > 1 ? ['domes'] : [];

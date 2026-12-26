@@ -17,7 +17,7 @@
 
 // A month of the colony at today's pace, worked out without changing anything. The screen
 // shows it and nextDay() applies a thirtieth of it, so the two always agree.
-import { Amounts, BUILDINGS, CROPS, CropId, FIELD, HAULED, LEADS, LEAK, RANK_WORK, ROBOT_MAX, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
+import { Amounts, BUILDINGS, BuildingId, MENU, CROPS, CropId, FIELD, HAULED, LEADS, LEAK, RANK_WORK, ROBOT_MAX, SIZE_CREW, SIZE_OUT, SIZE_POWER, SKILLS, STOCKS, Stock } from './data';
 import { Building, Game, has, indoors, running, share, tilesOf } from './state';
 import { Person, canWork } from './people';
 import { ALONE, assign as sendRobots, openSites, pace, YARD, outside } from './robots';
@@ -34,6 +34,8 @@ export interface Economy {
   /** Different crops that make a real share of the harvest. */
   variety: CropId[];
   housing: number; science: number; morale: number; care: number; productivity: number;
+  /** The kinds of leisure on offer. */
+  fun: BuildingId[];
   work: number; /** Robots at each building site, and who supervises there. */
   sites: Record<number, number>; bosses: Record<number, Person[]>;
   /** Robots that someone supervises; robots made this month. */
@@ -145,7 +147,8 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
     short[s] = want[s] > 0 ? 1 - got / want[s] : 0;
     now[s] -= got;
   };
-  const harvest: Partial<Record<CropId, number>> = {};
+  const harvest: Partial<Record<CropId, number>> = {}, fun: BuildingId[] = [];
+  const varied = () => { const all = Object.values(harvest).reduce((n, x) => n + x!, 0); return (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08); };
   const yards: Record<number, Amounts> = {}, piled = {} as Record<Stock, number>;
   for (const s of STOCKS) piled[s] = g.robots && HAULED.includes(s) ? outside(g, s) * k : 0;
   const work1 = (b: Building, later: Amounts) => {
@@ -177,7 +180,8 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
     if (b.type === 'green') harvest[cropOf(b)] = (harvest[cropOf(b)] || 0) + d.makes!.food! * f * lift;
     if (d.robots) robots += d.robots * f * lift * rate;
     if (d.science) science += d.science * f * lift * (has(g, 'methods') ? 1.25 : 1);
-    if (d.morale) morale += d.morale * f * rate;
+    if (d.morale) morale += d.morale * f * rate * (b.type === 'cafe' ? MENU[varied().length] : 1);
+    if (d.group === 'Leisure' && rate > 0.3 && !fun.includes(b.type)) fun.push(b.type);
     if (d.health) care += d.health * f * lift;
     run[b.id] = { rate, why, boost: lift };
   };
@@ -196,7 +200,7 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
   for (const b of g.buildings) if (b.type === 'dome' && running(b) && !run[b.id].rate) now.oxygen = Math.max(0, now.oxygen - LEAK * (b.level || 0.5));
   for (const b of powered) if (!['ice', 'green', 'electro'].includes(b.type)) work1(b, {});
 
-  const all = Object.values(harvest).reduce((n, x) => n + x!, 0), variety = (Object.keys(harvest) as CropId[]).filter(c => harvest[c]! >= all * 0.08);
+  const variety = varied();
   // Robots go to the sites in the order of the queue, each with someone to watch it.
   const able2 = [...rest].sort((a, b) => leads(g, b) - leads(g, a) || a.id - b.id), led = Math.min(g.robots, able2.reduce((n, p) => n + leads(g, p), 0)), each = pace(productivity);
   const sites: Record<number, number> = {}, bosses: Record<number, Person[]> = {}, force: Record<number, number> = {}; let who = 0, spare = able2.length ? leads(g, able2[0]) : 0;
@@ -211,7 +215,7 @@ export function economy(g: Game, span = 1 / DAYS): Economy {
   return {
     powerMade: made, powerUsed: used, charge: Math.max(0, Math.min(chargeMax, g.charge + (made - used) * span)), chargeMax,
     crewNeeded, crewUsed: able.length - free, idle: free, cap, delta, short,
-    variety, housing, science, morale, care, productivity,
+    variety, fun, housing, science, morale, care, productivity,
     work: led ? (led + ALONE * (g.robots - led)) * each : 0, sites, bosses, force, led, robots, run, yards,
     jobs, free: rest,
   };

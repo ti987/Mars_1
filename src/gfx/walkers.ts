@@ -18,6 +18,7 @@
 // The people and robots you see: they walk along the edges of tiles, in and
 // out of the airlocks, between where they live, work and build.
 import * as THREE from 'three';
+import { BUILDINGS } from '../sim/data';
 import { Game, running } from '../sim/state';
 import { Economy } from '../sim/economy';
 import { cornerId, neighbours } from '../sim/hex';
@@ -38,7 +39,7 @@ const PEOPLE = 70, ROBOTS = 40, TALL = 0.4;
 const AXIS = new THREE.Vector3(0, 1, 0), HIP = new THREE.Vector3(0, 0, 1);
 const any = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 /** Where work can be seen from outside, so the crew stands beside it. */
-const OPEN = ['green', 'park', 'mine', 'ice', 'solar', 'pad'];
+const OPEN = ['green', 'park', 'pool', 'cafe', 'mine', 'ice', 'solar', 'pad'];
 
 export class Walkers {
   group = new THREE.Group();
@@ -129,7 +130,7 @@ export class Walkers {
     let to: Node[] = [];
     if (beside.length && dice < (build ? 0.8 : 0.5)) to = [any(beside)];
     else if (home.length && dice < 0.85) to = [any(home)];
-    else { const parks = this.g.buildings.filter(b => running(b) && ['dome', 'park'].includes(b.type)), p = parks.length ? any(parks) : undefined;
+    else { const parks = this.g.buildings.filter(b => running(b) && (b.type === 'dome' || BUILDINGS[b.type].group === 'Leisure')), p = parks.length ? any(parks) : undefined;
       to = p?.type === 'dome' ? [...neighbours(p), p].flatMap(h => [0, 1, 2].map(i => { const c = corner(h, i); return this.net!.at.get(cornerId(c)); })).filter((n): n is Node => !!n?.links.length) : this.around(p?.id);
       if (to.length) to = [any(to)]; }
     w.path = (to.length && stroll(this.g, w.at, to[0])) || [];
