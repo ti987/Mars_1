@@ -16,7 +16,8 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // Rule checks: npm test
-import { cubes, homes, lying, materials, stepCost, units, vigour, muster, robotsHour, botStatus, walk, bonus, pour, BATTERY } from '../src/sim/robots';
+import { cubes, homes, lying, materials, stepCost, units, vigour, muster, robotsHour, botStatus, walk, WALK, whereIs, lastHour, bonus, pour, BATTERY } from '../src/sim/robots';
+import { awayFrom, beside, blocked } from '../src/sim/ways';
 import { Person, hurt, lose, moraleOf } from '../src/sim/people';
 import { advice } from '../src/sim/advice';
 import { buildingAt, domeOver, sizedName, newGame, land, share, siteScore, tilesOf, Game, Ship, queue } from '../src/sim/state';
@@ -31,7 +32,7 @@ import { along, bestFlight, flight, goodFlight, lambert, windowOpen, windowsAhea
 import { position, MARS, daysAt } from '../src/sim/orbits';
 import { TROUBLES, corrections, shipAt } from '../src/sim/trouble';
 import { STEP_SIZE, cannotYet, follow, readStep, stepOf } from '../src/sim/guide';
-import { apart, dist, footprint, key, neighbours } from '../src/sim/hex';
+import { TILE, apart, dist, footprint, key, neighbours } from '../src/sim/hex';
 import { fits, leads } from '../src/sim/economy';
 import { migrate } from '../src/sim/state';
 declare const process: { exitCode: number };
@@ -187,7 +188,7 @@ c.choice = { event: 'blight', building: f2.id, person: c.crew[0].id }; choose(c,
 ok('a fungus stays in its own crop', f2.grow === 2 && !f1.grow && !f3.grow);
 // Two kinds of parts
 const sun = c.buildings.find(x => x.type === 'solar')!; sun.broken = true; sun.fault = 'elec'; c.stock.metals = 90; c.stock.mech = 50; c.stock.elec = 0;
-ok('electrical faults need electrical parts', !repair(c, sun)); c.stock.elec = 1; ok('and then a robot brings one', repair(c, sun) && c.stock.elec === 0 && c.stock.mech === 50 && sun.broken && !repair(c, sun)); { let h = 0; while (sun.broken && h++ < 400) { c.choice = null; nextHour(c); } ok('and the repair works', !sun.broken && h > 5 && c.stock.elec === 0, h); }
+ok('electrical faults need electrical parts', !repair(c, sun)); c.stock.elec = 1; ok('and then a robot brings one', repair(c, sun) && c.stock.elec === 0 && c.stock.mech === 50 && sun.broken && !repair(c, sun)); { let h = 0; while (sun.broken && h++ < 400) { c.choice = null; nextHour(c); } ok('and the repair works', !sun.broken && h > 5, h); c.stock.elec = 0; }
 ok('no electrical parts, no solar array', canBuildType(c, 'solar').includes('electrical'));
 c.stock.elec = 20; const mast = spot(c, 'wind')!, w1 = build(c, 'wind', mast.q, mast.r)!; w1.todo = 0; c.storm = null; const still = powerOf(c, w1); c.storm = { left: 2, strength: 0.8 };
 ok('wind is strongest in a storm', powerOf(c, w1) > still * 2 && powerOf(c, sun) < 5);
@@ -335,6 +336,27 @@ ok('names of dome sizes', [0, 1, 2, 3, 4].map(n => sizedName('dome', n)).join() 
   ok('taking down takes time', g.buildings.includes(sun) && !economy(g).run[sun.id].rate && sun.todo > 0 && g.stock.metals === had); ok('and can be stopped', keep(g, sun) && economy(g).run[sun.id].why !== 'Being taken down'); demolish(g, sun); const back = Math.floor(buildCost('solar', 2).metals / 2);
   delete mine.out; mine.on = false; hours(24 * 90, () => !g.buildings.includes(sun)); ok('it goes', !g.buildings.includes(sun)); ok('half the metals lie there', g.heaps.some(x => x.id === sun.id && x.out?.metals === back)); hours(24 * 20, () => !g.heaps.length && g.bots.every(r => !r.load)); ok('and come back', Math.abs(g.stock.metals - had - back) < 1e-6, [g.stock.metals, had, back]);
   // Roads
+  // Trips take as long as the way they really go.
+  { const x = JSON.parse(JSON.stringify(g)) as Game; let legs = 0, wrong = 0, inside = 0, near = 0, still = 0, kept = 0; const seen = new Set<string>(), times: number[] = [];
+    Object.assign(x.stock, { metals: 200, mech: 60, elec: 60 }); for (const type of ['solar', 'depot', 'solar'] as const) { const t = spot(x, type, 1)!; build(x, type, t.q, t.r, 1); }
+    x.robots = 8; for (let i = 0; i < 24 * 12; i++) {
+      x.choice = null; x.storm = null; x.health = 90; const was = x.bots.map(r => whereIs(x, r)); nextHour(x); const top = vigour(x) * WALK * TILE * 2 + 0.03;
+      x.bots.forEach((r, j) => {
+        const t = lastHour(r)!, end = whereIs(x, r); if (was[j] && Math.hypot(t[0].x - was[j].x, t[0].z - was[j].z) > 0.02 || Math.hypot(t[t.length - 1].x - end.x, t[t.length - 1].z - end.z) > 0.02) still++;
+        let run = 0; for (let k = 1; k < t.length; k++) { run += Math.hypot(t[k].x - t[k - 1].x, t[k].z - t[k - 1].z); if (t[k].t < t[k - 1].t - 1e-9) wrong++; } if (run > top) wrong++;
+        const id = j + ':' + JSON.stringify(r.way); if (!r.way || seen.has(id)) return; seen.add(id); legs++; if (blocked(x, r.way)) inside++;
+        const long = r.way.reduce((n, p, k) => (k ? n + Math.hypot(p[0] - r.way![k - 1][0], p[1] - r.way![k - 1][1]) : 0), 0), slow = r.far * WALK * TILE; if (slow < long * 0.49 || slow > long * 1.51 + 0.05) wrong++; times.push(r.far);
+      });
+      // As a colony saved before 0.18.1, with robots on their way.
+      const goal = x.bots.map(r => r.to); if (goal.filter(t => t !== undefined).length > 3 && !kept++) {
+        const old = migrate(JSON.parse(JSON.stringify(x)) as Game)!; for (const r of old.bots) { delete r.way; delete r.spot; delete r.next; }
+        nextHour(old); ok('old colonies go on', old.bots.every((r, k) => goal[k] === undefined || r.at === goal[k] || r.to === goal[k] && !!r.way), { goal, now: old.bots.map(r => [r.at, r.to, r.far]) });
+      }
+      const at = x.bots.map(r => r.next || r.spot!).filter(Boolean); at.forEach((a, j) => at.slice(j + 1).forEach(c => { if (Math.hypot(a.x - c.x, a.z - c.z) < 0.45) near++; }));
+    }
+    ok('robots keep their speed', legs > 10 && kept > 0 && !wrong, { legs, wrong, kept }); ok('they go around buildings', !inside, inside); ok('they never jump', !still, still); ok('each has a place to stand', !near, near); }
+  { const x = started(4), h = x.buildings[0]; muster(x); const b = build(x, 'solar', ...(t => [t.q, t.r] as const)(Object.values(x.tiles).filter(t => !canPlace(x, 'solar', t.q, t.r, 1)).sort((a, b) => dist(a, h) - dist(b, h))[0]), 1)!;
+    const all = beside(x, h).map(n => awayFrom(x, { n: n.id, x: n.x, z: n.z }, b)!); ok('it is further from the far side of the lander', Math.max(...all) > Math.min(...all) + 3, [Math.min(...all), Math.max(...all)]); }
   const far = Object.values(g.tiles).filter(t => !canPlace(g, 'solar', t.q, t.r, 1)).sort((a, b) => dist(b, hub) - dist(a, hub))[0], shed = build(g, 'solar', far.q, far.r, 1)!, slow = walk(g, hub, shed), path = routeRoad(g, hub, shed);
   ok('a road finds its way', path.length > 0 && path.every((h, i) => !i || dist(h, path[i - 1]) === 1), path); const road = buildRoad(g, path)!; ok('it costs no materials', !road.need && road.todo > 0); finish(g, road); const now = walk(g, hub, shed); ok('and is quicker', now < slow, [slow, now]);
   ok('only one road at a place', !routeRoad(g, hub, shed).length && stepCost(g, path[0]) === 1); const on = path.find(h => !canPlace(g, 'wind', h.q, h.r, 1)); if (on) { const n = road.path!.length; build(g, 'wind', on.q, on.r, 1); ok('buildings may take its place', !road.path!.some(h => h.q === on.q && h.r === on.r) && road.path!.length === n - 1); }

@@ -25,6 +25,7 @@ import { topOf, airlockModel, domeR, passageModel, MAT, buildingModel, craneMode
 import { Walkers } from './walkers';
 import { Load, cubes, lying, materials, roomIn, stores, units } from '../sim/robots';
 import { EDGE, GOODS, HIGH } from './looks';
+import { ways } from '../sim/ways';
 import { Floor, S, Terrain, corner, hexOf, hexX, hexZ } from './terrain';
 
 interface Shown { group: THREE.Group; sig: string; badge?: THREE.Sprite; bar?: THREE.Sprite[]; why: string }
@@ -35,8 +36,6 @@ const LAND = 6, STAY = 7, RISE = 6;  // ship animation, seconds
 const mix = (a: number, b: number, f: number) => a + (b - a) * f;
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
-/** Distance on the ground from a point to the line between two others. */
-const far = (p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) => { const x = b.x - a.x, z = b.z - a.z, f = clamp(((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z || 1)); return Math.hypot(p.x - a.x - x * f, p.z - a.z - z * f); };
 type Spot = { x: number; z: number };
 const side = (a: Spot, b: Spot, p: Spot) => Math.sign((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x));
 const cross = (a: Spot, b: Spot, c: Spot, d: Spot) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
@@ -158,7 +157,7 @@ export class Scene {
   }
   setGame(g: Game) {
     this.g = g;
-    this.world.clear(); this.walkers.clear(); this.world.add(this.walkers.group); this.shown.clear(); this.links.clear(); this.doors.clear(); this.walks = []; this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
+    this.world.clear(); this.walkers.clear(); this.world.add(this.walkers.group); this.shown.clear(); this.links.clear(); this.doors = new Map(); this.walks = []; this.rovers = []; this.landings.forEach(l => this.drop(l)); this.landings = [];
     if (this.terrain) this.terrain.group.traverse(o => { (o as THREE.Mesh).geometry?.dispose(); });
     this.terrain = new Terrain(g); this.world.add(this.terrain.group);
     this.hover(null); this.select(null); this.zone(null);
@@ -210,7 +209,7 @@ export class Scene {
     this.shown.forEach((s, id) => { if (!live.has(id)) { this.world.remove(s.group); this.shown.delete(id); changed = true; } });
     if (changed) { this.terrain.clear(); this.makeLinks(); }
     this.roads(); this.goods();
-    this.walkers.sync(g, e, this.terrain, this.walks, this.doors);
+    this.walkers.sync(g, e, this.terrain);
     const want = g.buildings.length ? Math.min(9, 1 + Math.floor(g.people / 9)) : 0;
     while (this.rovers.length < want) { const mesh = roverModel(); mesh.scale.setScalar(0.8); this.world.add(mesh); const p = this.roadPoint(); this.rovers.push({ mesh, from: p, to: p, f: 1, wait: Math.random() * 3 }); }
     while (this.rovers.length > want) this.world.remove(this.rovers.pop()!.mesh);
@@ -305,46 +304,15 @@ export class Scene {
   }
   private walks: { a: Building; b: Building; from: THREE.Vector3; to: THREE.Vector3 }[] = [];
   private doors = new Map<number, number>();   // where each dome's airlock faces
-  /** Work out the passages between domes and where the airlocks go, and the level ground all that needs. */
+  /** The passages between domes and the airlocks, and the level ground all that needs. */
   private plan(): Floor[] {
-    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), up = domes.filter(running), outer = g.buildings.filter(b => b.type !== 'dome' && !b.path && !indoors(g, b)), out = outer.flatMap(tilesOf);
+    const g = this.g, domes = g.buildings.filter(b => b.type === 'dome'), outer = g.buildings.filter(b => b.type !== 'dome' && !b.path && !indoors(g, b));
     const at = (h: Hex) => new THREE.Vector3(hexX(h), 0, hexZ(h)), floors: Floor[] = domes.map(b => ({ x: hexX(b), z: hexZ(b), r: domeR(b.level), y: this.terrain.floorAt(b, domeR(b.level)), dome: true }));
     for (const b of outer) { const cells = tilesOf(b), m = middle(cells); floors.push({ x: hexX(m), z: hexZ(m), r: 1 + Math.max(...cells.map(h => at(h).distanceTo(at(m)))), y: this.terrain.levelOf(cells), cells }); }
-    const yOf = (b: Building) => floors[domes.indexOf(b)].y;
-    // The shortest passages that join as many domes as can be joined, where nothing stands in the way.
-    const pairs = up.flatMap((a, i) => up.slice(i + 1).map(b => ({ a, b, gap: at(a).distanceTo(at(b)) - domeR(a.level) - domeR(b.level) }))).filter(p => p.gap < 12).sort((p, q) => p.gap - q.gap);
-    const group = new Map(up.map(b => [b, b.id]));
-    this.walks = [];
-    for (const { a, b } of pairs) {
-      if (group.get(a) === group.get(b)) continue;
-      const A = at(a), B = at(b), u = B.clone().sub(A).normalize(), turned = (k: number, s: number) => u.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), k * Math.PI / 15).multiplyScalar(s);
-      const near = out.filter(x => far(at(x), A, B) < 14).map(at), other = domes.filter(x => x !== a && x !== b);
-      let from!: THREE.Vector3, to!: THREE.Vector3, best = 16;
-      // Not always from middle to middle: it may leave the walls at a slant to get past what is outside.
-      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
-        const n = turned(i, 1), m = turned(j, -1), p = A.clone().addScaledVector(n, domeR(a.level)), q = B.clone().addScaledVector(m, domeR(b.level)), l = p.distanceTo(q), way = q.clone().sub(p).normalize();
-        if (l >= best || way.dot(n) < 0.55 || -way.dot(m) < 0.55 || near.some(x => far(x, p, q) < 1.65) || other.some(x => far(at(x), p, q) < domeR(x.level) + 0.8)) continue;
-        best = l; from = p; to = q;
-      }
-      if (!from) continue;
-      from.y = yOf(a); to.y = yOf(b); this.walks.push({ a, b, from, to });
-      const old = group.get(b); for (const [k, v] of group) if (v === old) group.set(k, group.get(a)!);
-    }
-    // Each airlock looks toward the lander, or as near to that as there is room. It stays put while it can.
-    for (const b of up) {
-      const c = at(b), hub = at(g.buildings[0]), home = Math.atan2(hub.z - c.z, hub.x - c.x), R = domeR(b.level);
-      const room = (a: number) => {
-        const p = c.clone().add(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(R + 1));
-        return Math.min(...out.map(x => p.distanceTo(at(x)) - 2.1), ...domes.filter(x => x !== b).map(x => p.distanceTo(at(x)) - domeR(x.level) - 1.5), ...this.walks.map(w => far(p, w.from, w.to) - 1.5), 9);
-      };
-      let turn = this.doors.get(b.id);
-      if (turn === undefined || room(turn) < 0) {
-        const all = Array.from({ length: 48 }, (_, i) => home + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 24);
-        turn = all.find(a => room(a) >= 0) ?? all.sort((p, q) => room(q) - room(p))[0];
-        this.doors.set(b.id, turn);
-      }
-      floors.push({ x: c.x + Math.cos(turn) * (R + 1), z: c.z + Math.sin(turn) * (R + 1), r: 1.2, y: yOf(b) });
-    }
+    const w = ways(g), y = (b: Building) => floors[domes.indexOf(b)].y;
+    this.doors = w.doors; this.walks = w.walks.map(({ a, b, from, to }) => ({ a, b, from: new THREE.Vector3(from.x, y(a), from.z), to: new THREE.Vector3(to.x, y(b), to.z) }));
+    // A level doorstep for each airlock.
+    for (const b of domes) if (running(b)) { const c = at(b), turn = w.doors.get(b.id)!, R = domeR(b.level); floors.push({ x: c.x + Math.cos(turn) * (R + 1), z: c.z + Math.sin(turn) * (R + 1), r: 1.2, y: y(b) }); }
     return floors;
   }
   private makeLinks() {

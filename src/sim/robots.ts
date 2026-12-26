@@ -21,21 +21,26 @@
 // outside: cargo of ships, what mines and workshops make, and what is left of
 // a building. Time here goes by hours.
 import { BUILDINGS, BuildingId, CARGO, ROBOT_WORK, SIZE_OUT, STOCKS, Stock, TILES, roomFor } from './data';
-import { Building, Game, Heap, layout, nameOf, queue, running, tilesOf, waitsForDome } from './state';
-import { Hex, cheapest, dist, key, neighbours } from './hex';
+import { Building, Game, Heap, nameOf, queue, running, waitsForDome } from './state';
+import { Point, Stand, Ways, away, awayFrom, blocked, claim, route, ways } from './ways';
+export { stepCost } from './ways';
 import type { Person } from './people';
 
 export type Load = Partial<Record<Stock, number>>;
 /** From one place to another: `gone` of `far` hours. Without `to`, it stands there. */
-export interface Trip { at: number; to?: number; far: number; gone: number }
+export interface Trip {
+  at: number; to?: number; far: number; gone: number;
+  /** Where they stand, or stood when they set off; where they will stand; and the way there: x, z and the hours until then. */
+  spot?: Stand; next?: Stand; way?: [number, number, number][];
+}
 /** What a robot is doing: working for a building site, fetching what lies at a place, or repairing a building. */
 export interface Job { site?: number; clear?: number; fix?: number }
 /** `hold`: hours until it has loaded, unloaded or fixed something. `used`: hours since it was charged; `low`: it has to charge now. */
 export interface Bot extends Trip, Job { load?: Load; hold?: number; used?: number; low?: boolean }
 /** A building, or a heap of goods on the ground. */
 export type Place = Building | Heap;
-/** Hours in a day, tiles a robot walks in an hour by day (a person walks one), units in one cube, and cubes a robot can carry. */
-export const HOURS = 24, WALK = 0.4, CUBE = 5, CARRY = 2;
+/** Hours in a day, tiles a robot walks in an hour by day and a person, units in one cube, and cubes a robot can carry. */
+export const HOURS = 24, WALK = 0.4, STROLL = 1, CUBE = 5, CARRY = 2;
 /** Hours to load or unload, to put in a spare part, of work on one charge, and to charge. */
 export const LOADING = 1, FIXING = 4, BATTERY = 200, CHARGE = 12;
 /** What a medium mine or workshop has room for outside its door. */
@@ -80,31 +85,42 @@ export function materials(g: Game, b: Building) {
 export const fixing = (g: Game, b: Building) => !!b.fix || g.bots.some(r => r.fix === b.id && r.load);
 
 export const placeOf = (g: Game, id?: number): Place | undefined => (id === undefined ? undefined : g.buildings.find(b => b.id === id) || g.heaps.find(h => h.id === id));
-const ground = (p: Place): Hex[] => ('type' in p ? tilesOf(p) : [p]);
-/** What a tile costs to cross, in half hours at one tile an hour: a road is quick, boulders are slow. 0: no way through. */
-export function stepCost(g: Game, h: Hex): number {
-  const k = key(h.q, h.r), t = g.tiles[k], l = layout(g), b = l.at.get(k); if (!t) return 0;
-  if (b?.type === 'road') return running(b) ? 1 : 2;
-  if (l.roof.has(k)) return 2;
-  return t.terrain === 'mountain' || t.terrain === 'crater' ? 0 : t.terrain === 'rough' ? 3 : 2;
+/** Hours for a robot to walk from one place to another by the shortest way. */
+export const walk = (g: Game, a: Place, b: Place) => away(g, a, b) / WALK;
+/** Everyone who stands somewhere, or is about to: robots, and people on foot. */
+const taken = (g: Game, but: Trip) => { const out: Stand[] = []; for (const t of g.bots) if (t !== but && (t.next || t.spot)) out.push((t.next || t.spot)!); for (const p of g.crew) if (p.trip && p.trip !== but && (p.trip.next || p.trip.spot)) out.push((p.trip.next || p.trip.spot)!); return out; };
+/** Where they stand, on the map. */
+const standing = (g: Game, t: Trip): Stand => (t.spot ||= claim(g, placeOf(g, t.at) || g.buildings[0], taken(g, t)));
+/** Set off for a place. The trip takes as long as the way there is, at `speed` tiles an hour. */
+function depart(g: Game, t: Trip, to: Place, speed: number) {
+  const { way, next } = route(g, standing(g, t), to, taken(g, t));
+  t.to = to.id; t.next = next; t.gone = 0; t.way = way.map(([x, z, n]) => [Math.round(x * 100) / 100, Math.round(z * 100) / 100, Math.round(n / speed * 1000) / 1000]); t.far = t.way[t.way.length - 1][2];
 }
-const ways = new WeakMap<object, Map<string, number>>(), last = new WeakMap<Game, { sig: string; known: Map<string, number> }>();
-/** The ways found so far. Only roads and domes change what is quick to cross. */
-function knownWays(g: Game): Map<string, number> {
-  const l = layout(g); let known = ways.get(l); if (known) return known;
-  const sig = g.buildings.filter(b => b.path || b.type === 'dome').map(b => [b.id, b.q, b.r, b.level, running(b), b.path?.length].join()).join(';'), old = last.get(g);
-  known = old?.sig === sig ? old.known : new Map(); last.set(g, { sig, known }); ways.set(l, known); return known;
+function arrive(t: Trip) { if (t.to !== undefined) t.at = t.to; if (t.next) t.spot = t.next; delete t.to; delete t.next; delete t.way; t.gone = t.far = 0; }
+/** Where they are now, on their way or standing. */
+export function whereIs(g: Game, t: Trip): Point {
+  if (!t.way) return standing(g, t);
+  const w = t.way, k = w.findIndex(p => p[2] >= t.gone); if (k <= 0) return { x: w[k ? w.length - 1 : 0][0], z: w[k ? w.length - 1 : 0][1] };
+  const a = w[k - 1], b = w[k], f = (t.gone - a[2]) / (b[2] - a[2]); return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f };
 }
-const mark = (p: Place) => p.id + ('type' in p ? '.' + p.level + '.' + p.q + '.' + p.r + '.' + p.turn : '');
-/** Hours for a robot to walk from one place to another, around cliffs and craters. */
-export function walk(g: Game, a: Place, b: Place): number {
-  if (a === b) return 0;
-  if (a.id > b.id) [a, b] = [b, a];                                // the same there and back
-  const known = knownWays(g), id = mark(a) + '-' + mark(b), old = known.get(id); if (old !== undefined) return old;
-  const goal = new Set(ground(b).map(h => key(h.q, h.r))), k = (h: Hex) => key(h.q, h.r);
-  const found = cheapest<Hex>(ground(a), k, h => neighbours(h).map((o): [Hex, number] => [o, goal.has(k(o)) ? 2 : stepCost(g, o)]).filter(x => x[1]), h => goal.has(k(h)));
-  const hours = Math.max(1, found ? found.cost / 2 : dist(a, b)) / WALK;
-  known.set(id, hours); return hours;
+/** The ways when their own was last looked at. */
+const looked = new WeakMap<Trip, Ways>();
+/** Has something been built where they stand, or on their way? */
+function astray(g: Game, t: Trip): boolean {
+  const w = ways(g); if (looked.get(t) === w) return false;
+  looked.set(t, w); return t.way ? blocked(g, t.way.filter(p => p[2] >= t.gone)) : !!t.spot?.n && !w.at.get(t.spot.n)?.links.length;
+}
+/** Go on to a place from where they are now. */
+function reroute(g: Game, t: Trip, to: Place, speed: number) { const { x, z } = whereIs(g, t); t.spot = { n: '', x, z }; delete t.next; delete t.way; if ('hold' in t) delete t.hold; depart(g, t, to, speed); }
+/** What someone did in the last hour: where they were at each moment of it (0 to 1), and what they carried. The map shows this. */
+export interface Step extends Point { t: number; load?: Load }
+const steps = new WeakMap<Trip, Step[]>();
+export const lastHour = (t: Trip) => steps.get(t);
+/** Walk for so long, from moment `t0` to `t1` of this hour, and keep the track. */
+function stride(g: Game, t: Trip, hours: number, t0: number, t1: number, load?: Load) {
+  const from = t.gone, track = steps.get(t)!; t.gone += hours;
+  for (const [x, z, n] of t.way || []) if (n > from && n < t.gone) track.push({ x, z, t: t0 + (t1 - t0) * (n - from) / hours, load });
+  track.push({ ...whereIs(g, t), t: t1, load });
 }
 const site = (g: Game, id?: number) => (id === undefined ? undefined : g.buildings.find(b => b.id === id));
 /** The store from which this robot brings something to a place soonest, or the nearest one. */
@@ -141,7 +157,7 @@ export function assign(g: Game, led: number, each: number): (Job | undefined)[] 
   const give = (i: number, job: Job) => { out[i] = job; busy[i] = true; };
   const nearest = (p: Place) => {
     let best = -1, least = Infinity;
-    for (let i = 0; i < n; i++) if (!busy[i]) { const r = bot(i), d = walk(g, placeOf(g, r?.to ?? r?.at) || g.buildings[0], p); if (d < least) { least = d; best = i; } }
+    for (let i = 0; i < n; i++) if (!busy[i]) { const r = bot(i), s = r?.next || r?.spot, d = (s && awayFrom(g, s, p)) ?? away(g, placeOf(g, r?.to ?? r?.at) || g.buildings[0], p); if (d < least) { least = d; best = i; } }
     return best;
   };
   // Whoever carries something brings it where it belongs, and a robot with an empty battery does nothing else.
@@ -173,22 +189,26 @@ export function robotsHour(g: Game, led: number, each: number): { done: Building
   muster(g);
   const jobs = assign(g, led, each), done: Building[] = [], fixed: Building[] = [], v = vigour(g);
   g.bots.forEach((r, i) => {
-    if (!placeOf(g, r.at)) r.at = g.buildings[0].id;
-    if (r.to !== undefined && !placeOf(g, r.to)) { delete r.to; delete r.hold; }
+    let t = v;
+    const home = g.buildings[0], lost = !placeOf(g, r.at); if (lost) r.at = home.id;
+    // Where it stood, or where it was going, is gone: it walks on from here.
+    if (r.to !== undefined ? !placeOf(g, r.to) || !r.way || astray(g, r) : r.spot && (lost || astray(g, r))) reroute(g, r, placeOf(g, r.to) || placeOf(g, r.at)!, WALK);
+    const track: Step[] = [{ ...whereIs(g, r), t: 0, load: r.load }]; steps.set(r, track);
+    const seen = () => { const last = track[track.length - 1]; if (last.load !== r.load || last.t < 1 - t / v) track.push({ x: last.x, z: last.z, t: 1 - t / v, load: r.load }); };
     // Called off: it takes its load back to a store.
     if (r.load && r.site !== undefined) { const b = site(g, r.site); if (!b || !(b.todo > 0) || b.down) { delete r.site; delete r.hold; } }
     if (r.load && r.fix !== undefined && !site(g, r.fix)?.broken) { delete r.fix; delete r.hold; }
     if (!r.load) { const j = jobs[i]; if (j?.site !== r.site || j?.clear !== r.clear || j?.fix !== r.fix) delete r.hold; for (const k of ['site', 'clear', 'fix'] as const) if (j?.[k] === undefined) delete r[k]; else r[k] = j[k]; }
     r.used ??= 0;
-    let t = v;
     const wait = (n: number) => { r.hold ??= n; const s = Math.min(t, r.hold); r.hold -= s; t -= s; r.used! += s; if (r.hold > 1e-9) return false; delete r.hold; return true; };
     for (let guard = 0; t > 1e-9 && guard < 12; guard++) {
+      seen();
       if (r.to !== undefined) {
-        const step = Math.min(t, r.far - r.gone); r.gone += step; t -= step; r.used += step;
+        const step = Math.min(t, r.far - r.gone); seen(); stride(g, r, step, 1 - t / v, 1 - (t - step) / v, r.load); t -= step; r.used += step;
         if (r.gone < r.far - 1e-9) break;
-        r.at = r.to; delete r.to;
+        arrive(r);
       }
-      const at = placeOf(g, r.at)!, go = (p: Place) => { delete r.hold; r.to = p.id; r.far = walk(g, at, p); r.gone = 0; };
+      const at = placeOf(g, r.at)!, go = (p: Place) => { delete r.hold; depart(g, r, p, WALK); };
       if (r.load) {
         const to = site(g, r.site ?? r.fix) || storeFor(g, at);
         if (at !== to) { go(to); continue; }
@@ -225,6 +245,7 @@ export function robotsHour(g: Game, led: number, each: number): { done: Building
       if (at !== goal) { go(goal); continue; }
       r.used += t; break;
     }
+    seen();
   });
   let cover = led;                                                  // robots that a supervisor has time for
   for (const b of openSites(g)) {
@@ -256,14 +277,16 @@ export function peopleHour(g: Game, bosses: Record<number, Person[]>) {
     if (!t && to === undefined) continue;
     if (!t?.arriving && to === undefined) { delete p.trip; continue; }
     const w = (p.trip ||= { at: (beds ||= homes(g)).get(p.id) ?? g.buildings[0].id, far: 0, gone: 0 });
-    if (w.to === undefined && to !== undefined && w.at !== to) { w.to = to; w.gone = 0; w.far = walk(g, placeOf(g, w.at) || g.buildings[0], placeOf(g, to)!) * WALK; }
-    if (w.to !== undefined && (w.gone += 1) >= w.far) { w.at = w.to; delete w.to; w.gone = w.far = 0; if (w.arriving) delete p.trip; }
+    if (w.to === undefined && to !== undefined && w.at !== to) depart(g, w, placeOf(g, to)!, STROLL);
+    if (w.to !== undefined && (!w.way || astray(g, w))) reroute(g, w, placeOf(g, w.to) || g.buildings[0], STROLL);
+    steps.set(w, [{ ...whereIs(g, w), t: 0 }]);
+    if (w.to !== undefined) { const n = Math.min(1, w.far - w.gone); stride(g, w, n, 0, n); if (w.gone >= w.far - 1e-9) { arrive(w); if (w.arriving) delete p.trip; } }
   }
 }
 /** Send them home from the ship. */
 export function welcome(g: Game, list: Person[], from: Place) {
   const beds = homes(g);
-  for (const p of list) { const to = placeOf(g, beds.get(p.id)) || g.buildings[0]; p.trip = { at: from.id, to: to.id, far: walk(g, from, to) * WALK, gone: 0, arriving: true }; }
+  for (const p of list) { const to = placeOf(g, beds.get(p.id)) || g.buildings[0]; if (to.id === from.id) continue; p.trip = { at: from.id, far: 0, gone: 0, arriving: true }; depart(g, p.trip, to, STROLL); }
 }
 /** Work one robot does in a month, nights and charging included. */
 export const pace = (productivity: number) => ROBOT_WORK * productivity;

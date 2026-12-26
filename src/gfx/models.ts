@@ -18,15 +18,16 @@
 // Every building, ship and rover, made from simple shapes merged by material.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BuildingId, CropId, TILES, domeWall } from '../sim/data';
+import { BuildingId, CropId, TILES } from '../sim/data';
 import { cover } from '../sim/state';
 import { DIRS, footprint, key, middle } from '../sim/hex';
 import { S, corner, hexX, hexZ } from './terrain';
+import { domeR } from '../sim/ways';
 
 const std = (color: number, roughness = 0.6, metalness = 0.1, more: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
 /** An air dome's radius on the ground by size. */
-export const domeR = (size: number) => domeWall(size) * S * Math.sqrt(3);
+export { domeR };
 /** Height of its roof, as a share of the radius: big domes are flatter. */
 export const ROOF = [0.95, 0.74, 0.62, 0.55, 0.48];
 export const MAT = {

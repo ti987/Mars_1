@@ -93,12 +93,13 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   being built, except from life support. Old saves get robots in `migrate()`.
 - Physical delays (0.15.0, the user's rules, `src/sim/robots.ts`): the step is now an hour, `nextHour()`; `dayEnds()`
   does everything that is not robots. Slow is 1 second an hour, normal 1/4, fast 1/16, extra fast 1/64 (0.18.0, the user
-  found the 0.15.0 speeds, one step slower each, too slow).
+  found the 0.15.0 speeds, one step slower each, too slow). Since 0.19.0 a bar sets it (the user's wish), also in between:
+  `ui.speed` is 0 (pause) or 1 to 4 with fractions, `secsOf()` the seconds an hour. Never use it as an index.
   - `g.bots[i]`: at a building, or `gone` of `far` hours on the way `to` another, with a `load`. `WALK` tiles an hour,
     `CARRY` cubes of `CUBE` units. A trip is never broken off. `assign()` shares robots out along the queue.
   - Building pays at once, but `b.need` lies in the stores (`lying()`) until fetched, then `b.got` at the site. Work
     starts when `materials().ready`, and only robots standing there count.
-  - `Walkers.follow()` draws robots from `g.bots` alone. `goods()` in `scene.ts` draws the cubes; colours are `GOODS`
+  - `goods()` in `scene.ts` draws the cubes; colours are `GOODS`
     in `looks.ts` and `--kind` in the CSS, keep them alike. `ROBOT_WORK` 2.5 is about the pace before 0.12.0.
 - Idle robots (0.18.0): measured, they stood still mostly for want of supervisors (7 to 18% of the time), rarely because sites
   were full (2%, which the user accepts). So robots beyond `led` now work too, at `ALONE` (half) speed, as long as anyone can
@@ -117,14 +118,19 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
   - `BATTERY` hours of work, `CHARGE` to fill, at a store. Keep it long: at 60 hours half the robots were always charging.
   - `vigour()` is less at night and in dust; `AVERAGE` puts the mean back at `ROBOT_WORK`. `WATCH`: a supervisor on site, by skill.
   - Roads are one building with a `path`, no materials, drawn by `roads()` in `scene.ts`. A new building takes over their tiles.
-    `stepCost()` 1 road, 2 plain, 3 rough. `knownWays()` keeps ways until a road or a dome changes.
+    `stepCost()` 1 road, 2 plain, 3 rough.
   - `demolish()` sets `down`; it is work like building, `keep()` stops it. `finish()` of a `down` building removes it.
-  - Drawing a trip: robots cover only `vigour()` of an hour's walk per hour, so `follow()` must scale `part` with it, or they
-    snap back every hour at night and in storms. `claim()` gives everyone on a trip a place of their own to stand.
+  - Steady speed (0.18.1, the user's rule: keep the speed and follow the real path length). `src/sim/ways.ts` holds the one
+    network of tile corners, airlocks and passages that both the rules and the drawing use (`ways(g)`, new whenever `layout(g)` is).
+    A trip starts at `spot`, goes along `way` ([x, z, hours]) to a free `next` stand (`claim()`), and `far` is the length of
+    that way over the speed, so the far side of the lander really is further. Do not time a trip any other way. `walk()`/
+    `away()` (nearest corners) are only estimates for choosing. `astray()` re-routes when something is built on the way.
+  - The map replays the last hour: `lastHour()` is each trip's track with moments 0 to 1, `Walkers.part` the moment. Never
+    guess ahead of the rules in `follow()`. Tracks are not saved. A dome's airlock direction is (`b.door`), so that it stays put.
   - Newcomers have a `trip` with `arriving` and cannot work until they are home. Without robots people carry by hand.
   - The sun follows `scene.hour` at slow speed; faster it stands still, or it would flicker. A new game starts at 8:00.
-- `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on a graph of tile corners;
-  domes are zones joined by airlocks and passages. Suits outside, coloured shirts by skill inside.
+- `src/gfx/walkers.ts` draws people and robots as instanced meshes. They walk on the network of `src/sim/ways.ts`;
+  domes are zones joined by airlocks and passages. Trips are only replayed (`follow()`), idle strolls are made up here. Suits outside, coloured shirts by skill inside.
 - `src/ui/faces.ts` draws a portrait (SVG) from a person's id and skill, so nothing is saved for it. Skin and
   shirt come from `src/gfx/looks.ts`, shared with the walkers. Each layer is drawn flat, then again
   filled with light and shadow (`lit()`); a shape that overlaps itself must be one path, or it shows through. No beards or the like: the game does not
@@ -197,6 +203,7 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     cost. Shops: `shop` (Machining) and `fab` (Electronics, needs Machining); the goal needs both.
   - Wind turbine: 5 power, 2-2.5 times that in a storm.
 - Parts come only from Earth until Machining and Electronics: that is the dependence to escape.
+- Balance with 0.18.1 (real path lengths, same seeds as below): Calm 9 of 10, Standard 18 of 30, Harsh 1 of 30.
 - Balance with 0.18.0, 30 games each on seeds 20 to 49 (Calm 10): Calm won 9, Standard 20 of 30, Harsh 2 of 30 (5 of 20 on seeds
   0 to 19 with `funds` 0.85). The user chose to leave Harsh as it is for now. Keep every setting of Harsh equal to or worse
   than Standard's. A won colony has about 100 buildings.

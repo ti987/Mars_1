@@ -3,7 +3,7 @@
 A real-time strategy game about founding a colony on Mars, in 3D, in the browser.
 Four people land. Grow them into a colony of 100 that no longer needs Earth.
 
-- Time runs at four speeds, and you can pause to look, build and give orders
+- A bar sets how fast time runs, and you can pause to look, build and give orders
 - Hex map with ice, ore and lava tubes, different every game
 - Water, oxygen, food, metals, parts and power, all depending on each other
 - Real flights: choose when a ship leaves and how long it flies. The fuel, and so the

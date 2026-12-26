@@ -35,6 +35,8 @@ export interface Building extends Hex {
   /** Greenhouses: what grows, months until the first harvest, and what grew before a change this month. */
   /** Set up from a kit. */
   kit?: boolean;
+  /** Domes: where the airlock faces. */
+  door?: number;
   crop?: CropId; grow?: number; before?: { crop: CropId; grow: number; turn: number };
   /** The kind of part that failed. */
   fault?: 'mech' | 'elec';

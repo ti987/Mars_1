@@ -109,6 +109,10 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   await p.evaluate(() => { document.querySelector('[data-do="speed:0"]').kept = true; });
   await p.keyboard.press(' '); ok('Space starts time at normal speed', await state(() => mars.ui.speed) === 2);
   await on('speed:1'); await p.waitForTimeout(3500); const d1 = await day() - 8; ok('hours go by and the robots set off', d1 >= 2 && d1 <= 6 && await todo() === left && await poses() !== pose && await state(() => mars.ui.g.bots.some(r => r.to || r.load)), d1);
+  { const r = await (await p.$('#speed')).boundingBox(), at = n => r.x + 11 + (r.width - 22) * n / 4, y = r.y + r.height / 2, bar = () => state(() => [mars.ui.speed, Number(document.querySelector('#speed').value)]);
+    await p.mouse.move(at(1), y); await p.mouse.down(); await p.mouse.move(at(2.5), y, { steps: 5 }); await p.waitForTimeout(700); const held = await bar(); await p.mouse.move(at(3.05), y, { steps: 3 }); await p.mouse.up(); const drop = await bar();
+    await p.keyboard.press(' '); const stop = await bar(); await p.keyboard.press(' '); const again = await bar(); await p.keyboard.press('ArrowLeft'); const down = await bar(); await p.mouse.click(at(0.3), y); const off = await bar();
+    ok('the bar sets the speed', Math.abs(held[0] - 2.5) < 0.11 && drop.join() === '3,3' && stop.join() === '0,0' && again.join() === '3,3' && down.join() === '2,2' && off.join() === '0,0', JSON.stringify([held, drop, stop, again, down, off])); }
   ok('buttons stay the same buttons', await state(() => document.querySelector('[data-do="speed:0"]').kept === true));
   await on('speed:4'); await p.waitForTimeout(2000); const d2 = await day() - 8; ok('extra fast is faster', d2 - d1 >= 15, d2 - d1); if (shots) await p.screenshot({ path: shots + '/running.png' });
   await on('open:log'); const d3 = await day(); await p.waitForTimeout(600); ok('time waits behind a panel', await day() === d3); await on('close');
@@ -179,20 +183,21 @@ const ok = (name, pass, got) => { if (!pass) fail.push(name); console.log(pass ?
   ok('save survives a reload', await state(() => mars.ui.g.turn) > before);
   // Robots walk on steadily, also when a storm slows them down, and each has a place of its own to work.
   const gait = await state(() => {
-    const u = mars.ui, W = mars.scene.walkers, keep = JSON.stringify(u.g), r = { moves: 0, back: 0, pairs: 0, over: 0 }; u.speed = 0;
+    const u = mars.ui, W = mars.scene.walkers, keep = JSON.stringify(u.g), r = { moves: 0, back: 0, pairs: 0, over: 0, fast: 0, top: 0 }; u.speed = 0;
     for (const n of [4, 9]) {
       const g = Object.assign(u.g, JSON.parse(keep)); g.choice = null; g.robots = n; g.bots = []; Object.assign(g.stock, { metals: 98, mech: 43, elec: 37, food: 90, water: 90, oxygen: 90 });
       for (const b of g.buildings) b.todo = 0; const h = g.buildings[0], put = (size, want) => { const t = Object.values(g.tiles).filter(t => !mars.canPlace(g, 'electro', t.q, t.r, size)).sort((a, b) => Math.abs(Math.hypot(a.q - h.q, a.r - h.r) - want) - Math.abs(Math.hypot(b.q - h.q, b.r - h.r) - want))[0]; return t && mars.build(g, 'electro', t.q, t.r, size); };
-      const site = put(2, 7); if (!site) continue; g.crew.forEach(p => { p.skill = 'builder'; p.rank = 3; }); u.changed(); const was = {};
+      const site = put(2, 7); if (!site) continue; g.crew.forEach(p => { p.skill = 'builder'; p.rank = 3; }); u.changed(); const was = {}; let ways = [];
       for (let i = 0; i < 24 * 5; i++) {
-        g.choice = null; g.storm = { left: 3, strength: 0.8 }; site.todo = Math.max(site.todo, 1); u.hour();
+        g.choice = null; g.storm = { left: 3, strength: 0.8 }; site.todo = Math.max(site.todo, 1); u.hour(); const same = g.bots.map((b, j) => b.way && b.way === ways[j]); ways = g.bots.map(b => b.way);
         for (let p = 0; p < 6; p++) {
           W.part = p / 6; W.step(1 / 6, 1); const all = W.all.filter(w => w.robot);
-          all.forEach((w, j) => { const b = g.bots[j], id = b.at + '>' + b.to, q = was[w.id], dx = q ? w.x - q.x : 0, dz = q ? w.z - q.z : 0, d = Math.hypot(dx, dz); let dir = q?.dir;
-            if (q?.id === id && b.to !== undefined && d > 1e-3) { r.moves++; if (dir && dx * dir[0] + dz * dir[1] < -0.5 * d) r.back++; dir = [dx / d, dz / d]; } was[w.id] = { id, x: w.x, z: w.z, dir: q?.id === id ? dir : undefined }; });
+          all.forEach((w, j) => { const b = g.bots[j], id = same[j] ? b.way : null, q = was[w.id], dx = q ? w.x - q.x : 0, dz = q ? w.z - q.z : 0, d = Math.hypot(dx, dz); let dir = q?.dir; r.top = Math.max(r.top, d * 6); if (d * 6 > 0.4 * Math.sqrt(3) * 1.03) r.fast++;
+            if (id && q?.id === id && d > 1e-3) { r.moves++; if (dir && dx * dir[0] + dz * dir[1] < -0.5 * d) r.back++; dir = [dx / d, dz / d]; } was[w.id] = { id, x: w.x, z: w.z, dir: q?.id === id ? dir : undefined }; });
           const busy = all.filter(w => w.busy); busy.forEach((a, i) => busy.slice(i + 1).forEach(c => { r.pairs++; if (Math.hypot(a.x - c.x, a.z - c.z) < 0.3) r.over++; }));
         } } }
     Object.assign(u.g, JSON.parse(keep)); u.changed(); return r; });
+  ok('robots never rush', gait.top > 0.3 && !gait.fast, JSON.stringify(gait));
   ok('robots never walk backwards in a storm', gait.moves > 100 && !gait.back, JSON.stringify(gait)); ok('no two robots work in the same place', gait.pairs > 100 && !gait.over, JSON.stringify(gait));
   // Drawing a road, taking a building down and keeping it, cargo on the ground
   const road = await state(() => { const u = mars.ui, g = u.g; g.choice = null; u.speed = 0; const hub = g.tiles['0,0'] || Object.values(g.tiles)[0], h = g.buildings[0], at = g.tiles[h.q + ',' + h.r];
