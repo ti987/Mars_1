@@ -43,6 +43,8 @@ export type Place = Building | Heap;
 export const HOURS = 24, WALK = 0.4, STROLL = 1, CUBE = 5, CARRY = 2;
 /** Hours to load or unload, to put in a spare part, of work on one charge, and to charge. */
 export const LOADING = 1, FIXING = 4, BATTERY = 200, CHARGE = 12;
+/** A robot at a store with less than this left (as a share) charges before it sets off, and one at work goes on past empty if the building will be done within so many hours. */
+export const TOP_UP = 0.5, STAY = 24;
 /** What a medium mine or workshop has room for outside its door. */
 export const YARD = 30;
 /** How much faster robots build with a supervisor beside them: anyone, a trained builder, an experienced one, a master. */
@@ -155,9 +157,12 @@ export function assign(g: Game, led: number, each: number): (Job | undefined)[] 
   const n = g.robots, out: (Job | undefined)[] = Array(n).fill(undefined), busy: boolean[] = Array(n).fill(false), sites = led > 0 ? openSites(g) : [];
   const bot = (i: number): Bot | undefined => g.bots[i], ids = new Set(sites.map(b => b.id));
   const give = (i: number, job: Job) => { out[i] = job; busy[i] = true; };
+  const there = (i: number, b?: Building) => { const r = bot(i), s = b || site(g, r?.site); return !!s && s.todo > 0 && r?.site === s.id && r.at === s.id && r.to === undefined && !r.load && materials(g, s).ready; };
+  // Whoever is at work somewhere is called away last.
+  const reach = (i: number, p: Place) => { const r = bot(i), s = r?.next || r?.spot; return ((s && awayFrom(g, s, p)) ?? away(g, placeOf(g, r?.to ?? r?.at) || g.buildings[0], p)); };
   const nearest = (p: Place) => {
     let best = -1, least = Infinity;
-    for (let i = 0; i < n; i++) if (!busy[i]) { const r = bot(i), s = r?.next || r?.spot, d = (s && awayFrom(g, s, p)) ?? away(g, placeOf(g, r?.to ?? r?.at) || g.buildings[0], p); if (d < least) { least = d; best = i; } }
+    for (let i = 0; i < n; i++) if (!busy[i]) { const d = reach(i, p) + (there(i) ? 1000 : 0); if (d < least) { least = d; best = i; } }
     return best;
   };
   // Whoever carries something brings it where it belongs, and a robot with an empty battery does nothing else.
@@ -178,8 +183,12 @@ export function assign(g: Game, led: number, each: number): (Job | undefined)[] 
   if (yards.length) fetch(Math.max(1, Math.floor(n / 4)));
   for (const b of sites) {
     let want = Math.min(roomFor(b.type, b.level), Math.max(Math.ceil(cubes(b.need || {}).length / CARRY), Math.ceil(b.todo / Math.max(1e-6, each) * 30 - 1e-9))) - out.filter(x => x?.site === b.id).length;
+    // Those at work stay until it is done.
+    let here = 0, room = roomFor(b.type, b.level) - out.filter(x => x?.site === b.id).length;
+    for (let i = 0; i < n && room > 0; i++) if (!busy[i] && there(i, b)) { give(i, { site: b.id }); want--; room--; here++; }
     for (let i = 0; i < n && want > 0; i++) if (!busy[i] && bot(i)?.site === b.id) { give(i, { site: b.id }); want--; }
-    while (want > 0) { const i = nearest(b); if (i < 0) break; give(i, { site: b.id }); want--; }
+    // Nobody sets off who would come too late to help.
+    while (want > 0) { const i = nearest(b); if (i < 0 || here && reach(i, b) / WALK > b.todo / (here * each) * 30 * HOURS) break; give(i, { site: b.id }); want--; }
   }
   if (yards.length) fetch(Infinity);
   return out;
@@ -218,7 +227,9 @@ export function robotsHour(g: Game, led: number, each: number): { done: Building
         else { pour(r.load, g.stock); delete r.clear; }
         delete r.load; continue;
       }
-      if (r.used >= BATTERY) { r.low = true; delete r.site; delete r.clear; delete r.fix; }
+      const at0 = site(g, r.site), near = g.bots.filter(x => x.at === r.at && x.to === undefined && x.site === r.site).length, nearly = r.site === r.at && !!at0 && at0.todo > 0 && materials(g, at0).ready && at0.todo / (near * each) * 30 * HOURS < STAY;
+      const base = 'type' in at && !!BUILDINGS[at.type].storage && running(at as Building) && !r.hold;
+      if (r.used >= BATTERY && !nearly || base && r.used > BATTERY * TOP_UP && r.site !== at.id) { r.low = true; delete r.site; delete r.clear; delete r.fix; }
       const b = site(g, r.site), broken = site(g, r.fix), heap = placeOf(g, r.clear);
       if (r.low || !b && !broken && !heap) {                       // charge, also while there is nothing to do
         const s = storeFor(g, at); if (at !== s) { go(s); continue; }

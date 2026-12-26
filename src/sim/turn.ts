@@ -15,7 +15,7 @@
 //
 //  Copyright (C) 2026 Toshi Isogai
 
-import { CROPS, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS, TechId } from './data';
+import { CROPS, FUN, VARIETY, BUILDINGS, CARGO, CargoId, DIFFICULTY, GOAL_MONTHS, GOAL_PEOPLE, STOCKS, Stock, TECHS, TechId } from './data';
 import { Building, Game, Heap, Ship, has, landingSpot, nameOf, queue, running, say } from './state';
 import { cropOf, Economy, economy, fits, needs } from './economy';
 import { chance, rand, randInt } from './rng';
@@ -127,7 +127,7 @@ function dayEnds(g: Game): Report {
   g.health += part * ((oxygen + water + food > 0.01 ? 0 : 3) + Math.min(5, e.care * 12 / Math.max(12, g.people)) + (has(g, 'medicine') ? 1.5 : 0) + (has(g, 'gravity') ? 1.5 : 0)
     - oxygen * 65 - water * 40 - food * 22 - crowd * 9);
   g.health = Math.max(0, Math.min(100, g.health));
-  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) + dietMorale(g, e) + (has(g, 'biosphere') ? 5 : 0) - crowd * 45 - (g.storm ? 8 : 0)
+  const target = 62 + Math.min(32, e.morale * 22 / Math.max(10, g.people)) + dietMorale(g, e) + FUN[e.fun.length] + (has(g, 'biosphere') ? 5 : 0) - crowd * 45 - (g.storm ? 8 : 0)
     - (food + water + oxygen > 0.01 ? 25 : 0) - (g.health < 50 ? 12 : 0);
   g.morale += (Math.max(0, Math.min(100, target)) - g.morale) * (1 - 0.82 ** part);
   g.dying = g.health < 30 ? (g.dying || 0) + part * Math.max(1, g.people * (0.08 + (30 - g.health) / 30 * 0.3)) : 0;

@@ -16,7 +16,7 @@
 //  Copyright (C) 2026 Toshi Isogai
 
 // A plain rule-following player, used to test that the game can be won.
-import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TechId, sizesOf } from './data';
+import { CROP_ORDER, CropId, BUILDINGS, BuildingId, SIZE_OUT, SKILL_ORDER, TechId, sizesOf, techsFor } from './data';
 import { key } from './hex';
 import { domeOver, Building, Game, land, share, siteScore } from './state';
 import { anyPlace, fit, places, plots, setCrop, build, canBuildType, canResearch, canUpgrade, jobsFor, launch, Manifest, Team, setResearch, shipCost, upgrade, moveInLine } from './actions';
@@ -46,7 +46,7 @@ export function botTurn(g: Game) {
   for (const b of g.buildings) if (b.type === 'green' && b.todo > 0 && !b.crop && full('green').length > 1) setCrop(g, b, [...CROP_ORDER].sort((x, y) => grown(x) - grown(y))[0]);
   // Out of metals with the mines in the dark: leave the comforts off until they dig again.
   const dark = g.stock.metals < 12 && full('mine').some(b => e.run[b.id].why === 'No power');
-  for (const b of g.buildings) if (['lab', 'med', 'park', 'fab', 'shop'].includes(b.type)) { if (dark) b.on = false; else if (g.stock.metals > 30) b.on = true; }
+  for (const b of g.buildings) if (['lab', 'med', 'fab', 'shop'].includes(b.type) || BUILDINGS[b.type].group === 'Leisure') { if (dark) b.on = false; else if (g.stock.metals > 30) b.on = true; }
   const add = (type: BuildingId): boolean => {
     if (type === 'dome' && g.kits > 0) { const at = places(g, type, 0)[0]; if (at) return !!build(g, type, at.q, at.r, 0); }
     // Bigger ones as the colony grows, or the biggest there is room and money for.
@@ -74,9 +74,11 @@ export function botTurn(g: Game) {
   if (busy.reduce((n, b) => n + b.todo, 0) > e.work * 3) return;
   const pending = (t: BuildingId) => busy.some(b => b.type === t);
   const drill = g.techs.includes('drilling') ? 1.4 : 1, crop = techLift(g, 'food');
-  const wantFood = need.food * per * 1.12 / (6.5 * crop), greens = units('green');
+  const wantFood = (need.food * per * 1.12 + units('cafe') * 1.5) / (6.5 * crop), greens = units('green');
   const wantAir = Math.max(0, need.oxygen * per * 1.12 - greens * 2) / 11;
-  const wantWater = (need.water * per * 1.15 + wantFood * 3 + wantAir * 6 + units('park')) / (12 * drill);
+  const wantWater = (need.water * per * 1.15 + wantFood * 3 + wantAir * 6 + units('park') + units('pool') * 2) / (12 * drill);
+  // Leisure of every kind it knows, the one there is least of first.
+  const leisure: BuildingId[] = ['park', 'cafe', 'cinema', 'pool', 'gym'], fun = leisure.filter(t => techsFor(t, 1).every(x => g.techs.includes(x))).sort((a, b) => units(a) - units(b))[0];
   const list: [boolean, BuildingId][] = [
     [e.powerMade < e.powerUsed * 1.15 + 5 && !pending('solar') && !pending('reactor'), g.techs.includes('fission') && Math.min(g.stock.mech, g.stock.elec) > 10 ? 'reactor' : units('solar') > 3 * units('wind') + 3 ? 'wind' : 'solar'],
     [units('ice') < wantWater, 'ice'], [units('electro') < wantAir, 'electro'], [units('mine') < 1, 'mine'], [greens < wantFood, 'green'],
@@ -89,7 +91,7 @@ export function botTurn(g: Game) {
     [units('battery') < 1 + Math.floor(g.people / 25), 'battery'],
     [units('med') < Math.ceil(g.people / 30), 'med'],
     [units('depot') < Math.floor(g.people / 16), 'depot'], [full('pad').length < 1 && g.people >= 10, 'pad'],
-    [units('park') < Math.floor(g.people / 14), 'park'],
+    [leisure.reduce((n, t) => n + units(t), 0) < Math.floor(g.people / 14), fun],
     [e.housing < people + 14 && monthsToWindow(g.turn) < 12, 'habitat'],
   ];
   for (const [want, type] of list) if (want && !add(type)) {

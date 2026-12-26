@@ -16,7 +16,7 @@ Four people land. Grow them into a colony of 100 that no longer needs Earth.
 - Robots that need time to walk, and carry every cube of material from the nearest store before they build. They also unload
   ships, empty mines and workshops, bring spare parts, and go back to charge; roads make them quicker
 - Robots that build, and people who supervise them; you see both at work
-- Air domes in five sizes, with homes, gardens, laboratories and open fields inside
+- Air domes in five sizes, with homes, laboratories, open fields, a restaurant, a pool, a sports hall and a 3D cinema inside
 - Five crops with different strengths, and a varied diet that keeps people happy
 - Mechanical and electrical parts, each with its own workshop
 - A guide through the first months, for new players

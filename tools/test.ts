@@ -34,7 +34,7 @@ import { TROUBLES, corrections, shipAt } from '../src/sim/trouble';
 import { STEP_SIZE, cannotYet, follow, readStep, stepOf } from '../src/sim/guide';
 import { TILE, apart, dist, footprint, key, neighbours } from '../src/sim/hex';
 import { fits, leads } from '../src/sim/economy';
-import { migrate } from '../src/sim/state';
+import { migrate, touch } from '../src/sim/state';
 declare const process: { exitCode: number };
 let bad = 0, n = 0;
 const ok = (name: string, pass: boolean, got?: unknown) => { n++; if (!pass) { bad++; console.log('FAIL', name, got ?? ''); } };
@@ -228,6 +228,7 @@ b.broken = true; e.stock.oxygen = 80; const l = economy(e).delta.oxygen; b.broke
 e.techs = Object.keys(TECHS) as TechId[];
 for (const type of Object.keys(BUILDINGS) as BuildingId[]) if (type !== 'hub' && type !== 'dome') for (const size of sizesOf(type)) {
   Object.assign(e.stock, { metals: 900, mech: 90, elec: 90 });
+  if (type === 'cafe') { e.buildings = e.buildings.filter(x => !BUILDINGS[x.type].indoor); touch(e); }      // make room
   const p = spot(e, type, size); if (!p) { if (!['tube', 'ice', 'mine'].includes(type)) ok('room for ' + type + size, false); continue; }
   const x = build(e, type, p.q, p.r, size)!, own = tilesOf(x); finish(e, x);
   ok(type + size + ' stands on its own tiles', own.length === TILES[type][size] && own.every(h => buildingAt(e, h.q, h.r) === x) && canPlace(e, 'depot', own[own.length - 1].q, own[own.length - 1].r) !== '');
@@ -280,6 +281,14 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   ok('better supervisors help more', near(hour(1, 1, 1), 1.15 / 1.1) && near(hour(1, 3, 1), 1.25 / 1.1));
   const { g, b } = make(4, 0), e = economy(g), s = botStatus(g, e.led, 2.5); ok('all four get work', e.led === 2 && e.sites[b.id] === 4 && e.force[b.id] === 3 && s.length === 4 && s.every(x => !x.idle && x.text.startsWith('Building the ')), [e.led, e.sites, e.force, s]);
   b.todo = 0; ok('and are free without', botStatus(g, e.led, 2.5).every(x => x.idle)); }
+// Leisure
+{ const g = JSON.parse(JSON.stringify(c)) as Game; Object.assign(g.stock, { metals: 400, mech: 90, elec: 90, food: 95, water: 95, oxygen: 95 }); g.kits = 0; g.robots = 4; g.storm = null; g.choice = null; g.charge = 1e6;
+  const put = (t: BuildingId, size = 1) => { const p = spot(g, t, size); if (!p) return undefined; const b = build(g, t, p.q, p.r, size); if (b) finish(g, b); return b; };
+  g.techs = []; ok('fun needs research, a restaurant does not', canBuildType(g, 'cafe', 1) === '' && (['pool', 'gym', 'cinema'] as const).every(t => canBuildType(g, t, 1).startsWith('Research')), [g.techs, canBuildType(g, 'cafe', 1)]);
+  g.techs = [...TECH_ORDER]; const roomy = put('dome', 2); for (const t of ['solar', 'solar', 'solar'] as const) put(t, 3); for (const x of g.buildings) { x.broken = false; x.on = true; }
+  const before = economy(g), had = before.fun.filter(t => t === 'park').length, seen: number[] = [before.morale]; for (const t of ['cafe', 'pool', 'gym', 'cinema'] as const) { ok('there is room for a ' + t, !!put(t)); seen.push(economy(g).morale); }
+  ok('each lifts morale', !!roomy && seen.every((x, i) => !i || x > seen[i - 1]), seen); ok('kinds are counted once', economy(g).fun.length === had + 4 && (put('cafe'), economy(g).fun.length === had + 4), [had, before.fun, economy(g).fun]);
+  const cafe = g.buildings.find(b => b.type === 'cafe')!, all = economy(g).morale; cafe.on = false; ok('a closed one does not', economy(g).morale < all); }
 // Everyone has a health and a morale of their own, and the colony's are the averages
 { const g = started(6, 'easy'); for (let i = 0; i < 9; i++) { botTurn(g); endTurn(g); } const mean = (f: (p: Person) => number) => g.crew.reduce((n, p) => n + f(p), 0) / g.crew.length;
   ok('people differ', new Set(g.crew.map(p => moraleOf(g, p))).size > 1 && new Set(g.crew.map(p => Math.round((p.dh || 0) * 10))).size > 1, g.crew.map(p => [p.dh, p.dm])); ok('around the average', Math.abs(mean(p => p.dh!)) < 1e-6 && Math.abs(mean(p => p.dm!)) < 1e-6);
@@ -367,6 +376,10 @@ ok('names of dome sizes', [0, 1, 2, 3, 4].map(n => sizedName('dome', n)).join() 
   g.stock.metals = 90; const t = spot(g, 'solar', 2)!, b = build(g, 'solar', t.q, t.r, 2)!; moveInLine(g, b, 0); ok('nobody there yet', !bonus(g, b)); hours(24 * 8, () => bonus(g, b) > 0); ok('a supervisor walks over', bonus(g, b) > 0);
   while (!materials(g, b).ready) hours(1); hours(24); const one = JSON.parse(JSON.stringify(g)) as Game, two = JSON.parse(JSON.stringify(g)) as Game, sb = (x: Game) => x.buildings.find(y => y.id === b.id)!; const a0 = b.todo; nextHour(one); for (const x of two.crew) delete x.trip; nextHour(two);
   ok('work goes faster beside them', a0 - sb(one).todo > (a0 - sb(two).todo) * 1.1 && sb(two).todo < a0, [a0 - sb(one).todo, a0 - sb(two).todo]); ok('everyone has a home', homes(g).size === g.crew.length);
+  // Robots see a building through: nobody leaves in the last hours, even with an empty battery
+  { const x = JSON.parse(JSON.stringify(g)) as Game, s = x.buildings.find(y => y.id === b.id)!, at = () => x.bots.filter(r => r.at === s.id && r.to === undefined).length; let left = 0, h = 0, crew = at(); const first = crew;
+    s.todo = Math.min(s.todo, 0.3); for (const r of x.bots) if (r.at === s.id) r.used = BATTERY; for (; h < 72 && s.todo > 0; h++) { nextHour(x); x.choice = null; if (s.todo > 0 && at() < crew) left++; crew = at(); }
+    ok('robots stay until it is done', first > 0 && !left && s.todo <= 0, { first, left, h, todo: s.todo }); }
   const sum: Record<string, number> = {}; pour({ metals: 3 }, sum); pour({ metals: 2, elec: 1 }, sum); ok('loads add up', sum.metals === 5 && sum.elec === 1); }
 console.log(bad ? bad + ' of ' + n + ' checks failed' : 'all ' + n + ' checks passed');
 process.exitCode = bad ? 1 : 0;

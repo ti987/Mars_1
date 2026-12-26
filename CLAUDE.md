@@ -140,6 +140,15 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
   an option that only they can choose it (shown locked to others). Give every event an option with
   neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.
+- Leisure (0.20.0, the user wanted entertainment for morale): group 'Leisure' = `park`, `cafe`, `pool`, `gym`, `cinema`. All feed
+  `economy().morale`; `economy().fun` lists the different kinds that run and `FUN` adds to the morale target, so variety pays.
+  `MENU`: a restaurant does better with more crops. None is needed to survive.
+- Building colours (0.20.0, the user could not tell them apart, then found the first ones too bright): `PAINT` in `models.ts` swaps the
+  materials of a model per type, `soft()` calms them. They match the goods: ice mine blue, machine shop yellow, electronics purple.
+  Give a new kind of building a colour no other has.
+- Robots see a building through (0.20.0, the user saw them leave at "100%"): those at work stay (`there()` in `assign()`), go on past an
+  empty battery within `STAY` hours of the end, fill up at a store below `TOP_UP`, and nobody sets off who would come too late.
+  Progress is rounded down, so 100% is never shown before it is done.
 - Dome sizes are named one step up (0.18.0): level 0 is "Small", 1 "Medium", up to 3 "Extra large", 4 "Huge". Always
   use `sizeWord(type, level)`. The free one is level 0. The smallest dome is level 0 (only domes have one), so never test a size with `||`.
 - Research tree (0.10.0, the user wanted categories, a tree, needs across them, pictures, and
