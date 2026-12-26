@@ -32,6 +32,12 @@ const soft = (color: number) => { const c = new THREE.Color(color), hsl = c.getH
 export { domeR };
 /** Height of its roof, as a share of the radius: big domes are flatter. */
 export const ROOF = [0.95, 0.74, 0.62, 0.55, 0.48];
+/** Something for bare metal to mirror: a pale sky, a bright horizon and dark ground. Without it metal looks black. */
+function skyline(): THREE.Texture {
+  const h = 32, w = 64, d = new Uint8Array(w * h * 4), at = [[0.42, 0.34, 0.3], [0.5, 0.42, 0.38], [1, 0.97, 0.94], [0.72, 0.76, 0.82], [0.86, 0.9, 0.96]];
+  for (let y = 0; y < h; y++) { const t = y / (h - 1) * (at.length - 1), i = Math.min(at.length - 2, Math.floor(t)); for (let x = 0; x < w; x++) { for (let c = 0; c < 3; c++) d[(y * w + x) * 4 + c] = 255 * (at[i][c] + (at[i + 1][c] - at[i][c]) * (t - i)); d[(y * w + x) * 4 + 3] = 255; } }
+  const m = new THREE.DataTexture(d, w, h); m.mapping = THREE.EquirectangularReflectionMapping; m.colorSpace = THREE.SRGBColorSpace; m.magFilter = m.minFilter = THREE.LinearFilter; m.needsUpdate = true; return m;
+}
 export const MAT = {
   hull: std(0xe9e4da, 0.55), grey: std(0x8d8f94, 0.5, 0.5), dark: std(0x33363d, 0.6, 0.5), trim: std(0xe0662a, 0.55),
   solar: std(0x1c3f86, 0.25, 0.6, { emissive: 0x0a1c48, emissiveIntensity: 0.5 }), gold: std(0xd9a441, 0.3, 0.8), leaf: std(0x4f9a3d, 0.9), leaf2: std(0x8cc152, 0.9), soil: std(0x4a2c1e, 1),
@@ -40,6 +46,7 @@ export const MAT = {
   wheat: std(0xe3b548, 0.85), fruit: std(0xd8402c, 0.5), cap: std(0xf0dcc0, 0.8),
   ice: std(0xcfe8f5, 0.2, 0, { emissive: 0x5fa8c8, emissiveIntensity: 0.2 }), slab: std(0x8c7566, 0.95),
   glass: std(0xb9e2ee, 0.08, 0.1, { transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide }),
+  steel: std(0x858c95, 0.32, 0.75, { envMap: skyline() }), neon: std(0x2fa9c9, 0.4, 0, { emissive: 0x18a8d8, emissiveIntensity: 0.5 }),      // the light rings of the domes
   glow: std(0xffe0a8, 0.5, 0, { emissive: 0xffb450, emissiveIntensity: 0.6 }),
   cool: std(0xbdefff, 0.5, 0, { emissive: 0x58c8f0, emissiveIntensity: 1.1 }),
   // Every kind of building has colours of its own: see PAINT.
@@ -47,6 +54,12 @@ export const MAT = {
   lilac: std(soft(0xc9aef0), 0.55), purple: std(soft(0x7d3fc4), 0.55), pink: std(soft(0xff7f9c), 0.6), magenta: std(soft(0xe0218a), 0.5, 0, { emissive: 0xa03070, emissiveIntensity: 0.3 }), red: std(soft(0xd42a2f), 0.55), brick: std(soft(0xb8452f), 0.8),
   orange: std(soft(0xe0662a), 0.55), yellow: std(soft(0xffcf24), 0.55), lime: std(soft(0xb4dc3a), 0.55), navy: std(soft(0x1d2450), 0.5), slate: std(0x4a5f8c, 0.5, 0.3), cream: std(0xf6e3bd, 0.7),
   water: std(soft(0x35c4ea), 0.08, 0.1, { emissive: 0x1a8fc0, emissiveIntensity: 0.2 }),
+};
+// The glass of a dome shines blue where it is seen from the side, and is clear where one looks straight through.
+MAT.bubble.onBeforeCompile = s => {
+  s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `float edge = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.6);
+    diffuseColor.a = 0.06 + 0.5 * edge; outgoingLight = mix(outgoingLight, vec3(0.12, 0.5, 0.78), 0.25 + 0.55 * edge);
+    #include <opaque_fragment>`);
 };
 type Mat = keyof typeof MAT;
 /** What the walls, roofs and stripes of each kind are painted with. Colours go with the goods where there are some: water blue, food green, mechanical yellow, electrical purple. */
@@ -95,7 +108,8 @@ const around = (n: number, f: (a: number, i: number) => void, off = 0) => { for 
 function dome(k: Kit, size: number) {
   const R = domeR(size), H = ROOF[size];
   k.cyl('grey', R + 0.1, R + 0.25, 4, [0, -4, 0], undefined, 64).cyl('grass', R, R, 0.05, [0, 0, 0], undefined, 64);
-  k.add('hull', new THREE.CylinderGeometry(R + 0.06, R + 0.1, 0.42, 64, 1, true), [0, 0.21, 0]).add('trim', new THREE.TorusGeometry(R + 0.05, 0.05, 8, 64), [0, 0.42, 0], [Math.PI / 2, 0, 0]);
+  k.add('steel', new THREE.CylinderGeometry(R + 0.05, R + 0.2, 0.42, 72, 1, true), [0, 0.21, 0]).add('steel', new THREE.TorusGeometry(R + 0.03, 0.055, 8, 72), [0, 0.42, 0], [Math.PI / 2, 0, 0]);
+  k.add('neon', new THREE.CylinderGeometry(R + 0.118, R + 0.158, 0.1, 72, 1, true), [0, 0.255, 0]).add('dark', new THREE.CylinderGeometry(R + 0.175, R + 0.205, 0.08, 72, 1, true), [0, 0.09, 0]);
   // Paths run along the edges of the tiles, and a fountain stands in the middle.
   const o = { q: 0, r: 0 }, tiles = cover('dome', o, size), seenEdge = new Set<string>();
   for (const h of tiles) for (let i = 0; i < 6; i++) {
@@ -110,27 +124,39 @@ function dome(k: Kit, size: number) {
   const clear = (x: number, z: number) => tiles.every(h => Math.hypot(x - hexX(h), z - hexZ(h)) > 1.02);
   around(size * 12 || 6, a => { const x = Math.cos(a) * (R - 0.25), z = Math.sin(a) * (R - 0.25); if (clear(x, z)) lamp(k, x, z); }, 0.26);
   around(size * 26 || 14, (a, i) => { const x = Math.cos(a) * (R - 0.4), z = Math.sin(a) * (R - 0.4); if (i % 3 && clear(x, z)) tree(k, x, z, 0.4 + (i * 5 % 4) * 0.09); });
-  // Geodesic frame: the edges of a finely split icosahedron, cut off at the wall.
-  const p = new THREE.IcosahedronGeometry(1, 2 + size).attributes.position, seen = new Set<string>(), v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i), rod = 0.022 + 0.005 * size;
-  for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
-    let u = v(i + a), w = v(i + b);
-    if (u.y < w.y) [u, w] = [w, u];
-    const id = [u, w].map(q => q.toArray().map(n => Math.round(n * 100)).join()).join('|');
-    if (seen.has(id) || u.y < 0.01) continue;
-    seen.add(id);
-    if (w.y < 0) w.lerp(u, -w.y / (u.y - w.y));
-    const s = new THREE.Vector3(R, R * H, R); u.multiply(s); w.multiply(s);
-    const mid = u.clone().add(w).multiplyScalar(0.5), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), u.clone().sub(w).normalize()));
-    k.add('hull', new THREE.CylinderGeometry(rod, rod, u.distanceTo(w), 5, 1, true), [mid.x, mid.y + 0.42, mid.z], [e.x, e.y, e.z]);
+  // A thin honeycomb: the middles of the triangles of a finely split icosahedron, joined across their edges and cut off at the wall.
+  const p = new THREE.IcosahedronGeometry(1, 2 + size).attributes.position, v = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i), rod = 0.013 + 0.003 * size, open = new Map<string, THREE.Vector3>();
+  const top = 0.2, on = (q: THREE.Vector3) => new THREE.Vector3(q.x * R, q.y * R * H + 0.42, q.z * R), sphere = (a: number, up: number) => new THREE.Vector3(Math.cos(a) * Math.cos(up), Math.sin(up), Math.sin(a) * Math.cos(up));
+  const name = (q: THREE.Vector3) => q.toArray().map(n => Math.round(n * 100)).join();
+  for (let i = 0; i < p.count; i += 3) {
+    const c = v(i).add(v(i + 1)).add(v(i + 2)).normalize();
+    for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+      const id = [name(v(i + a)), name(v(i + b))].sort().join('|'), other = open.get(id);
+      if (!other) { open.set(id, c); continue; }
+      let [u, w] = c.y > other.y ? [c, other] : [other, c];
+      if (u.y < 0.01 || Math.hypot(w.x, w.z) < top) continue;
+      if (w.y < 0) w = w.clone().lerp(u, -w.y / (u.y - w.y));
+      strut(k, 'steel', on(u), on(w), rod);
+    }
   }
-  k.add('bubble', new THREE.SphereGeometry(R, 48, 20, 0, 6.2832, 0, Math.PI / 2), [0, 0.42, 0], [0, 0, 0], [1, H, 1]);
+  // Six slim ribs sweep up to a ring of light at the top, and another ring of light runs round the wall.
+  const last = Math.acos(top), steps = 14;
+  around(6, a => { for (let i = 0; i < steps; i++) strut(k, 'steel', on(sphere(a, last * i / steps)), on(sphere(a, last * (i + 1) / steps)), rod * (3.4 - 1.6 * i / steps)); }, Math.PI / 6);
+  const crown = on(sphere(0, last)).y;
+  k.add('steel', new THREE.TorusGeometry(R * top, rod * 3, 8, 48), [0, crown, 0], [Math.PI / 2, 0, 0]).add('neon', new THREE.TorusGeometry(R * top + rod * 1.5, rod * 2.4, 6, 48), [0, crown + rod * 1.8, 0], [Math.PI / 2, 0, 0]);
+  k.add('bubble', new THREE.SphereGeometry(R, 64, 24, 0, 6.2832, 0, Math.PI / 2), [0, 0.42, 0], [0, 0, 0], [1, H, 1]);
+}
+/** A thin rod from one point to another. */
+function strut(k: Kit, mat: Mat, a: THREE.Vector3, b: THREE.Vector3, r: number) {
+  const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+  k.add(mat, new THREE.CylinderGeometry(r, r, a.distanceTo(b) + r, 6, 1, true), [(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2], [e.x, e.y, e.z]);
 }
 const lamp = (k: Kit, x: number, z: number) => k.cyl('dark', 0.015, 0.015, 0.5, [x, 0.05, z], undefined, 6).ball('glow', 0.055, [x, 0.58, z]);
 /** The way out of a dome, for show: a chamber through the wall (at x = 0) with a door at its far end. */
 export function airlockModel(): THREE.Group {
   const k = new Kit(), lie: V3 = [0, 0, Math.PI / 2];
-  k.box('slab', 2.5, 0.1, 1.5, [1.05, -0.06, 0]).add('hull', new THREE.CylinderGeometry(0.52, 0.52, 1.6, 24), [0.5, 0.56, 0], lie).box('hull', 1.6, 0.5, 1.04, [0.5, 0.04, 0]);
-  for (const x of [0.12, 1.28]) k.add('trim', new THREE.TorusGeometry(0.53, 0.05, 8, 28), [x, 0.56, 0], [0, Math.PI / 2, 0]);
+  k.box('slab', 2.5, 0.1, 1.5, [1.05, -0.06, 0]).add('steel', new THREE.CylinderGeometry(0.52, 0.52, 1.6, 24), [0.5, 0.56, 0], lie).box('steel', 1.6, 0.5, 1.04, [0.5, 0.04, 0]);
+  for (const x of [0.12, 1.28]) k.add('neon', new THREE.TorusGeometry(0.525, 0.035, 8, 28), [x, 0.56, 0], [0, Math.PI / 2, 0]);
   k.add('dark', new THREE.CylinderGeometry(0.4, 0.4, 0.05, 24), [1.31, 0.52, 0], lie).add('grey', new THREE.TorusGeometry(0.16, 0.022, 6, 20), [1.35, 0.52, 0], [0, Math.PI / 2, 0]);
   k.add('grey', new THREE.BoxGeometry(0.02, 0.03, 0.36), [1.35, 0.52, 0]).add('grey', new THREE.BoxGeometry(0.02, 0.36, 0.03), [1.35, 0.52, 0]);
   for (const z of [-1, 1]) k.box('glow', 0.34, 0.14, 0.02, [0.7, 0.62, z * 0.52]).ball('glow', 0.05, [1.34, 1.02, z * 0.2]);
@@ -143,10 +169,10 @@ export function airlockModel(): THREE.Group {
 export function passageModel(length: number): THREE.Group {
   const k = new Kit(), lie: V3 = [0, 0, Math.PI / 2], n = Math.max(2, Math.round(length / 0.8));
   k.box('path', length + 0.5, 0.06, 0.62, [0, 0.04, 0]).box('grey', length, 0.12, 0.8, [0, -0.08, 0]).add('bubble', new THREE.CylinderGeometry(0.5, 0.5, length, 24, 1, true), [0, 0.44, 0], lie);
-  for (let i = 1; i < n; i++) k.add('hull', new THREE.TorusGeometry(0.5, 0.028, 6, 24), [(i / n - 0.5) * length, 0.44, 0], [0, Math.PI / 2, 0]);
+  for (let i = 1; i < n; i++) k.add('steel', new THREE.TorusGeometry(0.5, 0.028, 6, 24), [(i / n - 0.5) * length, 0.44, 0], [0, Math.PI / 2, 0]);
   for (const s of [-1, 1]) {
-    k.add('hull', new THREE.CylinderGeometry(0.62, 0.62, 0.55, 28, 1, true), [s * (length / 2 - 0.15), 0.44, 0], lie).add('trim', new THREE.TorusGeometry(0.62, 0.05, 8, 28), [s * (length / 2 - 0.42), 0.44, 0], [0, Math.PI / 2, 0]);
-    k.add('hull', new THREE.BoxGeometry(length, 0.035, 0.035), [0, 0.7, s * 0.43]).ball('glow', 0.05, [s * (length / 2 - 0.45), 1.1, 0]);
+    k.add('steel', new THREE.CylinderGeometry(0.62, 0.62, 0.55, 28, 1, true), [s * (length / 2 - 0.15), 0.44, 0], lie).add('neon', new THREE.TorusGeometry(0.62, 0.035, 8, 28), [s * (length / 2 - 0.42), 0.44, 0], [0, Math.PI / 2, 0]);
+    k.add('steel', new THREE.BoxGeometry(length, 0.035, 0.035), [0, 0.7, s * 0.43]).ball('glow', 0.05, [s * (length / 2 - 0.45), 1.1, 0]);
   }
   return k.done();
 }

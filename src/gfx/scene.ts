@@ -499,7 +499,7 @@ export class Scene {
     this.sun.target.position.copy(this.controls.target);
     this.sky.intensity = mix(0.95, 1.25, day) + st * 0.35; this.sky.color.set(0x5a6fa0).lerp(new THREE.Color(0xffd2ae), day);
     const lamp = 1 - clamp(up * 4) + st * 0.6;
-    MAT.glow.emissiveIntensity = 0.45 + lamp * 1.7; MAT.cool.emissiveIntensity = 0.7 + lamp * 1.2;
+    MAT.glow.emissiveIntensity = 0.45 + lamp * 1.7; MAT.cool.emissiveIntensity = 0.7 + lamp * 1.2; MAT.neon.emissiveIntensity = 0.35 + lamp * 1.3; MAT.steel.envMapIntensity = 0.9 - lamp * 0.72;
     MAT.glass.emissive.set(0x78a860); MAT.glass.emissiveIntensity = lamp * 0.35;
     this.renderer.toneMappingExposure = 0.95 + (1 - day) * 0.35;
     const dm = this.dust.material as THREE.PointsMaterial; dm.opacity = 0.05 + st * 0.85; dm.size = 0.05 + st * 0.09; dm.color.copy(low).multiply(new THREE.Color(0x8a5a3c)).multiplyScalar(0.3);   // darker than the sky, or it looks like snow

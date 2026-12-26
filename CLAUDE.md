@@ -140,6 +140,10 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
   an option that only they can choose it (shown locked to others). Give every event an option with
   neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.
+- Domes (1.0.0, the user wanted them more futuristic, with a metallic gray frame): a thin honeycomb (the dual of a split icosahedron),
+  six ribs up to a ring, `steel` metal and cyan `neon` rings, brighter at night. `steel` mirrors `skyline()`; without it metal looks black.
+  The glass (`bubble`) has its own bit of shader: blue at the edge, clear in the middle, so that one can see inside.
+- `docs/` holds the snapshots of `README.md`. Take new ones when the look changes.
 - Leisure (0.20.0, the user wanted entertainment for morale): group 'Leisure' = `park`, `cafe`, `pool`, `gym`, `cinema`. All feed
   `economy().morale`; `economy().fun` lists the different kinds that run and `FUN` adds to the morale target, so variety pays.
   `MENU`: a restaurant does better with more crops. None is needed to survive.
