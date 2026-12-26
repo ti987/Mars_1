@@ -215,8 +215,9 @@ function dayEnds(g: Game): Report {
       if (spare >= 2) { spare -= 2; say(g, s.name + ' used spare fuel to pick a smoother place to land.', 'good'); }
       else { k = 0.6; say(g, s.name + ' landed hard on open ground. Part of the cargo is lost.', 'bad'); }
     }
-    const place: Building | Heap = pads.length ? pads[rep.landed.length % pads.length] : { id: g.nextId++, ...landingSpot(g) };
-    if (!pads.length) g.heaps.push(place);
+    // One ship to a pad. Any others come down beside it, guided in just as safely.
+    const free = pads.find(p => !rep.landed.some(o => o.at === p.id)), place: Building | Heap = free || { id: g.nextId++, ...landingSpot(g, pads[0]) };
+    if (!free) g.heaps.push(place);
     const out: Load = {}; s.at = place.id; muster(g);
     if (spare) out.oxygen = spare * 2;       // spare fuel is mostly liquid oxygen
     const list: string[] = [];

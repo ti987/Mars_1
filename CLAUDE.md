@@ -140,6 +140,8 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
 - Events and research (0.11.0): `tech` on an event means it only comes to those who know it, `tech` on
   an option that only they can choose it (shown locked to others). Give every event an option with
   neither `can` nor `tech`. The least seen events come first (`g.seen`), so new knowledge soon shows.
+- Ships landing together (1.0.1, the user saw two rockets on one spot): one ship to a pad per landing, the others at `landingSpot(g, pad)`,
+  the nearest open plain, with the same extra cargo and safety as on the pad.
 - Domes (1.0.0, the user wanted them more futuristic, with a metallic gray frame): a thin honeycomb (the dual of a split icosahedron),
   six ribs up to a ring, `steel` metal and cyan `neon` rings, brighter at night. `steel` mirrors `skyline()`; without it metal looks black.
   The glass (`bubble`) has its own bit of shader: blue at the edge, clear in the middle, so that one can see inside.

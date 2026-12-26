@@ -187,11 +187,11 @@ export const domeGround = (g: Game, t: Hex, size = 1) => within(t, domeWall(size
 /** How much of the ground under these tiles is of a kind, 0 to 1 and a little above where it is rich. */
 export const share = (g: Game, tiles: Hex[], kind: Terrain) => tiles.reduce((n, h) => { const t = g.tiles[key(h.q, h.r)]; return n + (t?.terrain === kind ? t.rich : 0); }, 0) / tiles.length;
 
-/** Where the next ship comes down when there is no pad: open ground a few steps from the lander, clear of other cargo. */
-export function landingSpot(g: Game): Hex {
-  const l = layout(g), hub = g.buildings[0], clear = (h: Hex) => { const k = key(h.q, h.r); return !!g.tiles[k] && !l.at.has(k) && !l.roof.has(k) && !l.wall.has(k); };
+/** Where the next ship comes down when there is no pad for it: open ground a few steps from the lander, or beside the pads, clear of other cargo. */
+export function landingSpot(g: Game, by?: Building): Hex {
+  const l = layout(g), hub = by || g.buildings[0], clear = (h: Hex) => { const k = key(h.q, h.r); return !!g.tiles[k] && !l.at.has(k) && !l.roof.has(k) && !l.wall.has(k); };
   const free = Object.values(g.tiles).filter(t => t.terrain === 'plain' && l.reach.has(key(t.q, t.r)) && clear(t) && around(t, 1).every(clear) && !g.heaps.some(h => dist(h, t) < 3)).sort((a, b) => apart(a, hub) - apart(b, hub));
-  const t = free[Math.min(free.length - 1, 6)] || Object.values(g.tiles).filter(clear).sort((a, b) => apart(a, hub) - apart(b, hub))[0];
+  const t = free[Math.min(free.length - 1, by ? 0 : 6)] || Object.values(g.tiles).filter(clear).sort((a, b) => apart(a, hub) - apart(b, hub))[0];
   return { q: t.q, r: t.r };
 }
 const scores = new WeakMap<Game['tiles'], Map<string, number>>();

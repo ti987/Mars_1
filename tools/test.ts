@@ -281,6 +281,16 @@ for (const id of Object.keys(EVENTS)) ok('event ' + id + ' always has a way out'
   ok('better supervisors help more', near(hour(1, 1, 1), 1.15 / 1.1) && near(hour(1, 3, 1), 1.25 / 1.1));
   const { g, b } = make(4, 0), e = economy(g), s = botStatus(g, e.led, 2.5); ok('all four get work', e.led === 2 && e.sites[b.id] === 4 && e.force[b.id] === 3 && s.length === 4 && s.every(x => !x.idle && x.text.startsWith('Building the ')), [e.led, e.sites, e.force, s]);
   b.todo = 0; ok('and are free without', botStatus(g, e.led, 2.5).every(x => x.idle)); }
+// Ships that arrive together
+for (const pads of [0, 1, 2]) {
+  const g = JSON.parse(JSON.stringify(c)) as Game; Object.assign(g.stock, { metals: 400, mech: 90, elec: 90 }); g.choice = null; g.storm = null; g.heaps = []; g.buildings = g.buildings.filter(b => b.type !== 'pad');
+  for (let i = 0; i < pads; i++) { const n = sizesOf('pad')[0], p = spot(g, 'pad', n)!; finish(g, build(g, 'pad', p.q, p.r, n)!); }
+  g.ships = [1, 2, 3].map(i => ({ id: 9000 + i, name: 'Ares ' + (90 + i), left: g.turn - 6, months: 7, due: g.turn + 1, paid: 0, aboard: [], cargo: { metals: 10 }, troubled: true }));
+  let down: Ship[] = []; for (let i = 0; i < 24 * 31 && !down.length; i++) { down = nextHour(g).landed; g.choice = null; }
+  const at = down.map(s => [...g.buildings, ...g.heaps].find(p => p.id === s.at)!);
+  ok(`three ships land apart, ${pads} pads`, down.length === 3 && at.every((a, i) => !!a && at.every((b, j) => i === j || dist(a, b) >= 2)), at.map(a => a && [a.id, a.q, a.r]));
+  ok(`every pad is used, ${pads}`, at.filter(a => 'type' in a).length === pads && at.every(a => !!a.out?.metals && a.out.metals >= (pads ? 12 : 6)));
+}
 // Leisure
 { const g = JSON.parse(JSON.stringify(c)) as Game; Object.assign(g.stock, { metals: 400, mech: 90, elec: 90, food: 95, water: 95, oxygen: 95 }); g.kits = 0; g.robots = 4; g.storm = null; g.choice = null; g.charge = 1e6;
   const put = (t: BuildingId, size = 1) => { const p = spot(g, t, size); if (!p) return undefined; const b = build(g, t, p.q, p.r, size); if (b) finish(g, b); return b; };
