@@ -212,6 +212,7 @@ corner of the page. Bump it on each release (and in `package-lock.json`).
     cost. Shops: `shop` (Machining) and `fab` (Electronics, needs Machining); the goal needs both.
   - Wind turbine: 5 power, 2-2.5 times that in a storm.
 - Parts come only from Earth until Machining and Electronics: that is the dependence to escape.
+- Balance with 0.20.0 (leisure, robots finish the job, same seeds): Calm 8 of 10, Standard 22 of 30, Harsh 1 of 30. Not retuned.
 - Balance with 0.18.1 (real path lengths, same seeds as below): Calm 9 of 10, Standard 18 of 30, Harsh 1 of 30.
 - Balance with 0.18.0, 30 games each on seeds 20 to 49 (Calm 10): Calm won 9, Standard 20 of 30, Harsh 2 of 30 (5 of 20 on seeds
   0 to 19 with `funds` 0.85). The user chose to leave Harsh as it is for now. Keep every setting of Harsh equal to or worse
